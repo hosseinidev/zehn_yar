@@ -1,0 +1,301 @@
+package com.example.core.ai
+
+import android.util.Log
+import com.example.core.data.prefs.AiProviderId
+import com.google.firebase.Firebase
+import com.google.firebase.ai.GenerativeModel
+import com.google.firebase.ai.ai
+import com.google.firebase.ai.type.QuotaExceededException
+import com.google.firebase.ai.type.RequestTimeoutException
+import com.google.firebase.ai.type.Schema
+import com.google.firebase.ai.type.ServerException
+import com.google.firebase.ai.type.ThinkingLevel
+import com.google.firebase.ai.type.content
+import com.google.firebase.ai.type.generationConfig
+import com.google.firebase.ai.type.thinkingConfig
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withTimeout
+import org.json.JSONArray
+import org.json.JSONObject
+
+private const val TAG = "FirebaseAiProvider"
+private const val PRIMARY_TIMEOUT_MS = 25_000L
+private const val FALLBACK_TIMEOUT_MS = 35_000L
+
+private val TRANSIENT_HTTP_REGEX = Regex("\\b(?:429|503|504)\\b")
+private val NON_TRANSIENT_HTTP_REGEX = Regex("\\b(?:400|401|403)\\b")
+private val TRANSIENT_PHRASES = listOf(
+    "unavailable",
+    "overloaded",
+    "high demand",
+    "resource exhausted",
+    "resource_exhausted",
+    "quota",
+    "rate limit",
+    "too many requests",
+    "deadline exceeded"
+)
+
+class FirebaseAiProvider : AiProvider {
+    override val providerId: AiProviderId = AiProviderId.FIREBASE_GEMINI
+
+    private val toolCallSchema = Schema.obj(
+        properties = mapOf(
+            "toolName" to Schema.enumeration(
+                values = listOf(
+                    "create_task",
+                    "create_reminder",
+                    "create_note",
+                    "complete_task",
+                    "update_task",
+                    "delete_task",
+                    "search_tasks",
+                    "search_notes",
+                    "get_overdue_tasks",
+                    "generate_daily_plan",
+                    "search_user_memory",
+                    "save_memory_fact"
+                ),
+                description = "Tool identifier to execute"
+            ),
+            "title" to Schema.string(description = "Short Persian title", nullable = true),
+            "description" to Schema.string(description = "Extra details", nullable = true),
+            "listType" to Schema.string(description = "PRIMARY_FOCUS or BACKLOG_LIFE", nullable = true),
+            "priority" to Schema.string(description = "URGENT, HIGH, MEDIUM, or LOW", nullable = true),
+            "dayOffset" to Schema.integer(description = "Days from today: 0=today, 1=tomorrow", nullable = true),
+            "hour24" to Schema.integer(description = "24-hour clock hour 0..23", nullable = true),
+            "minute" to Schema.integer(description = "Minute 0..59", nullable = true),
+            "estimatedMinutes" to Schema.integer(description = "Estimated duration in minutes if explicitly known", nullable = true),
+            "isFixedEvent" to Schema.boolean(description = "True for fixed appointments/classes/meetings", nullable = true),
+            "category" to Schema.string(description = "Persian category name", nullable = true),
+            "nextStepHint" to Schema.string(description = "Tiny first actionable step in Persian", nullable = true),
+            "targetTaskId" to Schema.integer(description = "Existing task id if referencing one", nullable = true),
+            "searchQuery" to Schema.string(description = "Search query in Persian", nullable = true),
+            "noteContent" to Schema.string(description = "Content for note", nullable = true),
+            "memoryKey" to Schema.string(description = "Key for memory fact", nullable = true),
+            "memoryValue" to Schema.string(description = "Value for memory fact", nullable = true),
+            "subSteps" to Schema.array(items = Schema.string(), description = "Optional micro-steps", nullable = true)
+        ),
+        optionalProperties = listOf(
+            "title", "description", "listType", "priority", "dayOffset", "hour24", "minute",
+            "estimatedMinutes", "isFixedEvent", "category", "nextStepHint", "targetTaskId",
+            "searchQuery", "noteContent", "memoryKey", "memoryValue", "subSteps"
+        )
+    )
+
+    private val responseSchema = Schema.obj(
+        properties = mapOf(
+            "assistantReplyFa" to Schema.string(description = "Warm, concise Persian reply to user"),
+            "followUpQuestionFa" to Schema.string(description = "Optional single clarifying question if time/detail is missing", nullable = true),
+            "toolCalls" to Schema.array(items = toolCallSchema, description = "Structured tool actions to run")
+        ),
+        optionalProperties = listOf("followUpQuestionFa")
+    )
+
+    private fun buildModel(modelName: String, level: ThinkingLevel, sysInstr: String): GenerativeModel =
+        Firebase.ai.generativeModel(
+            modelName = modelName,
+            systemInstruction = content { text(sysInstr) },
+            generationConfig = generationConfig {
+                responseMimeType = "application/json"
+                responseSchema = this@FirebaseAiProvider.responseSchema
+                maxOutputTokens = 4096
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = level
+                }
+            }
+        )
+
+    private var cachedSysInstr: String = ""
+    private val primaryHydrogen by lazy {
+        buildModel("gemini-4-hydrogen", ThinkingLevel.LOW, cachedSysInstr)
+    }
+    private val fallbackLite by lazy {
+        buildModel("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL, cachedSysInstr)
+    }
+
+    private fun isTransient(e: Exception): Boolean {
+        if (e is RequestTimeoutException || e is QuotaExceededException) return true
+        if (e is ServerException) {
+            val msg = e.message.orEmpty().lowercase()
+            if ("app check" in msg || NON_TRANSIENT_HTTP_REGEX.containsMatchIn(msg)) return false
+            return TRANSIENT_HTTP_REGEX.containsMatchIn(msg) || TRANSIENT_PHRASES.any { it in msg }
+        }
+        val msg = e.message.orEmpty().lowercase()
+        return "timeout" in msg || "unable to resolve host" in msg || "connection" in msg
+    }
+
+    override suspend fun generateStructuredReply(request: AiTurnRequest): AiProviderResult {
+        val startMs = System.currentTimeMillis()
+        val chosenPrimary = if (request.preferredModelId == "gemini-3.5-flash-lite") {
+            "gemini-3.5-flash-lite"
+        } else {
+            "gemini-4-hydrogen"
+        }
+        cachedSysInstr = request.systemInstruction
+
+        val primaryModel = if (chosenPrimary == "gemini-3.5-flash-lite") {
+            buildModel("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL, request.systemInstruction)
+        } else {
+            buildModel("gemini-4-hydrogen", ThinkingLevel.LOW, request.systemInstruction)
+        }
+        val fallbackModel = buildModel("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL, request.systemInstruction)
+
+        var usedModel = chosenPrimary
+        try {
+            val jsonText = try {
+                withTimeout(PRIMARY_TIMEOUT_MS) {
+                    val buffer = StringBuilder()
+                    primaryModel.generateContentStream(request.promptWithContext).collect { chunk ->
+                        val delta = chunk.text
+                        if (!delta.isNullOrEmpty()) buffer.append(delta)
+                    }
+                    buffer.toString()
+                }
+            } catch (e: TimeoutCancellationException) {
+                currentCoroutineContext().ensureActive()
+                Log.w(TAG, "Primary model $chosenPrimary timed out; failing over to gemini-3.5-flash-lite", e)
+                usedModel = "gemini-3.5-flash-lite"
+                withTimeout(FALLBACK_TIMEOUT_MS) {
+                    val buffer = StringBuilder()
+                    fallbackModel.generateContentStream(request.promptWithContext).collect { chunk ->
+                        val delta = chunk.text
+                        if (!delta.isNullOrEmpty()) buffer.append(delta)
+                    }
+                    buffer.toString()
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (!isTransient(e) || chosenPrimary == "gemini-3.5-flash-lite") throw e
+                Log.w(TAG, "Primary model hit transient error; failing over to gemini-3.5-flash-lite", e)
+                usedModel = "gemini-3.5-flash-lite"
+                withTimeout(FALLBACK_TIMEOUT_MS) {
+                    val buffer = StringBuilder()
+                    fallbackModel.generateContentStream(request.promptWithContext).collect { chunk ->
+                        val delta = chunk.text
+                        if (!delta.isNullOrEmpty()) buffer.append(delta)
+                    }
+                    buffer.toString()
+                }
+            }
+
+            if (jsonText.isBlank()) {
+                return AiProviderResult.Failure(
+                    providerId = providerId,
+                    modelId = usedModel,
+                    message = "پاسخ خالی از مدل دریافت شد.",
+                    isTransient = true,
+                    latencyMs = System.currentTimeMillis() - startMs
+                )
+            }
+
+            val parsed = AiJsonParser.parseStructuredReply(jsonText)
+            return AiProviderResult.Success(
+                structured = parsed,
+                providerId = providerId,
+                modelId = usedModel,
+                latencyMs = System.currentTimeMillis() - startMs,
+                rawOutputLength = jsonText.length
+            )
+        } catch (e: TimeoutCancellationException) {
+            Log.e(TAG, "Firebase AI timed out", e)
+            return AiProviderResult.Failure(
+                providerId = providerId,
+                modelId = usedModel,
+                message = "زمان پاسخ‌گویی مدل به پایان رسید.",
+                isTransient = true,
+                latencyMs = System.currentTimeMillis() - startMs
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Firebase AI error", e)
+            return AiProviderResult.Failure(
+                providerId = providerId,
+                modelId = usedModel,
+                message = e.localizedMessage ?: "خطای ارتباط با جمینای",
+                isTransient = isTransient(e),
+                latencyMs = System.currentTimeMillis() - startMs
+            )
+        }
+    }
+}
+
+object AiJsonParser {
+    fun parseStructuredReply(raw: String): AiStructuredReply {
+        val cleaned = extractJsonObject(raw)
+        val obj = JSONObject(cleaned)
+        val reply = obj.optString("assistantReplyFa").ifBlank {
+            "متوجه شدم، بررسی کردم."
+        }
+        val followUp = obj.optString("followUpQuestionFa").takeIf {
+            it.isNotBlank() && it != "null"
+        }
+        val callsArr = obj.optJSONArray("toolCalls") ?: JSONArray()
+        val calls = buildList {
+            for (i in 0 until callsArr.length()) {
+                val c = callsArr.optJSONObject(i) ?: continue
+                val name = c.optString("toolName").trim()
+                if (name.isBlank()) continue
+                val subArr = c.optJSONArray("subSteps")
+                val subs = buildList {
+                    if (subArr != null) {
+                        for (j in 0 until subArr.length()) {
+                            subArr.optString(j).takeIf { it.isNotBlank() }?.let(::add)
+                        }
+                    }
+                }
+                add(
+                    AiToolCall(
+                        toolName = name,
+                        title = c.optNullableString("title"),
+                        description = c.optNullableString("description"),
+                        listType = c.optNullableString("listType"),
+                        priority = c.optNullableString("priority"),
+                        dayOffset = c.optNullableInt("dayOffset"),
+                        hour24 = c.optNullableInt("hour24"),
+                        minute = c.optNullableInt("minute"),
+                        estimatedMinutes = c.optNullableInt("estimatedMinutes"),
+                        isFixedEvent = if (c.has("isFixedEvent") && !c.isNull("isFixedEvent")) c.optBoolean("isFixedEvent") else null,
+                        category = c.optNullableString("category"),
+                        nextStepHint = c.optNullableString("nextStepHint"),
+                        targetTaskId = if (c.has("targetTaskId") && !c.isNull("targetTaskId")) c.optLong("targetTaskId") else null,
+                        searchQuery = c.optNullableString("searchQuery"),
+                        noteContent = c.optNullableString("noteContent"),
+                        memoryKey = c.optNullableString("memoryKey"),
+                        memoryValue = c.optNullableString("memoryValue"),
+                        subSteps = subs
+                    )
+                )
+            }
+        }
+        return AiStructuredReply(
+            assistantReplyFa = reply,
+            followUpQuestionFa = followUp,
+            toolCalls = calls
+        )
+    }
+
+    private fun extractJsonObject(raw: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.startsWith("{") && trimmed.endsWith("}")) return trimmed
+        val start = trimmed.indexOf('{')
+        val end = trimmed.lastIndexOf('}')
+        return if (start >= 0 && end > start) trimmed.substring(start, end + 1) else trimmed
+    }
+
+    private fun JSONObject.optNullableString(key: String): String? {
+        if (!has(key) || isNull(key)) return null
+        val s = optString(key).trim()
+        return if (s.isBlank() || s == "null") null else s
+    }
+
+    private fun JSONObject.optNullableInt(key: String): Int? {
+        if (!has(key) || isNull(key)) return null
+        return optInt(key)
+    }
+}

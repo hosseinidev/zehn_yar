@@ -1,0 +1,6 @@
+{
+  "name": "ذهن‌یار",
+  "description": "دستیار شخصی هوشمند و فارسی‌محور برای مدیریت ADHD، وظایف، یادداشت‌ها، یادآورها و برنامه‌ریزی تطبیقی روزانه.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

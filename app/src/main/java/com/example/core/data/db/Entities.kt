@@ -1,0 +1,171 @@
+package com.example.core.data.db
+
+import androidx.room.Entity
+import androidx.room.ForeignKey
+import androidx.room.Index
+import androidx.room.PrimaryKey
+
+enum class TaskListType {
+    PRIMARY_FOCUS, // فهرست اول: کارهای اصلی و قابل اقدام
+    BACKLOG_LIFE   // فهرست دوم: کارهای بعدی، پروژه‌ها و امور زندگی
+}
+
+enum class TaskPriority(val weight: Int, val labelFa: String) {
+    URGENT(4, "فوری"),
+    HIGH(3, "بالا"),
+    MEDIUM(2, "متوسط"),
+    LOW(1, "کم")
+}
+
+enum class TaskStatus(val labelFa: String) {
+    TODO("در انتظار"),
+    IN_PROGRESS("در حال انجام"),
+    DONE("انجام شده"),
+    POSTPONED("منتقل شده")
+}
+
+enum class RecurrenceRule(val labelFa: String) {
+    NONE("بدون تکرار"),
+    DAILY("روزانه"),
+    WEEKLY("هفتگی"),
+    MONTHLY("ماهانه")
+}
+
+enum class EnergyLevel(val labelFa: String) {
+    LOW("کم‌انرژی"),
+    MEDIUM("متعادل"),
+    HIGH("پرانرژی")
+}
+
+@Entity(tableName = "tasks")
+data class TaskEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val title: String,
+    val description: String = "",
+    val listType: String = TaskListType.PRIMARY_FOCUS.name,
+    val priority: String = TaskPriority.MEDIUM.name,
+    val status: String = TaskStatus.TODO.name,
+    val scheduledAtUtc: Long? = null,
+    val deadlineUtc: Long? = null,
+    val estimatedMinutes: Int? = null,
+    val isFixedEvent: Boolean = false,
+    val category: String = "عمومی",
+    val tagsCsv: String = "",
+    val parentTaskId: Long? = null,
+    val dependsOnTaskId: Long? = null,
+    val recurrenceRule: String = RecurrenceRule.NONE.name,
+    val nextStepHint: String = "",
+    val energyRequired: String = EnergyLevel.MEDIUM.name,
+    val createdAtUtc: Long = System.currentTimeMillis(),
+    val updatedAtUtc: Long = System.currentTimeMillis(),
+    val completedAtUtc: Long? = null
+)
+
+@Entity(
+    tableName = "sub_steps",
+    foreignKeys = [
+        ForeignKey(
+            entity = TaskEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["taskId"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [Index("taskId")]
+)
+data class SubStepEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val taskId: Long,
+    val title: String,
+    val isDone: Boolean = false,
+    val orderIndex: Int = 0
+)
+
+@Entity(tableName = "notes")
+data class NoteEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val title: String,
+    val content: String,
+    val category: String = "ایده",
+    val tagsCsv: String = "",
+    val linkedTaskId: Long? = null,
+    val summary: String = "",
+    val isPinned: Boolean = false,
+    val createdAtUtc: Long = System.currentTimeMillis(),
+    val updatedAtUtc: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "reminders")
+data class ReminderEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val taskId: Long? = null,
+    val title: String,
+    val message: String = "",
+    val triggerAtUtc: Long,
+    val repeatRule: String = RecurrenceRule.NONE.name,
+    val isImportant: Boolean = false,
+    val snoozeCount: Int = 0,
+    val isActive: Boolean = true,
+    val isFired: Boolean = false,
+    val createdAtUtc: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "daily_plan_slots")
+data class DailyPlanSlotEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val jalaliDateKey: String,
+    val taskId: Long? = null,
+    val title: String,
+    val startMinuteOfDay: Int,
+    val durationMinutes: Int,
+    val slotType: String = "TASK", // TASK, FIXED_EVENT, BREAK, BUFFER
+    val isCompleted: Boolean = false,
+    val isAdaptiveRescheduled: Boolean = false,
+    val reasonFa: String = ""
+)
+
+@Entity(tableName = "memory_facts")
+data class MemoryFactEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val factKey: String,
+    val content: String,
+    val sourceType: String = "CONVERSATION", // CONVERSATION, TASK, NOTE, PREFERENCE
+    val linkedEntityId: Long? = null,
+    val createdAtUtc: Long = System.currentTimeMillis(),
+    val lastAccessedUtc: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "chat_messages")
+data class ChatMessageEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val role: String, // USER, ASSISTANT, ACTION
+    val text: String,
+    val actionSummary: String = "",
+    val providerName: String = "",
+    val isOfflineFallback: Boolean = false,
+    val timestampUtc: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "activity_logs")
+data class ActivityLogEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val actionType: String, // TASK_COMPLETED, TASK_CREATED, HABIT_CHECK, FOCUS_MINUTES
+    val title: String,
+    val entityId: Long? = null,
+    val durationMinutes: Int = 0,
+    val jalaliDateKey: String,
+    val timestampUtc: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "ai_usage_logs")
+data class AiUsageLogEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val providerId: String,
+    val modelId: String,
+    val inputChars: Int,
+    val outputChars: Int,
+    val latencyMs: Long,
+    val success: Boolean,
+    val errorSummary: String = "",
+    val timestampUtc: Long = System.currentTimeMillis()
+)

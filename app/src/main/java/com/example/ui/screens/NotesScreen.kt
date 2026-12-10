@@ -1,0 +1,248 @@
+package com.example.ui.screens
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AddTask
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.example.core.data.db.NoteEntity
+import com.example.core.time.JalaliCalendar
+import com.example.ui.MainUiState
+import com.example.ui.components.CalmEmptyState
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun NotesScreen(
+    uiState: MainUiState,
+    onOpenAddNote: () -> Unit,
+    onConvertToTask: (NoteEntity) -> Unit,
+    onSummarizeWithAi: (NoteEntity) -> Unit,
+    onDeleteNote: (Long) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var searchQuery by remember { mutableStateOf("") }
+    var selectedCategory by remember { mutableStateOf("همه") }
+
+    val categories = remember(uiState.notes) {
+        listOf("همه") + uiState.notes.map { it.category }.distinct().filter { it.isNotBlank() }
+    }
+
+    val filtered = remember(uiState.notes, searchQuery, selectedCategory) {
+        uiState.notes.filter { n ->
+            val matchCat = selectedCategory == "همه" || n.category == selectedCategory
+            val matchQ = searchQuery.isBlank() ||
+                n.title.contains(searchQuery, ignoreCase = true) ||
+                n.content.contains(searchQuery, ignoreCase = true)
+            matchCat && matchQ
+        }
+    }
+
+    LazyColumn(
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("یادداشت‌ها و ایده‌های لحظه‌ای", style = MaterialTheme.typography.titleLarge)
+                    Text(
+                        text = "افکار پراکنده را سریع ثبت کن تا از دست نروند.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Button(
+                    onClick = onOpenAddNote,
+                    modifier = Modifier.testTag("add_note_button")
+                ) {
+                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("ثبت سریع")
+                }
+            }
+        }
+
+        item {
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                placeholder = { Text("جست‌وجوی یادداشت یا ایده...") },
+                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                singleLine = true,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth()
+            )
+            if (categories.size > 1) {
+                Spacer(Modifier.height(8.dp))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    categories.forEach { cat ->
+                        FilterChip(
+                            selected = selectedCategory == cat,
+                            onClick = { selectedCategory = cat },
+                            label = { Text(cat) }
+                        )
+                    }
+                }
+            }
+        }
+
+        if (filtered.isEmpty()) {
+            item {
+                CalmEmptyState(
+                    title = "هنوز یادداشتی ثبت نشده",
+                    subtitle = "هر ایده یا فکری که به سرت زد، اینجا بنویس یا به دستیار بگو «یادداشت کن...».",
+                    actionLabel = "ثبت اولین یادداشت",
+                    onAction = onOpenAddNote
+                )
+            }
+        } else {
+            items(filtered, key = { it.id }) { note ->
+                NoteCard(
+                    note = note,
+                    timeZoneId = uiState.prefs.timeZoneId,
+                    usePersianDigits = uiState.prefs.usePersianDigits,
+                    onConvertToTask = { onConvertToTask(note) },
+                    onSummarizeWithAi = { onSummarizeWithAi(note) },
+                    onDelete = { onDeleteNote(note.id) }
+                )
+            }
+        }
+
+        item { Spacer(Modifier.height(72.dp)) }
+    }
+}
+
+@Composable
+private fun NoteCard(
+    note: NoteEntity,
+    timeZoneId: String,
+    usePersianDigits: Boolean,
+    onConvertToTask: () -> Unit,
+    onSummarizeWithAi: () -> Unit,
+    onDelete: () -> Unit
+) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+        shape = MaterialTheme.shapes.medium
+    ) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
+                        Text(
+                            text = note.category,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = note.title,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1
+                    )
+                }
+                IconButton(onClick = onDelete, modifier = Modifier.size(36.dp)) {
+                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "حذف یادداشت", modifier = Modifier.size(18.dp))
+                }
+            }
+
+            Text(
+                text = note.content,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+
+            if (note.summary.isNotBlank()) {
+                Surface(
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text(
+                        text = "خلاصه هوشمند: ${note.summary}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.padding(10.dp)
+                    )
+                }
+            }
+
+            Text(
+                text = JalaliCalendar.formatRelativeDateTimeFa(note.updatedAtUtc, timeZoneId = timeZoneId, usePersianDigits = usePersianDigits),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = onConvertToTask,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Rounded.AddTask, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("تبدیل به کار", style = MaterialTheme.typography.labelMedium)
+                }
+                OutlinedButton(
+                    onClick = onSummarizeWithAi,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("خلاصه AI", style = MaterialTheme.typography.labelMedium)
+                }
+            }
+        }
+    }
+}
