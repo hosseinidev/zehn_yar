@@ -262,11 +262,15 @@ fun QuickAddTaskSheet(
 @Composable
 fun QuickAddNoteSheet(
     onDismiss: () -> Unit,
-    onSave: (title: String, content: String, category: String) -> Unit
+    onSave: (title: String, content: String, category: String) -> Unit,
+    initialTitle: String = "",
+    initialContent: String = "",
+    initialCategory: String = "ایده",
+    isEditing: Boolean = false
 ) {
-    var title by remember { mutableStateOf("") }
-    var content by remember { mutableStateOf("") }
-    var category by remember { mutableStateOf("ایده") }
+    var title by remember(initialTitle) { mutableStateOf(initialTitle) }
+    var content by remember(initialContent) { mutableStateOf(initialContent) }
+    var category by remember(initialCategory) { mutableStateOf(initialCategory.ifBlank { "ایده" }) }
 
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
@@ -279,7 +283,10 @@ fun QuickAddNoteSheet(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Rounded.EditNote, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                 Spacer(Modifier.width(8.dp))
-                Text("ثبت سریع فکر یا یادداشت", style = MaterialTheme.typography.titleLarge)
+                Text(
+                    text = if (isEditing) "ویرایش یادداشت" else "ثبت سریع فکر یا یادداشت",
+                    style = MaterialTheme.typography.titleLarge
+                )
             }
             OutlinedTextField(
                 value = title,
@@ -318,7 +325,7 @@ fun QuickAddNoteSheet(
                     .height(48.dp)
                     .testTag("save_quick_note_button")
             ) {
-                Text("ذخیره یادداشت")
+                Text(if (isEditing) "ثبت تغییرات" else "ذخیره یادداشت")
             }
         }
     }

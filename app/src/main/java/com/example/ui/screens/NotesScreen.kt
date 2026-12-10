@@ -21,6 +21,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AddTask
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -53,6 +54,7 @@ import com.example.ui.components.CalmEmptyState
 fun NotesScreen(
     uiState: MainUiState,
     onOpenAddNote: () -> Unit,
+    onEditNote: (NoteEntity) -> Unit = {},
     onConvertToTask: (NoteEntity) -> Unit,
     onSummarizeWithAi: (NoteEntity) -> Unit,
     onDeleteNote: (Long) -> Unit,
@@ -144,6 +146,7 @@ fun NotesScreen(
                     note = note,
                     timeZoneId = uiState.prefs.timeZoneId,
                     usePersianDigits = uiState.prefs.usePersianDigits,
+                    onEdit = { onEditNote(note) },
                     onConvertToTask = { onConvertToTask(note) },
                     onSummarizeWithAi = { onSummarizeWithAi(note) },
                     onDelete = { onDeleteNote(note.id) }
@@ -160,6 +163,7 @@ private fun NoteCard(
     note: NoteEntity,
     timeZoneId: String,
     usePersianDigits: Boolean,
+    onEdit: () -> Unit,
     onConvertToTask: () -> Unit,
     onSummarizeWithAi: () -> Unit,
     onDelete: () -> Unit
@@ -195,8 +199,13 @@ private fun NoteCard(
                         maxLines = 1
                     )
                 }
-                IconButton(onClick = onDelete, modifier = Modifier.size(36.dp)) {
-                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "حذف یادداشت", modifier = Modifier.size(18.dp))
+                Row {
+                    IconButton(onClick = onEdit, modifier = Modifier.size(36.dp)) {
+                        Icon(Icons.Rounded.Edit, contentDescription = "ویرایش یادداشت", modifier = Modifier.size(18.dp))
+                    }
+                    IconButton(onClick = onDelete, modifier = Modifier.size(36.dp)) {
+                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "حذف یادداشت", modifier = Modifier.size(18.dp))
+                    }
                 }
             }
 

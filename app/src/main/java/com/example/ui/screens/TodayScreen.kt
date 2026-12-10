@@ -25,6 +25,7 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.Coffee
+import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.Insights
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Mic
@@ -76,6 +77,8 @@ fun TodayScreen(
     uiState: MainUiState,
     isSignedIn: Boolean = false,
     onOpenAssistant: () -> Unit,
+    onOpenNotes: () -> Unit = {},
+    onOpenQuickAddNote: () -> Unit = {},
     onOpenInsights: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenQuickAddTask: () -> Unit,
@@ -121,7 +124,9 @@ fun TodayScreen(
     }
 
     LazyColumn(
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier
+            .fillMaxSize()
+            .testTag("today_lazy_column"),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
@@ -301,6 +306,101 @@ fun TodayScreen(
                             tint = MaterialTheme.colorScheme.onPrimary,
                             modifier = Modifier.padding(10.dp)
                         )
+                    }
+                }
+            }
+        }
+
+        // 2.5 Quick Notes & Brain-Dump Card
+        item {
+            val latestNote = uiState.notes.firstOrNull()
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = auroraCardBorder(),
+                shape = MaterialTheme.shapes.large,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("today_notes_card")
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.size(40.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        Icons.Rounded.EditNote,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+                            Column {
+                                Text(
+                                    text = "یادداشت‌ها و افکار لحظه‌ای",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = if (latestNote != null) {
+                                        "آخرین یادداشت: ${latestNote.title}"
+                                    } else {
+                                        "ایده‌ها و افکار پراکنده را قبل از فراموشی سریع ثبت کن."
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                        Surface(
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            shape = RoundedCornerShape(50)
+                        ) {
+                            Text(
+                                text = "${JalaliCalendar.toPersianDigits(uiState.notes.size.toString())} مورد",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Button(
+                            onClick = onOpenQuickAddNote,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(46.dp)
+                                .testTag("today_quick_add_note_button")
+                        ) {
+                            Text("ثبت یادداشت")
+                        }
+                        OutlinedButton(
+                            onClick = onOpenNotes,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(46.dp)
+                                .testTag("today_open_notes_button")
+                        ) {
+                            Text("بخش یادداشت‌ها")
+                        }
                     }
                 }
             }

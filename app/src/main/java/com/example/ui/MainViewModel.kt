@@ -556,6 +556,22 @@ class MainViewModel(
         }
     }
 
+    fun updateNote(existing: NoteEntity, title: String, content: String, category: String) {
+        if (content.isBlank() && title.isBlank()) return
+        viewModelScope.launch {
+            val safeContent = content.ifBlank { title }.trim()
+            val safeTitle = title.ifBlank { safeContent.take(36) }.trim()
+            repo.updateNote(
+                existing.copy(
+                    title = safeTitle,
+                    content = safeContent,
+                    category = category.ifBlank { existing.category }
+                )
+            )
+            statusBanner.value = "یادداشت ویرایش شد."
+        }
+    }
+
     fun convertNoteToTask(note: NoteEntity) {
         viewModelScope.launch {
             val taskId = repo.createTask(

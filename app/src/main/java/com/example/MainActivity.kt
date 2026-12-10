@@ -50,11 +50,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.core.ai.configureAppCheck
+import com.example.core.data.db.NoteEntity
 import com.example.core.data.db.TaskListType
 import com.example.ui.MainViewModel
 import com.example.ui.components.QuickAddNoteSheet
@@ -172,6 +174,7 @@ fun ZehnYarAppShell(
     var activeSubScreen by remember { mutableStateOf(SubScreen.NONE) }
     var quickAddTaskDefaultList by remember { mutableStateOf<TaskListType?>(null) }
     var showQuickAddNote by remember { mutableStateOf(false) }
+    var editingNote by remember { mutableStateOf<NoteEntity?>(null) }
     var showQuickAddReminder by remember { mutableStateOf(false) }
 
     val notifPermissionLauncher = rememberLauncherForActivityResult(
@@ -252,10 +255,24 @@ fun ZehnYarAppShell(
         )
     }
 
-    if (showQuickAddNote) {
+    if (showQuickAddNote || editingNote != null) {
+        val targetNote = editingNote
         QuickAddNoteSheet(
-            onDismiss = { showQuickAddNote = false },
-            onSave = { title, content, cat -> viewModel.addQuickNote(title, content, cat) }
+            onDismiss = {
+                showQuickAddNote = false
+                editingNote = null
+            },
+            onSave = { title, content, cat ->
+                if (targetNote != null) {
+                    viewModel.updateNote(targetNote, title, content, cat)
+                } else {
+                    viewModel.addQuickNote(title, content, cat)
+                }
+            },
+            initialTitle = targetNote?.title.orEmpty(),
+            initialContent = targetNote?.content.orEmpty(),
+            initialCategory = targetNote?.category ?: "ایده",
+            isEditing = targetNote != null
         )
     }
 
@@ -298,7 +315,14 @@ fun ZehnYarAppShell(
                                         contentDescription = tab.labelFa
                                     )
                                 },
-                                label = { Text(tab.labelFa) },
+                                label = {
+                                    Text(
+                                        text = tab.labelFa,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
                                 modifier = Modifier.testTag("nav_tab_${tab.route}")
                             )
                         }
@@ -306,14 +330,23 @@ fun ZehnYarAppShell(
                 }
             },
             floatingActionButton = {
-                if (currentTab == AppTab.TODAY || currentTab == AppTab.LISTS) {
+                if (currentTab == AppTab.TODAY || currentTab == AppTab.LISTS || currentTab == AppTab.NOTES) {
                     FloatingActionButton(
-                        onClick = { quickAddTaskDefaultList = TaskListType.PRIMARY_FOCUS },
+                        onClick = {
+                            if (currentTab == AppTab.NOTES) {
+                                showQuickAddNote = true
+                            } else {
+                                quickAddTaskDefaultList = TaskListType.PRIMARY_FOCUS
+                            }
+                        },
                         containerColor = MaterialTheme.colorScheme.primary,
                         contentColor = MaterialTheme.colorScheme.onPrimary,
                         modifier = Modifier.testTag("main_fab_quick_add")
                     ) {
-                        Icon(Icons.Rounded.Add, contentDescription = "ثبت سریع کار")
+                        Icon(
+                            imageVector = Icons.Rounded.Add,
+                            contentDescription = if (currentTab == AppTab.NOTES) "ثبت سریع یادداشت" else "ثبت سریع کار"
+                        )
                     }
                 }
             }
@@ -336,7 +369,14 @@ fun ZehnYarAppShell(
                                         contentDescription = tab.labelFa
                                     )
                                 },
-                                label = { Text(tab.labelFa) },
+                                label = {
+                                    Text(
+                                        text = tab.labelFa,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
                                 modifier = Modifier.testTag("rail_tab_${tab.route}")
                             )
                         }
@@ -348,6 +388,8 @@ fun ZehnYarAppShell(
                         uiState = uiState,
                         isSignedIn = isSignedIn,
                         onOpenAssistant = { currentTab = AppTab.ASSISTANT },
+                        onOpenNotes = { currentTab = AppTab.NOTES },
+                        onOpenQuickAddNote = { showQuickAddNote = true },
                         onOpenInsights = { activeSubScreen = SubScreen.INSIGHTS },
                         onOpenSettings = { activeSubScreen = SubScreen.SETTINGS },
                         onOpenQuickAddTask = { quickAddTaskDefaultList = TaskListType.PRIMARY_FOCUS },
@@ -400,6 +442,7 @@ fun ZehnYarAppShell(
                     AppTab.NOTES -> NotesScreen(
                         uiState = uiState,
                         onOpenAddNote = { showQuickAddNote = true },
+                        onEditNote = { editingNote = it },
                         onConvertToTask = { viewModel.convertNoteToTask(it) },
                         onSummarizeWithAi = { viewModel.summarizeNoteWithAi(it) },
                         onDeleteNote = { viewModel.deleteNote(it) }

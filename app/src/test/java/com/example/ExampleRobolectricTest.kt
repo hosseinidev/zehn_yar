@@ -2,10 +2,12 @@ package com.example
 
 import android.content.Context
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.test.core.app.ApplicationProvider
 import com.example.core.ai.AiJsonParser
 import com.example.ui.MainViewModel
@@ -58,6 +60,13 @@ class ExampleRobolectricTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("today_talk_assistant_card").assertIsDisplayed()
         composeRule.onNodeWithTag("cloud_sync_status_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("today_lazy_column").performScrollToNode(hasTestTag("today_notes_card"))
+        composeRule.onNodeWithTag("today_notes_card").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("today_open_notes_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("add_note_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("main_fab_quick_add").assertIsDisplayed()
 
         composeRule.onNodeWithTag("nav_tab_assistant").performClick()
         composeRule.waitForIdle()
