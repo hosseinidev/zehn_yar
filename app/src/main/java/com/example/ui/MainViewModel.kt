@@ -1,8 +1,11 @@
 package com.example.ui
 
-import android.app.Application
-import androidx.lifecycle.AndroidViewModel
+import android.content.Context
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.core.ai.AiProviderRouter
 import com.example.core.ai.AssistantToolExecutor
 import com.example.core.ai.PendingConfirmationAction
@@ -24,23 +27,28 @@ import com.example.core.data.db.TaskStatus
 import com.example.core.data.prefs.AiProviderId
 import com.example.core.data.prefs.UserPreferences
 import com.example.core.data.prefs.UserPreferencesRepository
+import com.example.core.data.remote.FirestoreSyncRepository
+import com.example.core.data.remote.toFriendlyFirestoreMessageFa
 import com.example.core.data.repo.ZehnYarRepository
 import com.example.core.time.JalaliCalendar
 import com.example.planner.AdaptivePlannerEngine
 import com.example.reminders.ReminderScheduler
 import com.example.voice.PersianVoiceManager
+import com.example.voice.TtsPlaybackState
 import com.example.voice.VoiceUiState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 data class MainUiState(
+    val userId: String = "",
     val prefs: UserPreferences = UserPreferences(),
     val tasks: List<TaskEntity> = emptyList(),
     val subStepsByTask: Map<Long, List<SubStepEntity>> = emptyMap(),
@@ -53,27 +61,64 @@ data class MainUiState(
     val aiUsageLogs: List<AiUsageLogEntity> = emptyList(),
     val isAiThinking: Boolean = false,
     val aiErrorMessage: String? = null,
+    val cloudSyncError: String? = null,
     val pendingConfirmation: PendingConfirmationAction? = null,
     val voiceState: VoiceUiState = VoiceUiState.Idle,
+    val ttsState: TtsPlaybackState = TtsPlaybackState.Idle,
     val statusBannerFa: String? = null
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
-class MainViewModel(application: Application) : AndroidViewModel(application) {
+class MainViewModel(
+    appContext: Context,
+    private val userId: String,
+    enableCloudSync: Boolean = true
+) : ViewModel() {
 
-    private val db = AppDatabase.getInstance(application)
-    val prefsRepo = UserPreferencesRepository(application)
-    val repo = ZehnYarRepository(db, prefsRepo)
-    private val reminderScheduler = ReminderScheduler(application)
+    private val context = appContext.applicationContext
+    private val db = AppDatabase.getInstance(context)
+    val prefsRepo = UserPreferencesRepository(context)
+    private val firestoreSync: FirestoreSyncRepository? =
+        if (enableCloudSync && userId.isNotBlank()) FirestoreSyncRepository(context) else null
+    val repo = ZehnYarRepository(db, prefsRepo, firestoreSync)
+    private val reminderScheduler = ReminderScheduler(context)
     private val plannerEngine = AdaptivePlannerEngine()
     private val toolExecutor = AssistantToolExecutor(repo, reminderScheduler, plannerEngine)
-    private val aiRouter = AiProviderRouter(application, repo)
-    val voiceManager = PersianVoiceManager(application)
+    private val aiRouter = AiProviderRouter(context, repo)
+    val voiceManager = PersianVoiceManager(context, aiRouter)
 
     private val isAiThinking = MutableStateFlow(false)
     private val aiError = MutableStateFlow<String?>(null)
+    private val cloudSyncError = MutableStateFlow<String?>(null)
     private val pendingConfirm = MutableStateFlow<PendingConfirmationAction?>(null)
     private val statusBanner = MutableStateFlow<String?>(null)
+
+    init {
+        if (firestoreSync != null && userId.isNotBlank()) {
+            viewModelScope.launch {
+                firestoreSync.observeUserTasks(userId)
+                    .catch { e ->
+                        if (e is CancellationException) throw e
+                        cloudSyncError.value = toFriendlyFirestoreMessageFa(e)
+                    }
+                    .collect { cloudTasks ->
+                        cloudSyncError.value = null
+                        repo.applyCloudTasksSnapshot(cloudTasks)
+                    }
+            }
+            viewModelScope.launch {
+                firestoreSync.observeUserNotes(userId)
+                    .catch { e ->
+                        if (e is CancellationException) throw e
+                        cloudSyncError.value = toFriendlyFirestoreMessageFa(e)
+                    }
+                    .collect { cloudNotes ->
+                        cloudSyncError.value = null
+                        repo.applyCloudNotesSnapshot(cloudNotes)
+                    }
+            }
+        }
+    }
 
     private val todayPlanFlow = prefsRepo.preferencesFlow.flatMapLatest { prefs ->
         val dateKey = JalaliCalendar.fromUtcMillis(System.currentTimeMillis(), prefs.timeZoneId).toKey()
@@ -99,8 +144,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private data class TransientUiBundle(
         val thinking: Boolean,
         val error: String?,
+        val syncError: String?,
         val confirm: PendingConfirmationAction?,
         val voice: VoiceUiState,
+        val tts: TtsPlaybackState,
         val banner: String?
     )
 
@@ -125,13 +172,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private val transientBundleFlow = combine(
-        isAiThinking,
-        aiError,
-        pendingConfirm,
-        voiceManager.voiceState,
-        statusBanner
-    ) { thinking, err, confirm, voice, banner ->
-        TransientUiBundle(thinking, err, confirm, voice, banner)
+        combine(isAiThinking, aiError, cloudSyncError) { t, e, s -> Triple(t, e, s) },
+        combine(pendingConfirm, voiceManager.voiceState, voiceManager.ttsState, statusBanner) { c, v, tts, b ->
+            listOf<Any?>(c, v, tts, b)
+        }
+    ) { (thinking, err, syncErr), rest ->
+        TransientUiBundle(
+            thinking = thinking,
+            error = err,
+            syncError = syncErr,
+            confirm = rest[0] as PendingConfirmationAction?,
+            voice = rest[1] as VoiceUiState,
+            tts = rest[2] as TtsPlaybackState,
+            banner = rest[3] as String?
+        )
     }
 
     val uiState: StateFlow<MainUiState> = combine(
@@ -140,6 +194,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         transientBundleFlow
     ) { core, secondary, transient ->
         MainUiState(
+            userId = userId,
             prefs = core.prefs,
             tasks = core.tasks,
             subStepsByTask = core.subSteps.groupBy { it.taskId },
@@ -152,19 +207,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             aiUsageLogs = secondary.aiUsage,
             isAiThinking = transient.thinking,
             aiErrorMessage = transient.error,
+            cloudSyncError = transient.syncError,
             pendingConfirmation = transient.confirm,
             voiceState = transient.voice,
+            ttsState = transient.tts,
             statusBannerFa = transient.banner
         )
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
-        initialValue = MainUiState()
+        initialValue = MainUiState(userId = userId)
     )
 
     fun dismissBanner() {
         statusBanner.value = null
         aiError.value = null
+        cloudSyncError.value = null
+        voiceManager.dismissTtsError()
     }
 
     fun sendUserMessage(rawText: String) {
@@ -183,42 +242,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
                 val prefs = prefsRepo.getSnapshot()
                 val routed = aiRouter.sendTurn(text, prefs)
-                val structured = routed.result.structured
-
-                val execReport = toolExecutor.executeTools(structured.toolCalls, prefs)
-                pendingConfirm.value = execReport.pendingConfirmation
-
-                val fullReply = buildString {
-                    append(structured.assistantReplyFa)
-                    if (execReport.dynamicFindingsFa.isNotEmpty()) {
-                        append("\n\n")
-                        append(execReport.dynamicFindingsFa.joinToString("\n"))
-                    }
-                    if (!structured.followUpQuestionFa.isNullOrBlank()) {
-                        append("\n\n")
-                        append(structured.followUpQuestionFa)
-                    }
-                    if (!routed.failoverNotesFa.isNullOrBlank()) {
-                        append("\n\n")
-                        append("(${routed.failoverNotesFa})")
-                    }
-                }
-
-                val actionSummary = execReport.executedSummariesFa.joinToString(" • ")
-
-                repo.addChatMessage(
-                    ChatMessageEntity(
-                        role = "ASSISTANT",
-                        text = fullReply,
-                        actionSummary = actionSummary,
-                        providerName = "${routed.result.providerId.displayNameFa} (${routed.result.modelId})",
-                        isOfflineFallback = routed.result.providerId == AiProviderId.OFFLINE_NLP
-                    )
-                )
-
-                if (prefs.ttsEnabled) {
-                    voiceManager.speakPersian(structured.assistantReplyFa)
-                }
+                handleStructuredAiResponse(routed.result, routed.failoverNotesFa, prefs)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -226,6 +250,78 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             } finally {
                 isAiThinking.value = false
             }
+        }
+    }
+
+    fun sendVoiceAudio(audioBytes: ByteArray, mimeType: String = "audio/mp4") {
+        if (audioBytes.isEmpty() || isAiThinking.value) return
+
+        viewModelScope.launch {
+            aiError.value = null
+            isAiThinking.value = true
+            try {
+                val prefs = prefsRepo.getSnapshot()
+                val routed = aiRouter.sendVoiceTurn(audioBytes, mimeType, prefs)
+                val transcript = routed.result.structured.transcribedUserTextFa
+                    ?.takeIf { it.isNotBlank() }
+                    ?: "پیام صوتی ارسال‌شده"
+
+                repo.addChatMessage(
+                    ChatMessageEntity(
+                        role = "USER",
+                        text = transcript
+                    )
+                )
+                handleStructuredAiResponse(routed.result, routed.failoverNotesFa, prefs)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                aiError.value = e.localizedMessage ?: "خطایی در پردازش پیام صوتی رخ داد."
+            } finally {
+                isAiThinking.value = false
+            }
+        }
+    }
+
+    private suspend fun handleStructuredAiResponse(
+        result: com.example.core.ai.AiProviderResult.Success,
+        failoverNotesFa: String?,
+        prefs: UserPreferences
+    ) {
+        val structured = result.structured
+        val execReport = toolExecutor.executeTools(structured.toolCalls, prefs)
+        pendingConfirm.value = execReport.pendingConfirmation
+
+        val fullReply = buildString {
+            append(structured.assistantReplyFa)
+            if (execReport.dynamicFindingsFa.isNotEmpty()) {
+                append("\n\n")
+                append(execReport.dynamicFindingsFa.joinToString("\n"))
+            }
+            if (!structured.followUpQuestionFa.isNullOrBlank()) {
+                append("\n\n")
+                append(structured.followUpQuestionFa)
+            }
+            if (!failoverNotesFa.isNullOrBlank()) {
+                append("\n\n")
+                append("($failoverNotesFa)")
+            }
+        }
+
+        val actionSummary = execReport.executedSummariesFa.joinToString(" • ")
+
+        val msgId = repo.addChatMessage(
+            ChatMessageEntity(
+                role = "ASSISTANT",
+                text = fullReply,
+                actionSummary = actionSummary,
+                providerName = "${result.providerId.displayNameFa} (${result.modelId})",
+                isOfflineFallback = result.providerId == AiProviderId.OFFLINE_NLP
+            )
+        )
+
+        if (prefs.ttsEnabled) {
+            voiceManager.speakPersian(structured.assistantReplyFa, msgId)
         }
     }
 
@@ -433,6 +529,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 stepsToAdd.forEach { repo.addSubStep(task.id, it) }
                 statusBanner.value = "کار به ${JalaliCalendar.toPersianDigits(stepsToAdd.size.toString())} قدم کوچک تقسیم شد."
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                aiError.value = e.localizedMessage ?: "خطا در تقسیم‌بندی هوشمند کار."
             } finally {
                 isAiThinking.value = false
             }
@@ -482,6 +582,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     prefs
                 )
                 repo.updateNote(note.copy(summary = routed.result.structured.assistantReplyFa))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                aiError.value = e.localizedMessage ?: "خطا در خلاصه‌سازی یادداشت."
             } finally {
                 isAiThinking.value = false
             }
@@ -598,5 +702,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     override fun onCleared() {
         super.onCleared()
         voiceManager.release()
+    }
+
+    companion object {
+        fun provideFactory(
+            context: Context,
+            userId: String,
+            enableCloudSync: Boolean = true
+        ): ViewModelProvider.Factory = viewModelFactory {
+            initializer {
+                MainViewModel(context, userId, enableCloudSync)
+            }
+        }
     }
 }

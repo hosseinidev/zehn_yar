@@ -29,6 +29,66 @@ class AiProviderRouter(
     private val firebaseProvider by lazy { FirebaseAiProvider() }
     private val offlineProvider by lazy { OfflinePersianNlpEngine() }
 
+    suspend fun synthesizePersianSpeechWav(text: String): ByteArray {
+        if (!isNetworkAvailable()) {
+            throw IllegalStateException("برای تولید صدای فارسی طبیعی اینترنت لازم است.")
+        }
+        return firebaseProvider.synthesizePersianSpeechWav(text)
+    }
+
+    suspend fun sendVoiceTurn(
+        audioBytes: ByteArray,
+        mimeType: String,
+        prefs: UserPreferences
+    ): RoutedAiResponse {
+        if (!isNetworkAvailable()) {
+            throw IllegalStateException("برای پردازش پیام صوتی ضبط‌شده اتصال اینترنت لازم است. می‌توانی از گزینه «تبدیل آفلاین» یا تایپ متن استفاده کنی.")
+        }
+        val activeTasks = repo.getActiveTasksOnce()
+        val recentNotes = repo.searchNotes("")
+        val memoryFacts = repo.getTopMemoryFacts()
+        val recentChat = repo.getRecentChatMessages(6)
+
+        val sysInstr = AssistantPromptBuilder.buildSystemInstruction(prefs)
+        val contextPrompt = AssistantPromptBuilder.buildContextPrompt(
+            userMessage = "[پیام صوتی کاربر در فایل ضمیمه]",
+            prefs = prefs,
+            activeTasks = activeTasks,
+            recentNotes = recentNotes,
+            memoryFacts = memoryFacts,
+            recentChat = recentChat
+        )
+
+        val turnRequest = AiTurnRequest(
+            userMessage = "",
+            systemInstruction = sysInstr,
+            promptWithContext = contextPrompt,
+            preferredModelId = prefs.firebaseModelId
+        )
+
+        val outcome = firebaseProvider.generateStructuredReplyFromAudio(audioBytes, mimeType, turnRequest)
+        return when (outcome) {
+            is AiProviderResult.Success -> {
+                logUsage(outcome.structured.transcribedUserTextFa?.length ?: 20, outcome)
+                RoutedAiResponse(result = outcome)
+            }
+            is AiProviderResult.Failure -> {
+                repo.logAiUsage(
+                    AiUsageLogEntity(
+                        providerId = outcome.providerId.name,
+                        modelId = outcome.modelId,
+                        inputChars = audioBytes.size,
+                        outputChars = 0,
+                        latencyMs = outcome.latencyMs,
+                        success = false,
+                        errorSummary = outcome.message.take(120)
+                    )
+                )
+                throw IllegalStateException(outcome.message)
+            }
+        }
+    }
+
     suspend fun sendTurn(
         userMessage: String,
         prefs: UserPreferences

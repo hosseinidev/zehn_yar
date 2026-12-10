@@ -1,6 +1,5 @@
 package com.example.ui.screens
 
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,11 +17,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Coffee
+import androidx.compose.material.icons.rounded.Insights
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -31,9 +32,11 @@ import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -51,13 +54,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
-import com.example.R
 import com.example.core.data.db.DailyPlanSlotEntity
 import com.example.core.data.db.EnergyLevel
 import com.example.core.data.db.TaskEntity
@@ -66,12 +66,14 @@ import com.example.core.time.JalaliCalendar
 import com.example.ui.MainUiState
 import com.example.ui.components.AdhdFocusTimerDialog
 import com.example.ui.components.CalmEmptyState
+import com.example.ui.theme.auroraCardBorder
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TodayScreen(
     uiState: MainUiState,
     onOpenAssistant: () -> Unit,
+    onOpenInsights: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenQuickAddTask: () -> Unit,
     onSelectEnergy: (EnergyLevel) -> Unit,
@@ -90,6 +92,9 @@ fun TodayScreen(
 
     val activeTasks = remember(uiState.tasks) {
         uiState.tasks.filter { it.status != TaskStatus.DONE.name }
+    }
+    val doneTodayCount = remember(uiState.tasks) {
+        uiState.tasks.count { it.status == TaskStatus.DONE.name }
     }
     val overdueTasks = remember(activeTasks) {
         activeTasks.filter {
@@ -117,91 +122,117 @@ fun TodayScreen(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // 1. Calm Hero Header
+        // 1. Aurora Gradient Hero Card with Jalali Date, Insights & Settings buttons
         item {
             Card(
                 shape = MaterialTheme.shapes.large,
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+                colors = CardDefaults.cardColors(containerColor = Color.Transparent),
+                modifier = Modifier.fillMaxWidth()
             ) {
-                Box {
-                    Image(
-                        painter = painterResource(id = R.drawable.hero_calm_morning_1796920515216),
-                        contentDescription = "نمای آرام روز",
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(156.dp),
-                        contentScale = ContentScale.Crop
-                    )
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(156.dp)
-                            .background(
-                                Brush.verticalGradient(
-                                    colors = listOf(
-                                        Color.Black.copy(alpha = 0.15f),
-                                        Color.Black.copy(alpha = 0.62f)
-                                    )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            Brush.linearGradient(
+                                colors = listOf(
+                                    MaterialTheme.colorScheme.primary,
+                                    MaterialTheme.colorScheme.secondary
                                 )
                             )
-                    )
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .align(Alignment.TopStart)
-                            .padding(12.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
-                            shape = RoundedCornerShape(50)
+                        )
+                        .padding(18.dp)
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
+                            Surface(
+                                color = Color.White.copy(alpha = 0.20f),
+                                shape = RoundedCornerShape(50)
+                            ) {
+                                Text(
+                                    text = jalaliToday.formatFa(prefs.usePersianDigits),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = Color.White,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                )
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                IconButton(
+                                    onClick = onOpenInsights,
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.White.copy(alpha = 0.18f))
+                                        .testTag("open_insights_button")
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Insights,
+                                        contentDescription = "روند و حافظه",
+                                        tint = Color.White
+                                    )
+                                }
+                                IconButton(
+                                    onClick = onOpenSettings,
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.White.copy(alpha = 0.18f))
+                                        .testTag("open_settings_button")
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Settings,
+                                        contentDescription = "تنظیمات",
+                                        tint = Color.White
+                                    )
+                                }
+                            }
+                        }
+
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(
-                                text = jalaliToday.formatFa(prefs.usePersianDigits),
-                                style = MaterialTheme.typography.labelLarge,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                text = "ذهن‌یار کنار توست",
+                                style = MaterialTheme.typography.headlineSmall,
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "فقط قدم بعدی مهم است؛ بقیه افکار را به من بسپار.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = Color.White.copy(alpha = 0.90f)
                             )
                         }
-                        IconButton(
-                            onClick = onOpenSettings,
-                            modifier = Modifier
-                                .size(48.dp)
-                                .clip(RoundedCornerShape(50))
-                                .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.85f))
-                                .testTag("open_settings_button")
-                        ) {
-                            Icon(Icons.Rounded.Settings, contentDescription = "تنظیمات")
-                        }
-                    }
 
-                    Column(
-                        modifier = Modifier
-                            .align(Alignment.BottomStart)
-                            .padding(16.dp)
-                    ) {
-                        Text(
-                            text = "ذهن‌یار کنار توست",
-                            style = MaterialTheme.typography.headlineSmall,
-                            color = Color.White,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = "نیازی نیست همه چیز را با هم نگه داری؛ فقط قدم الان مهم است.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Color.White.copy(alpha = 0.92f)
-                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            HeroPillStat(
+                                label = "کار باز",
+                                value = JalaliCalendar.toPersianDigits(activeTasks.size.toString()),
+                                modifier = Modifier.weight(1f)
+                            )
+                            HeroPillStat(
+                                label = "تکمیل‌شده",
+                                value = JalaliCalendar.toPersianDigits(doneTodayCount.toString()),
+                                modifier = Modifier.weight(1f)
+                            )
+                            HeroPillStat(
+                                label = "انرژی",
+                                value = prefs.currentEnergyLevel.labelFa,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
                     }
                 }
             }
         }
 
-        // 2. Quick Talk-to-Assistant Bar (Primary Entry Point!)
+        // 2. Quick Talk-to-Assistant Launch Card
         item {
             Card(
                 onClick = onOpenAssistant,
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = auroraCardBorder(),
                 shape = MaterialTheme.shapes.large,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -215,22 +246,31 @@ fun TodayScreen(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                        Icon(
-                            Icons.Rounded.AutoAwesome,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onPrimaryContainer
-                        )
+                        Surface(
+                            color = MaterialTheme.colorScheme.tertiaryContainer,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.size(44.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    Icons.Rounded.AutoAwesome,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.tertiary
+                                )
+                            }
+                        }
                         Spacer(Modifier.width(12.dp))
                         Column {
                             Text(
                                 text = "با دستیار صحبت کن یا بنویس...",
                                 style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
                                 text = "«فردا ساعت ۱۰ جلسه دارم، یادم بنداز گزارش بنویسم»",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
@@ -249,24 +289,30 @@ fun TodayScreen(
             }
         }
 
-        // 3. Energy Check-in (Adaptive ADHD Planning)
+        // 3. Energy Check-in
         item {
             Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = auroraCardBorder(),
                 shape = MaterialTheme.shapes.medium
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
                     Text(
-                        text = "الان سطحت از نظر انرژی چطوره؟",
+                        text = "الان سطح انرژیت چطوره؟",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold
                     )
                     Spacer(Modifier.height(8.dp))
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         EnergyLevel.entries.forEach { level ->
+                            val selected = prefs.currentEnergyLevel == level
                             FilterChip(
-                                selected = prefs.currentEnergyLevel == level,
+                                selected = selected,
                                 onClick = { onSelectEnergy(level) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                                ),
                                 label = { Text(level.labelFa) },
                                 modifier = Modifier.testTag("energy_chip_${level.name}")
                             )
@@ -276,36 +322,46 @@ fun TodayScreen(
             }
         }
 
-        // 4. Single Next Right Action Card (Anti-Overwhelm!)
+        // 4. Single Next Right Action Card
         item {
             if (nextActionTask != null) {
                 Card(
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surface
+                    ),
+                    border = auroraCardBorder(),
                     shape = MaterialTheme.shapes.large,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
                         modifier = Modifier.padding(18.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = "الان چه کاری انجام بدهم؟",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer
-                            )
+                            Surface(
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                shape = RoundedCornerShape(50)
+                            ) {
+                                Text(
+                                    text = "قدم بعدی پیشنهادی",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
                             nextActionTask.estimatedMinutes?.let { mins ->
                                 Surface(
-                                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.7f),
+                                    color = MaterialTheme.colorScheme.surfaceVariant,
                                     shape = RoundedCornerShape(50)
                                 ) {
                                     Text(
                                         text = "${JalaliCalendar.toPersianDigits(mins.toString())} دقیقه",
                                         style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                                     )
                                 }
@@ -314,22 +370,26 @@ fun TodayScreen(
 
                         Text(
                             text = nextActionTask.title,
-                            style = MaterialTheme.typography.headlineSmall,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            style = MaterialTheme.typography.titleLarge,
+                            color = MaterialTheme.colorScheme.onSurface,
                             fontWeight = FontWeight.Bold
                         )
 
                         if (!nextStepText.isNullOrBlank()) {
                             Text(
-                                text = "قدم اول: $nextStepText",
+                                text = "شروع از: $nextStepText",
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f)
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
 
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             Button(
                                 onClick = { focusTimerTaskTitle = nextActionTask.title },
+                                shape = RoundedCornerShape(14.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.primary
+                                ),
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(48.dp)
@@ -341,6 +401,7 @@ fun TodayScreen(
                             }
                             OutlinedButton(
                                 onClick = { onToggleTaskDone(nextActionTask) },
+                                shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(48.dp)
@@ -363,7 +424,7 @@ fun TodayScreen(
             }
         }
 
-        // 5. Gentle Overdue Notice (Zero Guilt)
+        // 5. Gentle Overdue Notice
         if (overdueTasks.isNotEmpty()) {
             item {
                 Card(
@@ -391,7 +452,7 @@ fun TodayScreen(
                                     color = MaterialTheme.colorScheme.onTertiaryContainer
                                 )
                                 Text(
-                                    text = "مشکلی نیست؛ می‌توانی آرام به فردا منتقلشان کنی.",
+                                    text = "بدون استرس می‌توانی به فردا منتقلشان کنی.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.85f)
                                 )
@@ -417,7 +478,8 @@ fun TodayScreen(
             ) {
                 Text(
                     text = "برنامه تطبیقی امروز",
-                    style = MaterialTheme.typography.titleLarge
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold
                 )
                 TextButton(
                     onClick = onRegeneratePlan,
@@ -433,22 +495,23 @@ fun TodayScreen(
         if (uiState.todayPlanSlots.isEmpty()) {
             item {
                 Card(
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = auroraCardBorder(),
                     shape = MaterialTheme.shapes.medium
                 ) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(16.dp),
+                            .padding(18.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Text(
-                            text = "هنوز برنامه زمانی امروز ساخته نشده است.",
+                            text = "هنوز برنامه زمانی امروز چیده نشده است.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        Spacer(Modifier.height(8.dp))
-                        OutlinedButton(onClick = onRegeneratePlan) {
+                        Spacer(Modifier.height(10.dp))
+                        OutlinedButton(onClick = onRegeneratePlan, shape = RoundedCornerShape(14.dp)) {
                             Text("ساخت برنامه متعادل امروز")
                         }
                     }
@@ -464,7 +527,38 @@ fun TodayScreen(
             }
         }
 
-        item { Spacer(Modifier.height(72.dp)) }
+        item { Spacer(Modifier.height(76.dp)) }
+    }
+}
+
+@Composable
+private fun HeroPillStat(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        color = Color.White.copy(alpha = 0.16f),
+        shape = RoundedCornerShape(14.dp),
+        modifier = modifier
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(
+                text = value,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = Color.White,
+                maxLines = 1
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = Color.White.copy(alpha = 0.88f)
+            )
+        }
     }
 }
 
@@ -483,11 +577,12 @@ private fun DailyPlanSlotCard(
         onClick = { if (!isBreak) onToggle() },
         colors = CardDefaults.cardColors(
             containerColor = when {
-                isBreak -> MaterialTheme.colorScheme.surface
+                isBreak -> MaterialTheme.colorScheme.surfaceVariant
                 slot.isCompleted -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f)
-                else -> MaterialTheme.colorScheme.surfaceVariant
+                else -> MaterialTheme.colorScheme.surface
             }
         ),
+        border = auroraCardBorder(),
         shape = MaterialTheme.shapes.medium
     ) {
         Row(
@@ -517,6 +612,7 @@ private fun DailyPlanSlotCard(
                 Text(
                     text = slot.title,
                     style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
                     textDecoration = if (slot.isCompleted) TextDecoration.LineThrough else TextDecoration.None
                 )
                 if (slot.reasonFa.isNotBlank()) {
@@ -535,7 +631,7 @@ private fun DailyPlanSlotCard(
                     else -> Icons.Rounded.Schedule
                 },
                 contentDescription = null,
-                tint = if (slot.isCompleted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                tint = if (slot.isCompleted) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
     }

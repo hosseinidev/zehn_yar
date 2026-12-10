@@ -131,7 +131,8 @@ data class AiToolCall(
 data class AiStructuredReply(
     val assistantReplyFa: String,
     val followUpQuestionFa: String? = null,
-    val toolCalls: List<AiToolCall> = emptyList()
+    val toolCalls: List<AiToolCall> = emptyList(),
+    val transcribedUserTextFa: String? = null
 )
 
 data class AiTurnRequest(

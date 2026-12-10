@@ -1,0 +1,113 @@
+{
+  "entities": {
+    "TaskRecord": {
+      "title": "TaskRecord",
+      "description": "User-owned ADHD task or fixed appointment synced under /users/{userId}/tasks/{taskId}. Timestamps use FieldValue.serverTimestamp().",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Authenticated owner UID matching request.auth.uid"
+        },
+        "title": {
+          "type": "string",
+          "description": "Task title in Persian or English (1..200 chars)"
+        },
+        "description": {
+          "type": "string",
+          "description": "Optional task description (0..2000 chars)"
+        },
+        "listType": {
+          "type": "string",
+          "enum": ["PRIMARY_FOCUS", "BACKLOG_LIFE"],
+          "description": "Dual list destination"
+        },
+        "priority": {
+          "type": "string",
+          "enum": ["URGENT", "HIGH", "MEDIUM", "LOW"],
+          "description": "Priority level"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["TODO", "IN_PROGRESS", "DONE", "POSTPONED"],
+          "description": "Current completion status"
+        },
+        "category": {
+          "type": "string",
+          "description": "Task category"
+        },
+        "fixedEvent": {
+          "type": "boolean",
+          "description": "Whether appointment time is fixed"
+        },
+        "estimatedMinutes": {
+          "type": "integer",
+          "description": "Optional estimated minutes"
+        },
+        "scheduledAtUtc": {
+          "type": "integer",
+          "description": "Optional scheduled epoch millis in UTC"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp()"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp()"
+        }
+      },
+      "required": ["userId", "title", "listType", "priority", "status", "createdAt", "updatedAt"]
+    },
+    "NoteRecord": {
+      "title": "NoteRecord",
+      "description": "User-owned brain-dump note synced under /users/{userId}/notes/{noteId}. Timestamps use FieldValue.serverTimestamp().",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Authenticated owner UID matching request.auth.uid"
+        },
+        "title": {
+          "type": "string",
+          "description": "Note title (1..200 chars)"
+        },
+        "content": {
+          "type": "string",
+          "description": "Note body (1..5000 chars)"
+        },
+        "category": {
+          "type": "string",
+          "description": "Note category"
+        },
+        "summary": {
+          "type": "string",
+          "description": "Optional AI summary"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp()"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp()"
+        }
+      },
+      "required": ["userId", "title", "content", "category", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/tasks/{taskId}": {
+      "schema": { "$ref": "#/entities/TaskRecord" },
+      "description": "Per-user isolated tasks and appointments"
+    },
+    "/users/{userId}/notes/{noteId}": {
+      "schema": { "$ref": "#/entities/NoteRecord" },
+      "description": "Per-user isolated quick notes and ideas"
+    }
+  }
+}

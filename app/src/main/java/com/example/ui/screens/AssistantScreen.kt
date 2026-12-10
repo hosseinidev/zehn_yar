@@ -4,7 +4,12 @@ import android.Manifest
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -20,14 +25,19 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.OfflineBolt
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.StopCircle
 import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
@@ -36,14 +46,18 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -52,12 +66,19 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.example.core.data.db.ChatMessageEntity
+import com.example.core.time.JalaliCalendar
 import com.example.ui.MainUiState
+import com.example.ui.theme.auroraCardBorder
+import com.example.voice.TtsPlaybackState
 import com.example.voice.VoiceUiState
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -65,10 +86,13 @@ import com.example.voice.VoiceUiState
 fun AssistantScreen(
     uiState: MainUiState,
     onSendMessage: (String) -> Unit,
-    onStartVoice: () -> Unit,
+    onSendVoiceAudio: (ByteArray, String) -> Unit,
+    onStartVoice: (preferOfflineDictation: Boolean) -> Unit,
     onStopVoice: () -> Unit,
+    onCancelVoice: () -> Unit,
     onConsumeVoiceResult: () -> Unit,
-    onSpeakText: (String) -> Unit,
+    onSpeakText: (text: String, messageId: Long) -> Unit,
+    onDismissTtsError: () -> Unit,
     onConfirmPending: () -> Unit,
     onCancelPending: () -> Unit,
     onClearChat: () -> Unit,
@@ -77,6 +101,7 @@ fun AssistantScreen(
 ) {
     val context = LocalContext.current
     var inputText by remember { mutableStateOf("") }
+    var preferOfflineDictation by remember { mutableStateOf(false) }
     var micPermissionError by remember { mutableStateOf<String?>(null) }
     val listState = rememberLazyListState()
 
@@ -85,21 +110,24 @@ fun AssistantScreen(
     ) { granted ->
         if (granted) {
             micPermissionError = null
-            onStartVoice()
+            onStartVoice(preferOfflineDictation)
         } else {
-            micPermissionError = "برای ثبت صوتی نیاز به مجوز میکروفون است."
+            micPermissionError = "برای صحبت کردن با دستیار، مجوز میکروفون لازم است."
         }
     }
 
     LaunchedEffect(uiState.voiceState) {
         when (val vs = uiState.voiceState) {
-            is VoiceUiState.Result -> {
-                inputText = vs.text
+            is VoiceUiState.AudioCaptured -> {
+                onConsumeVoiceResult()
+                onSendVoiceAudio(vs.audioBytes, vs.mimeType)
+            }
+            is VoiceUiState.DictationResult -> {
                 onConsumeVoiceResult()
                 onSendMessage(vs.text)
                 inputText = ""
             }
-            is VoiceUiState.Listening -> {
+            is VoiceUiState.ListeningDictation -> {
                 if (vs.partialText.isNotBlank()) {
                     inputText = vs.partialText
                 }
@@ -108,6 +136,7 @@ fun AssistantScreen(
                 micPermissionError = vs.messageFa
                 onConsumeVoiceResult()
             }
+            is VoiceUiState.RecordingAudio,
             VoiceUiState.Idle -> Unit
         }
     }
@@ -121,47 +150,109 @@ fun AssistantScreen(
     val starterPrompts = remember {
         listOf(
             "فردا صبح باید برم دکتر، بعدش به علی زنگ بزنم، قبض اینترنت هم یادم بنداز",
-            "فردا ساعت ۱۰ جلسه دارم، قبلش باید گزارش رو آماده کنم. یادم بنداز ساعت ۸ شروعش کنم",
+            "فردا ساعت ۱۰ جلسه دارم، قبلش گزارش رو بنویسم",
             "برنامه امروز را متناسب با انرژیم بچین",
             "کارهای عقب‌افتاده‌ام چیا هستن؟"
         )
     }
 
-    Column(modifier = modifier.fillMaxSize()) {
-        // Top status bar with active AI provider
+    val ttsErrorMessage = (uiState.ttsState as? TtsPlaybackState.Error)?.messageFa
+    val activeErrorBanner = micPermissionError ?: uiState.aiErrorMessage ?: ttsErrorMessage
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+    ) {
+        // Aurora Top Header
         Surface(
             color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 1.dp,
+            border = auroraCardBorder(),
             modifier = Modifier.fillMaxWidth()
         ) {
-            Row(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                    Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                    Spacer(Modifier.width(8.dp))
-                    Column {
-                        Text("دستیار هوشمند ذهن‌یار", style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            text = "موتور فعال: ${uiState.prefs.activeProvider.displayNameFa}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-                Row {
-                    if (uiState.chatMessages.isNotEmpty()) {
-                        IconButton(onClick = onClearChat) {
-                            Icon(Icons.Rounded.DeleteOutline, contentDescription = "پاک کردن گفتگو")
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.size(38.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    Icons.Rounded.AutoAwesome,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                        Spacer(Modifier.width(10.dp))
+                        Column {
+                            Text(
+                                text = "دستیار هوشمند ذهن‌یار",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "موتور فعال: ${uiState.prefs.activeProvider.displayNameFa}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                     }
-                    IconButton(onClick = onOpenSettings) {
-                        Icon(Icons.Rounded.Settings, contentDescription = "تنظیمات هوش مصنوعی")
+                    Row {
+                        if (uiState.chatMessages.isNotEmpty()) {
+                            IconButton(onClick = onClearChat) {
+                                Icon(Icons.Rounded.DeleteOutline, contentDescription = "پاک کردن گفتگو")
+                            }
+                        }
+                        IconButton(onClick = onOpenSettings) {
+                            Icon(Icons.Rounded.Settings, contentDescription = "تنظیمات هوش مصنوعی")
+                        }
                     }
+                }
+
+                // Voice Mode Toggle Chips (Universal Cloud Audio vs Offline Device Dictation)
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    FilterChip(
+                        selected = !preferOfflineDictation,
+                        onClick = { preferOfflineDictation = false },
+                        leadingIcon = {
+                            Icon(Icons.Rounded.GraphicEq, contentDescription = null, modifier = Modifier.size(16.dp))
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                        ),
+                        label = { Text("صوت هوشمند (دقیق)", style = MaterialTheme.typography.labelMedium) },
+                        modifier = Modifier.testTag("voice_mode_smart_chip")
+                    )
+                    FilterChip(
+                        selected = preferOfflineDictation,
+                        onClick = { preferOfflineDictation = true },
+                        leadingIcon = {
+                            Icon(Icons.Rounded.OfflineBolt, contentDescription = null, modifier = Modifier.size(16.dp))
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                            selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer
+                        ),
+                        label = { Text("دیکته آفلاین", style = MaterialTheme.typography.labelMedium) },
+                        modifier = Modifier.testTag("voice_mode_offline_chip")
+                    )
                 }
             }
         }
@@ -178,7 +269,8 @@ fun AssistantScreen(
             if (uiState.chatMessages.isEmpty()) {
                 item {
                     Card(
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        border = auroraCardBorder(),
                         shape = MaterialTheme.shapes.large
                     ) {
                         Column(
@@ -187,10 +279,11 @@ fun AssistantScreen(
                         ) {
                             Text(
                                 text = "سلام! راحت و محاوره‌ای هرچی تو ذهنت هست بگو یا بنویس:",
-                                style = MaterialTheme.typography.titleMedium
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold
                             )
                             Text(
-                                text = "من کارها، قرارها، یادآورها و یادداشت‌ها را از صحبتت جدا می‌کنم و در زمان مناسب یادآوری می‌کنم.",
+                                text = "من صحبت‌های فارسی تو را می‌شنوم و می‌خوانم؛ کارها، قرارها، یادآورها و یادداشت‌ها را دقیق جدا و ثبت می‌کنم.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -212,24 +305,31 @@ fun AssistantScreen(
                 items(uiState.chatMessages, key = { it.id }) { msg ->
                     ChatBubble(
                         message = msg,
-                        onSpeak = { onSpeakText(msg.text) }
+                        ttsState = uiState.ttsState,
+                        onSpeak = { onSpeakText(msg.text, msg.id) }
                     )
                 }
             }
 
             if (uiState.isAiThinking) {
                 item {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(vertical = 8.dp)
+                    Surface(
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier.padding(vertical = 4.dp)
                     ) {
-                        CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-                        Spacer(Modifier.width(10.dp))
-                        Text(
-                            text = "در حال درک پیام و سازمان‌دهی...",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                        ) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                            Spacer(Modifier.width(10.dp))
+                            Text(
+                                text = "در حال شنیدن، درک پیام و سازمان‌دهی...",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                        }
                     }
                 }
             }
@@ -244,7 +344,8 @@ fun AssistantScreen(
                             Text(
                                 text = "تأیید عملیات حساس",
                                 style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.onErrorContainer
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                fontWeight = FontWeight.Bold
                             )
                             Text(
                                 text = pending.descriptionFa,
@@ -269,24 +370,59 @@ fun AssistantScreen(
             }
         }
 
-        if (micPermissionError != null || uiState.aiErrorMessage != null) {
+        if (activeErrorBanner != null) {
             Surface(
                 color = MaterialTheme.colorScheme.errorContainer,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Text(
-                    text = micPermissionError ?: uiState.aiErrorMessage.orEmpty(),
-                    color = MaterialTheme.colorScheme.onErrorContainer,
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = activeErrorBanner,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(
+                        onClick = {
+                            micPermissionError = null
+                            onDismissTtsError()
+                        },
+                        modifier = Modifier.size(28.dp)
+                    ) {
+                        Icon(
+                            Icons.Rounded.Close,
+                            contentDescription = "بستن خطا",
+                            tint = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        // Animated Active Voice Recording Bar (MediaRecorder)
+        val recordingState = uiState.voiceState as? VoiceUiState.RecordingAudio
+        AnimatedVisibility(visible = recordingState != null) {
+            if (recordingState != null) {
+                VoiceRecordingPanel(
+                    elapsedSeconds = recordingState.elapsedSeconds,
+                    amplitude = recordingState.amplitude,
+                    onCancel = onCancelVoice,
+                    onStopAndSend = onStopVoice
                 )
             }
         }
 
         // Voice + Text Input Bar
         Surface(
-            color = MaterialTheme.colorScheme.surfaceVariant,
-            tonalElevation = 4.dp,
+            color = MaterialTheme.colorScheme.surface,
+            border = auroraCardBorder(),
             modifier = Modifier.fillMaxWidth()
         ) {
             Row(
@@ -295,25 +431,38 @@ fun AssistantScreen(
                     .padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                val isListening = uiState.voiceState is VoiceUiState.Listening
+                val isListening = uiState.voiceState is VoiceUiState.RecordingAudio ||
+                    uiState.voiceState is VoiceUiState.ListeningDictation
+
                 FilledIconButton(
                     onClick = {
                         if (isListening) {
                             onStopVoice()
                         } else {
+                            micPermissionError = null
                             val hasPerm = ContextCompat.checkSelfPermission(
                                 context,
                                 Manifest.permission.RECORD_AUDIO
                             ) == PackageManager.PERMISSION_GRANTED
                             if (hasPerm) {
-                                onStartVoice()
+                                onStartVoice(preferOfflineDictation)
                             } else {
                                 micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                             }
                         }
                     },
+                    enabled = !uiState.isAiThinking,
                     colors = IconButtonDefaults.filledIconButtonColors(
-                        containerColor = if (isListening) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primaryContainer
+                        containerColor = if (isListening) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            MaterialTheme.colorScheme.primaryContainer
+                        },
+                        contentColor = if (isListening) {
+                            MaterialTheme.colorScheme.onError
+                        } else {
+                            MaterialTheme.colorScheme.primary
+                        }
                     ),
                     modifier = Modifier
                         .size(48.dp)
@@ -321,7 +470,7 @@ fun AssistantScreen(
                 ) {
                     Icon(
                         if (isListening) Icons.Rounded.Stop else Icons.Rounded.Mic,
-                        contentDescription = if (isListening) "توقف ضبط" else "صحبت به فارسی"
+                        contentDescription = if (isListening) "توقف و ارسال صدا" else "صحبت به فارسی"
                     )
                 }
 
@@ -330,9 +479,21 @@ fun AssistantScreen(
                 OutlinedTextField(
                     value = inputText,
                     onValueChange = { inputText = it },
-                    placeholder = { Text(if (isListening) "در حال شنیدن..." else "بگو چه کاری داری...") },
+                    placeholder = {
+                        Text(
+                            when (uiState.voiceState) {
+                                is VoiceUiState.RecordingAudio -> "در حال ضبط صدا... برای ارسال دکمه توقف را بزن"
+                                is VoiceUiState.ListeningDictation -> "در حال شنیدن فارسی..."
+                                else -> "بگو چه کاری داری..."
+                            }
+                        )
+                    },
                     maxLines = 4,
-                    shape = RoundedCornerShape(24.dp),
+                    shape = RoundedCornerShape(22.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = MaterialTheme.colorScheme.primary,
+                        unfocusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)
+                    ),
                     modifier = Modifier
                         .weight(1f)
                         .testTag("assistant_text_input")
@@ -349,6 +510,10 @@ fun AssistantScreen(
                         }
                     },
                     enabled = inputText.isNotBlank() && !uiState.isAiThinking,
+                    colors = IconButtonDefaults.filledIconButtonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary
+                    ),
                     modifier = Modifier
                         .size(48.dp)
                         .testTag("assistant_send_button")
@@ -361,11 +526,92 @@ fun AssistantScreen(
 }
 
 @Composable
+private fun VoiceRecordingPanel(
+    elapsedSeconds: Int,
+    amplitude: Float,
+    onCancel: () -> Unit,
+    onStopAndSend: () -> Unit
+) {
+    val smoothedAmp by animateFloatAsState(targetValue = amplitude, label = "voice_amp")
+    val mins = elapsedSeconds / 60
+    val secs = elapsedSeconds % 60
+    val timerText = JalaliCalendar.toPersianDigits("%02d:%02d".format(mins, secs))
+
+    Surface(
+        color = MaterialTheme.colorScheme.primaryContainer,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                Box(
+                    modifier = Modifier
+                        .size(12.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.error)
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = "در حال ضبط ($timerText)",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Spacer(Modifier.width(12.dp))
+                // Mini live amplitude bars
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    listOf(0.55f, 0.9f, 1.0f, 0.75f, 0.45f).forEach { factor ->
+                        val barH = (8f + 18f * smoothedAmp * factor).dp
+                        Box(
+                            modifier = Modifier
+                                .width(4.dp)
+                                .height(barH)
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(MaterialTheme.colorScheme.primary)
+                        )
+                    }
+                }
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                TextButton(
+                    onClick = onCancel,
+                    modifier = Modifier.testTag("cancel_voice_button")
+                ) {
+                    Text("لغو", color = MaterialTheme.colorScheme.error)
+                }
+                Button(
+                    onClick = onStopAndSend,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.testTag("stop_and_send_voice_button")
+                ) {
+                    Icon(Icons.Rounded.Stop, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("توقف و ارسال")
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun ChatBubble(
     message: ChatMessageEntity,
+    ttsState: TtsPlaybackState,
     onSpeak: () -> Unit
 ) {
     val isUser = message.role == "USER"
+    val isThisLoading = ttsState is TtsPlaybackState.Loading && ttsState.messageId == message.id
+    val isThisSpeaking = ttsState is TtsPlaybackState.Speaking && ttsState.messageId == message.id
+
     Column(
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = if (isUser) Alignment.End else Alignment.Start
@@ -375,14 +621,15 @@ private fun ChatBubble(
                 containerColor = if (isUser) {
                     MaterialTheme.colorScheme.primary
                 } else {
-                    MaterialTheme.colorScheme.surfaceVariant
+                    MaterialTheme.colorScheme.surface
                 }
             ),
+            border = if (isUser) null else auroraCardBorder(),
             shape = RoundedCornerShape(
-                topStart = 18.dp,
-                topEnd = 18.dp,
-                bottomStart = if (isUser) 18.dp else 4.dp,
-                bottomEnd = if (isUser) 4.dp else 18.dp
+                topStart = 20.dp,
+                topEnd = 20.dp,
+                bottomStart = if (isUser) 20.dp else 6.dp,
+                bottomEnd = if (isUser) 6.dp else 20.dp
             ),
             modifier = Modifier.fillMaxWidth(0.90f)
         ) {
@@ -416,15 +663,61 @@ private fun ChatBubble(
                         Text(
                             text = message.providerName,
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f)
                         )
-                        IconButton(onClick = onSpeak, modifier = Modifier.size(32.dp)) {
-                            Icon(
-                                Icons.Rounded.VolumeUp,
-                                contentDescription = "پخش صوتی پاسخ",
-                                modifier = Modifier.size(18.dp),
-                                tint = MaterialTheme.colorScheme.primary
-                            )
+                        Surface(
+                            onClick = onSpeak,
+                            color = if (isThisSpeaking) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant
+                            },
+                            shape = RoundedCornerShape(50),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+                            modifier = Modifier.testTag("speak_message_${message.id}")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                when {
+                                    isThisLoading -> {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(14.dp),
+                                            strokeWidth = 2.dp
+                                        )
+                                        Text("تولید صدا...", style = MaterialTheme.typography.labelSmall)
+                                    }
+                                    isThisSpeaking -> {
+                                        Icon(
+                                            Icons.Rounded.StopCircle,
+                                            contentDescription = "توقف خوانش",
+                                            modifier = Modifier.size(16.dp),
+                                            tint = MaterialTheme.colorScheme.primary
+                                        )
+                                        Text(
+                                            "در حال خواندن",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                    else -> {
+                                        Icon(
+                                            Icons.Rounded.VolumeUp,
+                                            contentDescription = "پخش صوتی پاسخ",
+                                            modifier = Modifier.size(16.dp),
+                                            tint = MaterialTheme.colorScheme.primary
+                                        )
+                                        Text(
+                                            "خواندن فارسی",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }

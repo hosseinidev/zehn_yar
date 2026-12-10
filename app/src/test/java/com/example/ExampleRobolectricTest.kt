@@ -2,11 +2,18 @@ package com.example
 
 import android.content.Context
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
+import com.example.core.ai.AiJsonParser
+import com.example.ui.MainViewModel
+import com.example.ui.screens.AuthScreen
+import com.example.ui.theme.ZehnYarTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -18,7 +25,7 @@ import org.robolectric.annotation.Config
 class ExampleRobolectricTest {
 
     @get:Rule
-    val composeRule = createAndroidComposeRule<MainActivity>()
+    val composeRule = createComposeRule()
 
     @Test
     fun `app name matches localized Persian brand`() {
@@ -28,13 +35,34 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `navigation across primary tabs renders cleanly`() {
+    fun `auth screen renders Google sign in action`() {
+        composeRule.setContent {
+            ZehnYarTheme(isRtl = true) {
+                AuthScreen()
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("google_sign_in_button").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun `navigation across primary tabs and voice controls render cleanly`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val vm = MainViewModel(context, userId = "test-user", enableCloudSync = false)
+        composeRule.setContent {
+            ZehnYarTheme(isRtl = true) {
+                ZehnYarAppShell(viewModel = vm, userEmail = "test@example.com")
+            }
+        }
+
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("today_talk_assistant_card").assertIsDisplayed()
 
         composeRule.onNodeWithTag("nav_tab_assistant").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("assistant_text_input").assertIsDisplayed()
+        composeRule.onNodeWithTag("assistant_mic_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("voice_mode_offline_chip").assertIsDisplayed()
 
         composeRule.onNodeWithTag("nav_tab_lists").performClick()
         composeRule.waitForIdle()
@@ -49,6 +77,7 @@ class ExampleRobolectricTest {
     fun `ai json parser parses structured output cleanly`() {
         val raw = """
             {
+              "transcribedUserTextFa": "فردا باید برم دانشگاه",
               "assistantReplyFa": "ثبت شد",
               "followUpQuestionFa": null,
               "toolCalls": [
@@ -56,10 +85,11 @@ class ExampleRobolectricTest {
               ]
             }
         """.trimIndent()
-        val parsed = com.example.core.ai.AiJsonParser.parseStructuredReply(raw)
+        val parsed = AiJsonParser.parseStructuredReply(raw)
+        assertEquals("فردا باید برم دانشگاه", parsed.transcribedUserTextFa)
         assertEquals("ثبت شد", parsed.assistantReplyFa)
-        org.junit.Assert.assertNull(parsed.followUpQuestionFa)
+        assertNull(parsed.followUpQuestionFa)
         assertEquals(1, parsed.toolCalls.size)
-        org.junit.Assert.assertFalse(parsed.toolCalls.first().title.isNullOrBlank())
+        assertFalse(parsed.toolCalls.first().title.isNullOrBlank())
     }
 }

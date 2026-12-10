@@ -68,8 +68,9 @@ fun CalmEmptyState(
     Card(
         modifier = modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant
+            containerColor = MaterialTheme.colorScheme.surface
         ),
+        border = com.example.ui.theme.auroraCardBorder(),
         shape = MaterialTheme.shapes.large
     ) {
         Column(

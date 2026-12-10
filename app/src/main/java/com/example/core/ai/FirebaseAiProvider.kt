@@ -5,11 +5,17 @@ import com.example.core.data.prefs.AiProviderId
 import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
+import com.google.firebase.ai.type.InlineDataPart
+import com.google.firebase.ai.type.PublicPreviewAPI
 import com.google.firebase.ai.type.QuotaExceededException
 import com.google.firebase.ai.type.RequestTimeoutException
+import com.google.firebase.ai.type.ResponseModality
 import com.google.firebase.ai.type.Schema
 import com.google.firebase.ai.type.ServerException
+import com.google.firebase.ai.type.SpeechConfig
+import com.google.firebase.ai.type.SpeechMetadata
 import com.google.firebase.ai.type.ThinkingLevel
+import com.google.firebase.ai.type.Voice
 import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
 import com.google.firebase.ai.type.thinkingConfig
@@ -95,27 +101,49 @@ class FirebaseAiProvider : AiProvider {
         optionalProperties = listOf("followUpQuestionFa")
     )
 
-    private fun buildModel(modelName: String, level: ThinkingLevel, sysInstr: String): GenerativeModel =
+    private val voiceResponseSchema = Schema.obj(
+        properties = mapOf(
+            "transcribedUserTextFa" to Schema.string(description = "Accurate Persian verbatim transcription of what the user said in the audio"),
+            "assistantReplyFa" to Schema.string(description = "Warm, concise Persian reply to user"),
+            "followUpQuestionFa" to Schema.string(description = "Optional single clarifying question if time/detail is missing", nullable = true),
+            "toolCalls" to Schema.array(items = toolCallSchema, description = "Structured tool actions to run")
+        ),
+        optionalProperties = listOf("followUpQuestionFa")
+    )
+
+    private fun buildModel(
+        modelName: String,
+        level: ThinkingLevel,
+        sysInstr: String,
+        schema: Schema = responseSchema
+    ): GenerativeModel = Firebase.ai.generativeModel(
+        modelName = modelName,
+        systemInstruction = content { text(sysInstr) },
+        generationConfig = generationConfig {
+            responseMimeType = "application/json"
+            responseSchema = schema
+            maxOutputTokens = 4096
+            thinkingConfig = thinkingConfig {
+                thinkingLevel = level
+            }
+        }
+    )
+
+    @OptIn(PublicPreviewAPI::class)
+    private fun buildTtsModel(modelName: String): GenerativeModel =
         Firebase.ai.generativeModel(
             modelName = modelName,
-            systemInstruction = content { text(sysInstr) },
             generationConfig = generationConfig {
-                responseMimeType = "application/json"
-                responseSchema = this@FirebaseAiProvider.responseSchema
-                maxOutputTokens = 4096
-                thinkingConfig = thinkingConfig {
-                    thinkingLevel = level
-                }
+                responseModalities = listOf(ResponseModality.AUDIO)
+                speechConfig = SpeechConfig(
+                    voice = Voice("Kore"),
+                    languageCode = "fa-IR"
+                )
             }
         )
 
-    private var cachedSysInstr: String = ""
-    private val primaryHydrogen by lazy {
-        buildModel("gemini-4-hydrogen", ThinkingLevel.LOW, cachedSysInstr)
-    }
-    private val fallbackLite by lazy {
-        buildModel("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL, cachedSysInstr)
-    }
+    private val primaryTtsModel by lazy { buildTtsModel("gemini-3.8-flash-lite-tts") }
+    private val fallbackTtsModel by lazy { buildTtsModel("gemini-3.8-flash-tts") }
 
     private fun isTransient(e: Exception): Boolean {
         if (e is RequestTimeoutException || e is QuotaExceededException) return true
@@ -135,7 +163,6 @@ class FirebaseAiProvider : AiProvider {
         } else {
             "gemini-4-hydrogen"
         }
-        cachedSysInstr = request.systemInstruction
 
         val primaryModel = if (chosenPrimary == "gemini-3.5-flash-lite") {
             buildModel("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL, request.systemInstruction)
@@ -223,6 +250,165 @@ class FirebaseAiProvider : AiProvider {
             )
         }
     }
+
+    suspend fun generateStructuredReplyFromAudio(
+        audioBytes: ByteArray,
+        mimeType: String,
+        request: AiTurnRequest
+    ): AiProviderResult {
+        val startMs = System.currentTimeMillis()
+        val chosenPrimary = if (request.preferredModelId == "gemini-3.5-flash-lite") {
+            "gemini-3.5-flash-lite"
+        } else {
+            "gemini-4-hydrogen"
+        }
+
+        val primaryModel = if (chosenPrimary == "gemini-3.5-flash-lite") {
+            buildModel("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL, request.systemInstruction, voiceResponseSchema)
+        } else {
+            buildModel("gemini-4-hydrogen", ThinkingLevel.LOW, request.systemInstruction, voiceResponseSchema)
+        }
+        val fallbackModel = buildModel(
+            "gemini-3.5-flash-lite",
+            ThinkingLevel.MINIMAL,
+            request.systemInstruction,
+            voiceResponseSchema
+        )
+
+        val audioPrompt = content {
+            inlineData(audioBytes, mimeType)
+            text(
+                """
+                به این فایل صوتی فارسی با دقت گوش بده.
+                ۱) ابتدا عین صحبت کاربر را به فارسی روان در فیلد transcribedUserTextFa بنویس. اگر صدا نامفهوم یا سکوت بود، عبارت «(صدایی شنیده نشد)» بگذار.
+                ۲) سپس مطابق بافت زیر، منظور کاربر را بفهم و پاسخ و toolCalls مناسب را برگردان:
+                ${request.promptWithContext}
+                """.trimIndent()
+            )
+        }
+
+        var usedModel = chosenPrimary
+        return try {
+            val jsonText = try {
+                withTimeout(PRIMARY_TIMEOUT_MS) {
+                    val buffer = StringBuilder()
+                    primaryModel.generateContentStream(audioPrompt).collect { chunk ->
+                        val delta = chunk.text
+                        if (!delta.isNullOrEmpty()) buffer.append(delta)
+                    }
+                    buffer.toString()
+                }
+            } catch (e: TimeoutCancellationException) {
+                currentCoroutineContext().ensureActive()
+                Log.w(TAG, "Audio turn primary timed out; falling back", e)
+                usedModel = "gemini-3.5-flash-lite"
+                withTimeout(FALLBACK_TIMEOUT_MS) {
+                    val buffer = StringBuilder()
+                    fallbackModel.generateContentStream(audioPrompt).collect { chunk ->
+                        val delta = chunk.text
+                        if (!delta.isNullOrEmpty()) buffer.append(delta)
+                    }
+                    buffer.toString()
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (!isTransient(e) || chosenPrimary == "gemini-3.5-flash-lite") throw e
+                Log.w(TAG, "Audio turn transient error; falling back", e)
+                usedModel = "gemini-3.5-flash-lite"
+                withTimeout(FALLBACK_TIMEOUT_MS) {
+                    val buffer = StringBuilder()
+                    fallbackModel.generateContentStream(audioPrompt).collect { chunk ->
+                        val delta = chunk.text
+                        if (!delta.isNullOrEmpty()) buffer.append(delta)
+                    }
+                    buffer.toString()
+                }
+            }
+
+            if (jsonText.isBlank()) {
+                return AiProviderResult.Failure(
+                    providerId = providerId,
+                    modelId = usedModel,
+                    message = "پاسخ خالی از پردازش صوتی دریافت شد.",
+                    isTransient = true,
+                    latencyMs = System.currentTimeMillis() - startMs
+                )
+            }
+
+            val parsed = AiJsonParser.parseStructuredReply(jsonText)
+            AiProviderResult.Success(
+                structured = parsed,
+                providerId = providerId,
+                modelId = usedModel,
+                latencyMs = System.currentTimeMillis() - startMs,
+                rawOutputLength = jsonText.length
+            )
+        } catch (e: TimeoutCancellationException) {
+            Log.e(TAG, "Firebase AI audio timed out", e)
+            AiProviderResult.Failure(
+                providerId = providerId,
+                modelId = usedModel,
+                message = "زمان پردازش پیام صوتی به پایان رسید.",
+                isTransient = true,
+                latencyMs = System.currentTimeMillis() - startMs
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Firebase AI audio error", e)
+            AiProviderResult.Failure(
+                providerId = providerId,
+                modelId = usedModel,
+                message = e.localizedMessage ?: "خطا در تحلیل پیام صوتی",
+                isTransient = isTransient(e),
+                latencyMs = System.currentTimeMillis() - startMs
+            )
+        }
+    }
+
+    @OptIn(PublicPreviewAPI::class)
+    suspend fun synthesizePersianSpeechWav(text: String): ByteArray {
+        val cleanText = text
+            .replace(Regex("[*_`#>-]"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+            .take(1500)
+        if (cleanText.isBlank()) throw IllegalArgumentException("متنی برای خوانش وجود ندارد.")
+
+        val ttsPrompt = content {
+            text(
+                text = cleanText,
+                speechMetadata = SpeechMetadata(style = "calm, clear, warm natural Iranian Persian")
+            )
+        }
+
+        val response = try {
+            withTimeout(PRIMARY_TIMEOUT_MS) {
+                primaryTtsModel.generateContent(ttsPrompt)
+            }
+        } catch (e: TimeoutCancellationException) {
+            currentCoroutineContext().ensureActive()
+            Log.w(TAG, "Primary TTS timed out; falling back to gemini-3.8-flash-tts", e)
+            withTimeout(FALLBACK_TIMEOUT_MS) {
+                fallbackTtsModel.generateContent(ttsPrompt)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (!isTransient(e)) throw e
+            Log.w(TAG, "Primary TTS transient failure; falling back to gemini-3.8-flash-tts", e)
+            withTimeout(FALLBACK_TIMEOUT_MS) {
+                fallbackTtsModel.generateContent(ttsPrompt)
+            }
+        }
+
+        val part = response.candidates.firstOrNull()?.content?.parts
+            ?.firstOrNull { it is InlineDataPart } as? InlineDataPart
+            ?: throw IllegalStateException("خروجی صوتی از سرویس تولید گفتار دریافت نشد.")
+
+        return part.inlineData
+    }
 }
 
 object AiJsonParser {
@@ -233,6 +419,9 @@ object AiJsonParser {
             "متوجه شدم، بررسی کردم."
         }
         val followUp = obj.optString("followUpQuestionFa").takeIf {
+            it.isNotBlank() && it != "null"
+        }
+        val transcribed = obj.optString("transcribedUserTextFa").takeIf {
             it.isNotBlank() && it != "null"
         }
         val callsArr = obj.optJSONArray("toolCalls") ?: JSONArray()
@@ -276,7 +465,8 @@ object AiJsonParser {
         return AiStructuredReply(
             assistantReplyFa = reply,
             followUpQuestionFa = followUp,
-            toolCalls = calls
+            toolCalls = calls,
+            transcribedUserTextFa = transcribed
         )
     }
 

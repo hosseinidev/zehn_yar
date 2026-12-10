@@ -11,10 +11,14 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -37,17 +41,21 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.example.core.ai.AiModelCatalog
 import com.example.core.data.prefs.AiProviderId
 import com.example.core.data.prefs.UserPreferences
+import com.example.ui.theme.auroraCardBorder
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     prefs: UserPreferences,
+    userEmail: String?,
     onBack: () -> Unit,
+    onSignOut: () -> Unit,
     onSaveAiSettings: (
         activeProvider: AiProviderId,
         autoFailover: Boolean,
@@ -96,7 +104,7 @@ fun SettingsScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("تنظیمات هوش مصنوعی و زمان‌بندی") },
+                title = { Text("تنظیمات و حساب کاربری") },
                 navigationIcon = {
                     IconButton(onClick = onBack, modifier = Modifier.testTag("settings_back_button")) {
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "بازگشت")
@@ -112,11 +120,61 @@ fun SettingsScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
+            // 0. Signed-in Google Account Card
+            item {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = auroraCardBorder()
+                ) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                Icons.Rounded.AccountCircle,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "حساب ابری متصل (همگام‌سازی خودکار)",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = userEmail?.takeIf { it.isNotBlank() } ?: "کاربر واردشده با گوگل",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        OutlinedButton(
+                            onClick = onSignOut,
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                contentColor = MaterialTheme.colorScheme.error
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(46.dp)
+                                .testTag("sign_out_button")
+                        ) {
+                            Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text("خروج از حساب کاربری")
+                        }
+                    }
+                }
+            }
+
             // 1. Primary AI Provider Selection
             item {
-                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = auroraCardBorder()
+                ) {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("معماری چندارائه‌دهنده هوش مصنوعی", style = MaterialTheme.typography.titleMedium)
+                        Text("معماری چندارائه‌دهنده هوش مصنوعی", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                         Text(
                             text = "اولویت با مدل‌های رایگان است. در صورت خطا یا محدودیت نرخ، تغییر خودکار به ارائه‌دهنده بعدی انجام می‌شود.",
                             style = MaterialTheme.typography.bodySmall,
@@ -148,14 +206,17 @@ fun SettingsScreen(
 
             // 2. Built-in Zero-Key Firebase Gemini
             item {
-                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = auroraCardBorder()
+                ) {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("جمینای داخلی (رایگان و بدون کلید)", style = MaterialTheme.typography.titleSmall)
+                            Text("جمینای داخلی (رایگان و بدون کلید)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                             Switch(checked = firebaseEnabled, onCheckedChange = { firebaseEnabled = it })
                         }
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -173,14 +234,17 @@ fun SettingsScreen(
 
             // 3. OpenRouter Free Models
             item {
-                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = auroraCardBorder()
+                ) {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("OpenRouter (مدل‌های رایگان)", style = MaterialTheme.typography.titleSmall)
+                            Text("OpenRouter (مدل‌های رایگان)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                             Switch(checked = openRouterEnabled, onCheckedChange = { openRouterEnabled = it })
                         }
                         OutlinedTextField(
@@ -206,14 +270,17 @@ fun SettingsScreen(
 
             // 4. NVIDIA NIM
             item {
-                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = auroraCardBorder()
+                ) {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("NVIDIA NIM API", style = MaterialTheme.typography.titleSmall)
+                            Text("NVIDIA NIM API", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                             Switch(checked = nvidiaEnabled, onCheckedChange = { nvidiaEnabled = it })
                         }
                         OutlinedTextField(
@@ -239,14 +306,17 @@ fun SettingsScreen(
 
             // 5. Local Ollama / GGUF
             item {
-                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = auroraCardBorder()
+                ) {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("مدل محلی سبک (Ollama / llama.cpp)", style = MaterialTheme.typography.titleSmall)
+                            Text("مدل محلی سبک (Ollama / llama.cpp)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                             Switch(checked = ollamaEnabled, onCheckedChange = { ollamaEnabled = it })
                         }
                         OutlinedTextField(
@@ -289,9 +359,12 @@ fun SettingsScreen(
 
             // 6. Jalali, TimeZone & ADHD Capacity
             item {
-                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = auroraCardBorder()
+                ) {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("تقویم شمسی، منطقه زمانی و ظرفیت روزانه", style = MaterialTheme.typography.titleMedium)
+                        Text("تقویم شمسی، منطقه زمانی و ظرفیت روزانه", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
 
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             listOf("Asia/Tehran" to "تهران", "Europe/Berlin" to "اروپا", "UTC" to "UTC").forEach { (tz, label) ->
@@ -328,7 +401,7 @@ fun SettingsScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("خواندن خودکار پاسخ دستیار (TTS)", style = MaterialTheme.typography.bodyMedium)
+                            Text("خواندن خودکار پاسخ دستیار (صدای فارسی)", style = MaterialTheme.typography.bodyMedium)
                             Switch(checked = ttsEnabled, onCheckedChange = { ttsEnabled = it })
                         }
 

@@ -1,6 +1,7 @@
 package com.example.ui.theme
 
 import android.os.Build
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -18,64 +19,68 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 
 private val LightColors = lightColorScheme(
-    primary = DeepTeal,
+    primary = AuroraCobalt,
     onPrimary = Color.White,
-    primaryContainer = DeepTealContainer,
-    onPrimaryContainer = OnDeepTealContainer,
-    secondary = SageGreen,
+    primaryContainer = AuroraCobaltContainer,
+    onPrimaryContainer = OnAuroraCobaltContainer,
+    secondary = AuroraTeal,
     onSecondary = Color.White,
-    secondaryContainer = SageContainer,
-    onSecondaryContainer = OnSageContainer,
-    tertiary = WarmAmber,
+    secondaryContainer = AuroraTealContainer,
+    onSecondaryContainer = OnAuroraTealContainer,
+    tertiary = AuroraViolet,
     onTertiary = Color.White,
-    tertiaryContainer = WarmAmberContainer,
-    onTertiaryContainer = OnWarmAmberContainer,
-    background = WarmCream,
-    onBackground = InkPrimary,
-    surface = SoftLinen,
-    onSurface = InkPrimary,
-    surfaceVariant = CardWarmWhite,
-    onSurfaceVariant = InkSecondary,
-    error = SoftCoral,
+    tertiaryContainer = AuroraVioletContainer,
+    onTertiaryContainer = OnAuroraVioletContainer,
+    background = AuroraPearlCanvas,
+    onBackground = AuroraInkPrimary,
+    surface = AuroraPureSurface,
+    onSurface = AuroraInkPrimary,
+    surfaceVariant = AuroraSkyMist,
+    onSurfaceVariant = AuroraInkMuted,
+    error = AuroraError,
     onError = Color.White,
-    errorContainer = SoftCoralContainer,
-    onErrorContainer = OnSoftCoralContainer,
-    outline = OutlineCalm
+    errorContainer = AuroraErrorContainer,
+    onErrorContainer = OnAuroraErrorContainer,
+    outline = AuroraOutline
 )
 
 private val DarkColors = darkColorScheme(
-    primary = MintTeal,
-    onPrimary = NightCanvas,
-    primaryContainer = MintTealContainer,
-    onPrimaryContainer = Color.White,
-    secondary = Color(0xFFA3E635),
-    onSecondary = NightCanvas,
-    secondaryContainer = Color(0xFF284108),
-    onSecondaryContainer = Color(0xFFECFCCB),
-    tertiary = NightAmber,
-    onTertiary = NightCanvas,
-    tertiaryContainer = NightAmberContainer,
-    onTertiaryContainer = Color(0xFFFEF3C7),
-    background = NightCanvas,
-    onBackground = NightInk,
-    surface = NightSurface,
-    onSurface = NightInk,
-    surfaceVariant = NightSurfaceHigh,
-    onSurfaceVariant = NightInkMuted,
-    error = Color(0xFFFB923C),
-    onError = NightCanvas,
-    errorContainer = Color(0xFF7C2D12),
-    onErrorContainer = Color(0xFFFFEDD5),
-    outline = NightOutline
+    primary = MidnightCobalt,
+    onPrimary = MidnightCanvas,
+    primaryContainer = MidnightCobaltContainer,
+    onPrimaryContainer = Color(0xFFDBEAFE),
+    secondary = MidnightTeal,
+    onSecondary = MidnightCanvas,
+    secondaryContainer = MidnightTealContainer,
+    onSecondaryContainer = Color(0xFFCCFBF1),
+    tertiary = MidnightViolet,
+    onTertiary = MidnightCanvas,
+    tertiaryContainer = MidnightVioletContainer,
+    onTertiaryContainer = Color(0xFFEDE9FE),
+    background = MidnightCanvas,
+    onBackground = MidnightInk,
+    surface = MidnightSurface,
+    onSurface = MidnightInk,
+    surfaceVariant = MidnightSurfaceHigh,
+    onSurfaceVariant = MidnightInkMuted,
+    error = Color(0xFFF87171),
+    onError = MidnightCanvas,
+    errorContainer = Color(0xFF7F1D1D),
+    onErrorContainer = Color(0xFFFEE2E2),
+    outline = MidnightOutline
 )
 
 private val ZehnYarShapes = Shapes(
     extraSmall = RoundedCornerShape(8.dp),
-    small = RoundedCornerShape(12.dp),
-    medium = RoundedCornerShape(18.dp),
+    small = RoundedCornerShape(14.dp),
+    medium = RoundedCornerShape(20.dp),
     large = RoundedCornerShape(24.dp),
     extraLarge = RoundedCornerShape(30.dp)
 )
+
+@Composable
+fun auroraCardBorder(): BorderStroke =
+    BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
 
 @Composable
 fun ZehnYarTheme(

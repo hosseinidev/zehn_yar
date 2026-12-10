@@ -20,19 +20,18 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Checklist
 import androidx.compose.material.icons.outlined.EditNote
-import androidx.compose.material.icons.outlined.Insights
 import androidx.compose.material.icons.outlined.Today
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.EditNote
-import androidx.compose.material.icons.rounded.Insights
 import androidx.compose.material.icons.rounded.Today
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
@@ -42,8 +41,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -60,12 +61,22 @@ import com.example.ui.components.QuickAddNoteSheet
 import com.example.ui.components.QuickAddReminderSheet
 import com.example.ui.components.QuickAddTaskSheet
 import com.example.ui.screens.AssistantScreen
+import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.DualListsScreen
 import com.example.ui.screens.NotesScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.TodayScreen
 import com.example.ui.screens.TrackingScreen
+import com.example.ui.screens.signOutUser
 import com.example.ui.theme.ZehnYarTheme
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseUser
+import com.google.firebase.auth.auth
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.launch
 
 enum class AppTab(
     val route: String,
@@ -75,9 +86,23 @@ enum class AppTab(
 ) {
     TODAY("today", "امروز", Icons.Rounded.Today, Icons.Outlined.Today),
     ASSISTANT("assistant", "دستیار", Icons.Rounded.AutoAwesome, Icons.Outlined.AutoAwesome),
-    LISTS("lists", "فهرست‌ها", Icons.Rounded.Checklist, Icons.Outlined.Checklist),
-    NOTES("notes", "یادداشت‌ها", Icons.Rounded.EditNote, Icons.Outlined.EditNote),
-    TRACKING("tracking", "روند", Icons.Rounded.Insights, Icons.Outlined.Insights)
+    LISTS("lists", "کارها", Icons.Rounded.Checklist, Icons.Outlined.Checklist),
+    NOTES("notes", "یادداشت‌ها", Icons.Rounded.EditNote, Icons.Outlined.EditNote)
+}
+
+private enum class SubScreen {
+    NONE,
+    INSIGHTS,
+    SETTINGS
+}
+
+private fun authStateFlow(): Flow<FirebaseUser?> = callbackFlow {
+    val listener = FirebaseAuth.AuthStateListener { auth ->
+        trySend(auth.currentUser)
+    }
+    Firebase.auth.addAuthStateListener(listener)
+    trySend(Firebase.auth.currentUser)
+    awaitClose { Firebase.auth.removeAuthStateListener(listener) }
 }
 
 class MainActivity : ComponentActivity() {
@@ -89,24 +114,52 @@ class MainActivity : ComponentActivity() {
 
         enableEdgeToEdge()
         setContent {
-            val viewModel: MainViewModel = viewModel()
-            val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+            val currentUser by remember { authStateFlow() }
+                .collectAsStateWithLifecycle(initialValue = Firebase.auth.currentUser)
 
-            ZehnYarTheme(isRtl = uiState.prefs.language == "fa") {
-                ZehnYarAppShell(viewModel = viewModel)
+            ZehnYarTheme(isRtl = true) {
+                val user = currentUser
+                if (user == null) {
+                    AuthScreen()
+                } else {
+                    val context = LocalContext.current
+                    val scope = rememberCoroutineScope()
+                    key(user.uid) {
+                        val vm: MainViewModel = viewModel(
+                            key = user.uid,
+                            factory = MainViewModel.provideFactory(context, user.uid)
+                        )
+                        val uiState by vm.uiState.collectAsStateWithLifecycle()
+                        ZehnYarTheme(isRtl = uiState.prefs.language == "fa") {
+                            ZehnYarAppShell(
+                                viewModel = vm,
+                                userEmail = user.email,
+                                onSignOut = {
+                                    scope.launch {
+                                        signOutUser(context)
+                                    }
+                                }
+                            )
+                        }
+                    }
+                }
             }
         }
     }
 }
 
 @Composable
-fun ZehnYarAppShell(viewModel: MainViewModel) {
+fun ZehnYarAppShell(
+    viewModel: MainViewModel,
+    userEmail: String? = null,
+    onSignOut: () -> Unit = {}
+) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
 
     var currentTab by remember { mutableStateOf(AppTab.TODAY) }
-    var showSettings by remember { mutableStateOf(false) }
+    var activeSubScreen by remember { mutableStateOf(SubScreen.NONE) }
     var quickAddTaskDefaultList by remember { mutableStateOf<TaskListType?>(null) }
     var showQuickAddNote by remember { mutableStateOf(false) }
     var showQuickAddReminder by remember { mutableStateOf(false) }
@@ -127,30 +180,49 @@ fun ZehnYarAppShell(viewModel: MainViewModel) {
         }
     }
 
-    LaunchedEffect(uiState.statusBannerFa) {
-        val msg = uiState.statusBannerFa ?: return@LaunchedEffect
+    LaunchedEffect(uiState.statusBannerFa, uiState.cloudSyncError) {
+        val msg = uiState.statusBannerFa ?: uiState.cloudSyncError ?: return@LaunchedEffect
         snackbarHostState.showSnackbar(msg)
         viewModel.dismissBanner()
     }
 
-    if (showSettings) {
-        BackHandler { showSettings = false }
-        SettingsScreen(
-            prefs = uiState.prefs,
-            onBack = { showSettings = false },
-            onSaveAiSettings = { active, failover, fbEn, fbM, orEn, orK, orM, nvEn, nvK, nvM, olEn, olU, olM ->
-                viewModel.updateAiProviderSettings(
-                    active, failover, fbEn, fbM, orEn, orK, orM, nvEn, nvK, nvM, olEn, olU, olM
-                )
-            },
-            onSaveScheduleSettings = { tz, ws, we, maxF, brk, pd, tts ->
-                viewModel.updateSchedulePreferences(tz, ws, we, maxF, brk, pd, tts)
-            },
-            onClearAllLogs = {
-                viewModel.clearChatHistory()
-            }
-        )
-        return
+    when (activeSubScreen) {
+        SubScreen.SETTINGS -> {
+            BackHandler { activeSubScreen = SubScreen.NONE }
+            SettingsScreen(
+                prefs = uiState.prefs,
+                userEmail = userEmail,
+                onBack = { activeSubScreen = SubScreen.NONE },
+                onSignOut = {
+                    activeSubScreen = SubScreen.NONE
+                    onSignOut()
+                },
+                onSaveAiSettings = { active, failover, fbEn, fbM, orEn, orK, orM, nvEn, nvK, nvM, olEn, olU, olM ->
+                    viewModel.updateAiProviderSettings(
+                        active, failover, fbEn, fbM, orEn, orK, orM, nvEn, nvK, nvM, olEn, olU, olM
+                    )
+                },
+                onSaveScheduleSettings = { tz, ws, we, maxF, brk, pd, tts ->
+                    viewModel.updateSchedulePreferences(tz, ws, we, maxF, brk, pd, tts)
+                },
+                onClearAllLogs = {
+                    viewModel.clearChatHistory()
+                }
+            )
+            return
+        }
+
+        SubScreen.INSIGHTS -> {
+            BackHandler { activeSubScreen = SubScreen.NONE }
+            TrackingScreen(
+                uiState = uiState,
+                onBack = { activeSubScreen = SubScreen.NONE },
+                onDeleteMemoryFact = { viewModel.deleteMemoryFact(it) }
+            )
+            return
+        }
+
+        SubScreen.NONE -> Unit
     }
 
     if (currentTab != AppTab.TODAY) {
@@ -191,15 +263,24 @@ fun ZehnYarAppShell(viewModel: MainViewModel) {
 
         Scaffold(
             contentWindowInsets = WindowInsets.safeDrawing,
+            containerColor = MaterialTheme.colorScheme.background,
             snackbarHost = { SnackbarHost(snackbarHostState) },
             bottomBar = {
                 if (!useRail) {
-                    NavigationBar {
+                    NavigationBar(
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        tonalElevation = 0.dp
+                    ) {
                         AppTab.entries.forEach { tab ->
                             val selected = currentTab == tab
                             NavigationBarItem(
                                 selected = selected,
                                 onClick = { currentTab = tab },
+                                colors = NavigationBarItemDefaults.colors(
+                                    selectedIconColor = MaterialTheme.colorScheme.primary,
+                                    selectedTextColor = MaterialTheme.colorScheme.primary,
+                                    indicatorColor = MaterialTheme.colorScheme.primaryContainer
+                                ),
                                 icon = {
                                     Icon(
                                         if (selected) tab.selectedIcon else tab.unselectedIcon,
@@ -232,7 +313,7 @@ fun ZehnYarAppShell(viewModel: MainViewModel) {
                     .padding(innerPadding)
             ) {
                 if (useRail) {
-                    NavigationRail {
+                    NavigationRail(containerColor = MaterialTheme.colorScheme.surface) {
                         AppTab.entries.forEach { tab ->
                             val selected = currentTab == tab
                             NavigationRailItem(
@@ -255,7 +336,8 @@ fun ZehnYarAppShell(viewModel: MainViewModel) {
                     AppTab.TODAY -> TodayScreen(
                         uiState = uiState,
                         onOpenAssistant = { currentTab = AppTab.ASSISTANT },
-                        onOpenSettings = { showSettings = true },
+                        onOpenInsights = { activeSubScreen = SubScreen.INSIGHTS },
+                        onOpenSettings = { activeSubScreen = SubScreen.SETTINGS },
                         onOpenQuickAddTask = { quickAddTaskDefaultList = TaskListType.PRIMARY_FOCUS },
                         onSelectEnergy = { viewModel.updateEnergyAndRefreshPlan(it) },
                         onRegeneratePlan = { viewModel.regenerateDailyPlan() },
@@ -271,14 +353,20 @@ fun ZehnYarAppShell(viewModel: MainViewModel) {
                             ensureNotificationPermissionIfNeeded()
                             viewModel.sendUserMessage(it)
                         },
-                        onStartVoice = { viewModel.voiceManager.startListening() },
-                        onStopVoice = { viewModel.voiceManager.stopListening() },
+                        onSendVoiceAudio = { bytes, mime ->
+                            ensureNotificationPermissionIfNeeded()
+                            viewModel.sendVoiceAudio(bytes, mime)
+                        },
+                        onStartVoice = { offline -> viewModel.voiceManager.startVoiceInput(offline) },
+                        onStopVoice = { viewModel.voiceManager.stopVoiceInput() },
+                        onCancelVoice = { viewModel.voiceManager.cancelVoiceInput() },
                         onConsumeVoiceResult = { viewModel.voiceManager.consumeResult() },
-                        onSpeakText = { viewModel.voiceManager.speakPersian(it) },
+                        onSpeakText = { text, msgId -> viewModel.voiceManager.speakPersian(text, msgId) },
+                        onDismissTtsError = { viewModel.voiceManager.dismissTtsError() },
                         onConfirmPending = { viewModel.confirmPendingAction() },
                         onCancelPending = { viewModel.cancelPendingAction() },
                         onClearChat = { viewModel.clearChatHistory() },
-                        onOpenSettings = { showSettings = true }
+                        onOpenSettings = { activeSubScreen = SubScreen.SETTINGS }
                     )
 
                     AppTab.LISTS -> DualListsScreen(
@@ -303,11 +391,6 @@ fun ZehnYarAppShell(viewModel: MainViewModel) {
                         onConvertToTask = { viewModel.convertNoteToTask(it) },
                         onSummarizeWithAi = { viewModel.summarizeNoteWithAi(it) },
                         onDeleteNote = { viewModel.deleteNote(it) }
-                    )
-
-                    AppTab.TRACKING -> TrackingScreen(
-                        uiState = uiState,
-                        onDeleteMemoryFact = { viewModel.deleteMemoryFact(it) }
                     )
                 }
             }

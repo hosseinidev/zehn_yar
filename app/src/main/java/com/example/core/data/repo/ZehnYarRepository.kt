@@ -13,12 +13,16 @@ import com.example.core.data.db.SubStepEntity
 import com.example.core.data.db.TaskEntity
 import com.example.core.data.db.TaskStatus
 import com.example.core.data.prefs.UserPreferencesRepository
+import com.example.core.data.remote.FirestoreNoteRecord
+import com.example.core.data.remote.FirestoreSyncRepository
+import com.example.core.data.remote.FirestoreTaskRecord
 import com.example.core.time.JalaliCalendar
 import kotlinx.coroutines.flow.Flow
 
 class ZehnYarRepository(
     private val db: AppDatabase,
-    private val prefsRepo: UserPreferencesRepository
+    private val prefsRepo: UserPreferencesRepository,
+    private val firestoreSync: FirestoreSyncRepository? = null
 ) {
     private val taskDao = db.taskDao()
     private val noteDao = db.noteDao()
@@ -61,6 +65,9 @@ class ZehnYarRepository(
     suspend fun createTask(task: TaskEntity): Long {
         val now = System.currentTimeMillis()
         val id = taskDao.insertTask(task.copy(createdAtUtc = now, updatedAtUtc = now))
+        val saved = task.copy(id = id, createdAtUtc = now, updatedAtUtc = now)
+        firestoreSync?.createTask(saved)
+
         val tz = prefsRepo.getSnapshot().timeZoneId
         val dateKey = JalaliCalendar.fromUtcMillis(now, tz).toKey()
         trackingDao.insertActivity(
@@ -76,7 +83,9 @@ class ZehnYarRepository(
     }
 
     suspend fun updateTask(task: TaskEntity) {
-        taskDao.updateTask(task.copy(updatedAtUtc = System.currentTimeMillis()))
+        val updated = task.copy(updatedAtUtc = System.currentTimeMillis())
+        taskDao.updateTask(updated)
+        firestoreSync?.updateTask(updated)
     }
 
     suspend fun completeTaskById(taskId: Long): TaskEntity? {
@@ -88,6 +97,8 @@ class ZehnYarRepository(
             updatedAtUtc = now
         )
         taskDao.updateTask(updated)
+        firestoreSync?.updateTask(updated)
+
         val tz = prefsRepo.getSnapshot().timeZoneId
         val dateKey = JalaliCalendar.fromUtcMillis(now, tz).toKey()
         trackingDao.insertActivity(
@@ -100,7 +111,6 @@ class ZehnYarRepository(
                 timestampUtc = now
             )
         )
-        // Handle recurring task next instance gently
         val rule = runCatching { RecurrenceRule.valueOf(existing.recurrenceRule) }
             .getOrDefault(RecurrenceRule.NONE)
         if (rule != RecurrenceRule.NONE) {
@@ -111,29 +121,29 @@ class ZehnYarRepository(
                 RecurrenceRule.NONE -> 0
             }
             val nextSchedule = (existing.scheduledAtUtc ?: now) + offsetDays * 86_400_000L
-            taskDao.insertTask(
-                existing.copy(
-                    id = 0,
-                    status = TaskStatus.TODO.name,
-                    scheduledAtUtc = nextSchedule,
-                    completedAtUtc = null,
-                    createdAtUtc = now,
-                    updatedAtUtc = now
-                )
+            val nextEntity = existing.copy(
+                id = 0,
+                status = TaskStatus.TODO.name,
+                scheduledAtUtc = nextSchedule,
+                completedAtUtc = null,
+                createdAtUtc = now,
+                updatedAtUtc = now
             )
+            val nextId = taskDao.insertTask(nextEntity)
+            firestoreSync?.createTask(nextEntity.copy(id = nextId))
         }
         return updated
     }
 
     suspend fun toggleTaskDone(task: TaskEntity) {
         if (task.status == TaskStatus.DONE.name) {
-            taskDao.updateTask(
-                task.copy(
-                    status = TaskStatus.TODO.name,
-                    completedAtUtc = null,
-                    updatedAtUtc = System.currentTimeMillis()
-                )
+            val reopened = task.copy(
+                status = TaskStatus.TODO.name,
+                completedAtUtc = null,
+                updatedAtUtc = System.currentTimeMillis()
             )
+            taskDao.updateTask(reopened)
+            firestoreSync?.updateTask(reopened)
         } else {
             completeTaskById(task.id)
         }
@@ -141,6 +151,7 @@ class ZehnYarRepository(
 
     suspend fun deleteTaskById(taskId: Long) {
         taskDao.deleteTaskById(taskId)
+        firestoreSync?.deleteTask(taskId)
     }
 
     suspend fun getActiveTasksOnce(): List<TaskEntity> = taskDao.getActiveTasksOnce()
@@ -170,14 +181,22 @@ class ZehnYarRepository(
 
     suspend fun createNote(note: NoteEntity): Long {
         val now = System.currentTimeMillis()
-        return noteDao.insertNote(note.copy(createdAtUtc = now, updatedAtUtc = now))
+        val id = noteDao.insertNote(note.copy(createdAtUtc = now, updatedAtUtc = now))
+        firestoreSync?.createNote(note.copy(id = id, createdAtUtc = now, updatedAtUtc = now))
+        return id
     }
 
     suspend fun updateNote(note: NoteEntity) {
-        noteDao.updateNote(note.copy(updatedAtUtc = System.currentTimeMillis()))
+        val updated = note.copy(updatedAtUtc = System.currentTimeMillis())
+        noteDao.updateNote(updated)
+        firestoreSync?.updateNote(updated)
     }
 
-    suspend fun deleteNoteById(id: Long) = noteDao.deleteNoteById(id)
+    suspend fun deleteNoteById(id: Long) {
+        noteDao.deleteNoteById(id)
+        firestoreSync?.deleteNote(id)
+    }
+
     suspend fun searchNotes(query: String): List<NoteEntity> = noteDao.searchNotes(query)
     suspend fun getNoteById(id: Long): NoteEntity? = noteDao.getNoteById(id)
 
@@ -248,6 +267,101 @@ class ZehnYarRepository(
 
     suspend fun logAiUsage(log: AiUsageLogEntity) {
         trackingDao.insertAiUsage(log)
+    }
+
+    suspend fun applyCloudTasksSnapshot(records: List<FirestoreTaskRecord>) {
+        val remoteIds = mutableSetOf<Long>()
+        for (record in records) {
+            val localId = FirestoreSyncRepository.parseLocalIdFromDocId(record.id, "task_") ?: continue
+            remoteIds.add(localId)
+            val existing = taskDao.getTaskById(localId)
+            val remoteUpdated = record.updatedAt?.toDate()?.time ?: System.currentTimeMillis()
+            val remoteCreated = record.createdAt?.toDate()?.time ?: remoteUpdated
+            if (existing == null) {
+                taskDao.insertTask(
+                    TaskEntity(
+                        id = localId,
+                        title = record.title,
+                        description = record.description,
+                        listType = record.listType,
+                        priority = record.priority,
+                        status = record.status,
+                        scheduledAtUtc = record.scheduledAtUtc,
+                        estimatedMinutes = record.estimatedMinutes,
+                        isFixedEvent = record.fixedEvent,
+                        category = record.category,
+                        createdAtUtc = remoteCreated,
+                        updatedAtUtc = remoteUpdated
+                    )
+                )
+            } else if (remoteUpdated > existing.updatedAtUtc + 2_000L) {
+                taskDao.updateTask(
+                    existing.copy(
+                        title = record.title,
+                        description = record.description,
+                        listType = record.listType,
+                        priority = record.priority,
+                        status = record.status,
+                        scheduledAtUtc = record.scheduledAtUtc,
+                        estimatedMinutes = record.estimatedMinutes,
+                        isFixedEvent = record.fixedEvent,
+                        category = record.category,
+                        updatedAtUtc = remoteUpdated
+                    )
+                )
+            }
+        }
+        // Push local-only tasks created before sign-in to Firestore once
+        if (firestoreSync != null) {
+            val localTasks = taskDao.getActiveTasksOnce()
+            for (local in localTasks) {
+                if (local.id !in remoteIds) {
+                    firestoreSync.createTask(local)
+                }
+            }
+        }
+    }
+
+    suspend fun applyCloudNotesSnapshot(records: List<FirestoreNoteRecord>) {
+        val remoteIds = mutableSetOf<Long>()
+        for (record in records) {
+            val localId = FirestoreSyncRepository.parseLocalIdFromDocId(record.id, "note_") ?: continue
+            remoteIds.add(localId)
+            val existing = noteDao.getNoteById(localId)
+            val remoteUpdated = record.updatedAt?.toDate()?.time ?: System.currentTimeMillis()
+            val remoteCreated = record.createdAt?.toDate()?.time ?: remoteUpdated
+            if (existing == null) {
+                noteDao.insertNote(
+                    NoteEntity(
+                        id = localId,
+                        title = record.title,
+                        content = record.content,
+                        category = record.category,
+                        summary = record.summary,
+                        createdAtUtc = remoteCreated,
+                        updatedAtUtc = remoteUpdated
+                    )
+                )
+            } else if (remoteUpdated > existing.updatedAtUtc + 2_000L) {
+                noteDao.updateNote(
+                    existing.copy(
+                        title = record.title,
+                        content = record.content,
+                        category = record.category,
+                        summary = record.summary,
+                        updatedAtUtc = remoteUpdated
+                    )
+                )
+            }
+        }
+        if (firestoreSync != null) {
+            val localNotes = noteDao.searchNotes("")
+            for (local in localNotes) {
+                if (local.id !in remoteIds) {
+                    firestoreSync.createNote(local)
+                }
+            }
+        }
     }
 
     suspend fun clearAllUserData() {
