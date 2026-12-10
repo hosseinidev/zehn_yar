@@ -14,10 +14,32 @@ data class RoutedAiResponse(
     val failoverNotesFa: String? = null
 )
 
+fun toFriendlyAiErrorFa(raw: String?): String {
+    val msg = raw.orEmpty().trim()
+    val lower = msg.lowercase()
+    return when {
+        msg.isBlank() -> "خطایی در برقراری ارتباط با سرویس هوش مصنوعی رخ داد."
+        "app check" in lower || "attestation" in lower ->
+            "تأیید امنیتی سرویس ابری انجام نشد. می‌توانی در تنظیمات، «جمینای مستقیم (کلید شخصی)» یا «OpenRouter» یا «دیکته آفلاین» را فعال کنی."
+        "unexpected" in lower ->
+            "خطای موقت در پاسخ‌گویی سرور رخ داد. دوباره تلاش کن یا از حالت «دیکته آفلاین» استفاده کن."
+        "unable to resolve host" in lower || "failed to connect" in lower || "network" in lower || "socket" in lower ->
+            "اتصال اینترنت ناپایدار یا قطع است؛ لطفاً شبکه یا وی‌پی‌ان را بررسی کن."
+        "timeout" in lower || "timed out" in lower ->
+            "پاسخ‌گویی سرویس طول کشید (تایم‌اوت). دوباره تلاش کن."
+        "401" in lower || "403" in lower || "permission" in lower || "api key" in lower ->
+            "کلید API یا مجوز دسترسی سرویس معتبر نیست."
+        "max_tokens" in lower || "max tokens" in lower || "content generation stopped" in lower ->
+            "پاسخ مدل ناقص ماند؛ لطفاً پیام را کوتاه‌تر بفرست یا دوباره تلاش کن."
+        "429" in lower || "quota" in lower || "rate limit" in lower || "resource_exhausted" in lower ->
+            "سهمیه موقت این مدل پر شده است؛ مدل دیگری انتخاب کن یا کمی بعد تلاش کن."
+        else -> if (msg.any { it in '\u0600'..'\u06FF' }) msg else "ارتباط با سرویس ابری با خطا مواجه شد؛ پردازش محلی انجام شد."
+    }
+}
+
 /**
  * Multi-provider AI router enforcing:
- * - Zero-cost / free-tier priority
- * - Manual model selection & provider enable/disable toggles
+ * - Zero-cost / user-supplied provider flexibility (Direct Gemini key, built-in Gemini, OpenRouter, NVIDIA, Ollama)
  * - Automatic failover on transient errors or rate limits
  * - Offline Persian NLP continuity when network is absent
  * - Usage logging
@@ -42,7 +64,7 @@ class AiProviderRouter(
         prefs: UserPreferences
     ): RoutedAiResponse {
         if (!isNetworkAvailable()) {
-            throw IllegalStateException("برای پردازش پیام صوتی ضبط‌شده اتصال اینترنت لازم است. می‌توانی از گزینه «تبدیل آفلاین» یا تایپ متن استفاده کنی.")
+            throw IllegalStateException("برای پردازش پیام صوتی ضبط‌شده اتصال اینترنت لازم است. می‌توانی از گزینه «دیکته آفلاین» یا تایپ متن استفاده کنی.")
         }
         val activeTasks = repo.getActiveTasksOnce()
         val recentNotes = repo.searchNotes("")
@@ -59,34 +81,90 @@ class AiProviderRouter(
             recentChat = recentChat
         )
 
-        val turnRequest = AiTurnRequest(
-            userMessage = "",
-            systemInstruction = sysInstr,
-            promptWithContext = contextPrompt,
-            preferredModelId = prefs.firebaseModelId
-        )
-
-        val outcome = firebaseProvider.generateStructuredReplyFromAudio(audioBytes, mimeType, turnRequest)
-        return when (outcome) {
-            is AiProviderResult.Success -> {
-                logUsage(outcome.structured.transcribedUserTextFa?.length ?: 20, outcome)
-                RoutedAiResponse(result = outcome)
+        val audioProviders = buildList {
+            if (prefs.activeProvider == AiProviderId.GEMINI_DIRECT &&
+                prefs.geminiDirectEnabled &&
+                prefs.geminiDirectApiKey.isNotBlank()
+            ) {
+                add(AiProviderId.GEMINI_DIRECT to prefs.geminiDirectModelId)
+            } else if (prefs.activeProvider == AiProviderId.FIREBASE_GEMINI && prefs.firebaseGeminiEnabled) {
+                add(AiProviderId.FIREBASE_GEMINI to prefs.firebaseModelId)
             }
-            is AiProviderResult.Failure -> {
-                repo.logAiUsage(
-                    AiUsageLogEntity(
-                        providerId = outcome.providerId.name,
-                        modelId = outcome.modelId,
-                        inputChars = audioBytes.size,
-                        outputChars = 0,
-                        latencyMs = outcome.latencyMs,
-                        success = false,
-                        errorSummary = outcome.message.take(120)
-                    )
-                )
-                throw IllegalStateException(outcome.message)
+            if (prefs.autoFailoverEnabled || isEmpty()) {
+                if (prefs.geminiDirectEnabled && prefs.geminiDirectApiKey.isNotBlank() &&
+                    none { it.first == AiProviderId.GEMINI_DIRECT }
+                ) {
+                    add(AiProviderId.GEMINI_DIRECT to prefs.geminiDirectModelId)
+                }
+                if (prefs.firebaseGeminiEnabled && none { it.first == AiProviderId.FIREBASE_GEMINI }) {
+                    add(AiProviderId.FIREBASE_GEMINI to prefs.firebaseModelId)
+                }
             }
         }
+
+        if (audioProviders.isEmpty()) {
+            throw IllegalStateException(
+                "هیچ موتور پردازش صوتی ابری فعال نیست. در تنظیمات، «جمینای مستقیم (کلید شخصی)» یا «جمینای داخلی» را فعال کن یا از «دیکته آفلاین» استفاده کن."
+            )
+        }
+
+        val failedNotes = mutableListOf<String>()
+        for ((providerId, modelId) in audioProviders) {
+            val turnRequest = AiTurnRequest(
+                userMessage = "",
+                systemInstruction = sysInstr,
+                promptWithContext = contextPrompt,
+                preferredModelId = modelId
+            )
+            val outcome = try {
+                when (providerId) {
+                    AiProviderId.GEMINI_DIRECT ->
+                        DirectGeminiProvider { prefs.geminiDirectApiKey }
+                            .generateStructuredReplyFromAudio(audioBytes, mimeType, turnRequest)
+                    else ->
+                        firebaseProvider.generateStructuredReplyFromAudio(audioBytes, mimeType, turnRequest)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                AiProviderResult.Failure(
+                    providerId = providerId,
+                    modelId = modelId,
+                    message = toFriendlyAiErrorFa(e.localizedMessage),
+                    isTransient = true,
+                    latencyMs = 0
+                )
+            }
+
+            when (outcome) {
+                is AiProviderResult.Success -> {
+                    logUsage(outcome.structured.transcribedUserTextFa?.length ?: 20, outcome)
+                    val note = if (failedNotes.isNotEmpty()) {
+                        "انتقال خودکار صوتی به ${providerId.displayNameFa} انجام شد."
+                    } else null
+                    return RoutedAiResponse(result = outcome, failoverNotesFa = note)
+                }
+                is AiProviderResult.Failure -> {
+                    val friendly = toFriendlyAiErrorFa(outcome.message)
+                    repo.logAiUsage(
+                        AiUsageLogEntity(
+                            providerId = outcome.providerId.name,
+                            modelId = outcome.modelId,
+                            inputChars = audioBytes.size,
+                            outputChars = 0,
+                            latencyMs = outcome.latencyMs,
+                            success = false,
+                            errorSummary = friendly.take(120)
+                        )
+                    )
+                    failedNotes.add(friendly)
+                }
+            }
+        }
+
+        throw IllegalStateException(
+            failedNotes.firstOrNull() ?: "پردازش صوتی انجام نشد؛ لطفاً از حالت «دیکته آفلاین» یا تایپ متن استفاده کن."
+        )
     }
 
     suspend fun sendTurn(
@@ -109,15 +187,13 @@ class AiProviderRouter(
         )
 
         val isOnline = isNetworkAvailable()
-        if (!isOnline) {
+        if (!isOnline || prefs.activeProvider == AiProviderId.OFFLINE_NLP) {
             val offlineResult = offlineProvider.generateStructuredReply(
                 AiTurnRequest(userMessage, sysInstr, contextPrompt, "persian-offline-parser-v1")
             ) as AiProviderResult.Success
             logUsage(userMessage.length, offlineResult)
-            return RoutedAiResponse(
-                result = offlineResult,
-                failoverNotesFa = "حالت آفلاین: پردازش هوشمند محلی فعال است."
-            )
+            val note = if (!isOnline) "حالت آفلاین: پردازش هوشمند محلی فعال است." else null
+            return RoutedAiResponse(result = offlineResult, failoverNotesFa = note)
         }
 
         val orderedChain = buildProviderChain(prefs)
@@ -140,7 +216,7 @@ class AiProviderRouter(
                 AiProviderResult.Failure(
                     providerId = providerId,
                     modelId = modelId,
-                    message = e.localizedMessage ?: "خطای غیرمنتظره",
+                    message = toFriendlyAiErrorFa(e.localizedMessage),
                     isTransient = true,
                     latencyMs = 0
                 )
@@ -156,6 +232,7 @@ class AiProviderRouter(
                 }
 
                 is AiProviderResult.Failure -> {
+                    val friendly = toFriendlyAiErrorFa(outcome.message)
                     repo.logAiUsage(
                         AiUsageLogEntity(
                             providerId = providerId.name,
@@ -164,10 +241,10 @@ class AiProviderRouter(
                             outputChars = 0,
                             latencyMs = outcome.latencyMs,
                             success = false,
-                            errorSummary = outcome.message.take(120)
+                            errorSummary = friendly.take(120)
                         )
                     )
-                    failedMessages.add("${providerId.displayNameFa}: ${outcome.message}")
+                    failedMessages.add("${providerId.displayNameFa}: $friendly")
                     if (!prefs.autoFailoverEnabled) break
                 }
             }
@@ -179,10 +256,9 @@ class AiProviderRouter(
         ) as AiProviderResult.Success
         logUsage(userMessage.length, fallback)
 
-        val reason = failedMessages.firstOrNull()?.let { " ($it)" }.orEmpty()
         return RoutedAiResponse(
             result = fallback,
-            failoverNotesFa = "سرویس ابری در دسترس نبود؛ با پردازشگر آفلاین فارسی انجام شد$reason"
+            failoverNotesFa = "سرویس ابری موقتاً در دسترس نبود؛ با پردازشگر هوشمند آفلاین فارسی ثبت شد"
         )
     }
 
@@ -191,6 +267,9 @@ class AiProviderRouter(
 
         fun addIfEnabled(id: AiProviderId) {
             when (id) {
+                AiProviderId.GEMINI_DIRECT -> if (prefs.geminiDirectEnabled && prefs.geminiDirectApiKey.isNotBlank()) {
+                    enabled.add(id to prefs.geminiDirectModelId)
+                }
                 AiProviderId.FIREBASE_GEMINI -> if (prefs.firebaseGeminiEnabled) enabled.add(id to prefs.firebaseModelId)
                 AiProviderId.OPENROUTER -> if (prefs.openRouterEnabled && prefs.openRouterApiKey.isNotBlank()) {
                     enabled.add(id to prefs.openRouterModelId)
@@ -208,6 +287,7 @@ class AiProviderRouter(
         addIfEnabled(prefs.activeProvider)
         if (prefs.autoFailoverEnabled) {
             listOf(
+                AiProviderId.GEMINI_DIRECT,
                 AiProviderId.FIREBASE_GEMINI,
                 AiProviderId.OPENROUTER,
                 AiProviderId.NVIDIA_NIM,
@@ -218,6 +298,7 @@ class AiProviderRouter(
     }
 
     private fun instantiateProvider(id: AiProviderId, prefs: UserPreferences): AiProvider = when (id) {
+        AiProviderId.GEMINI_DIRECT -> DirectGeminiProvider { prefs.geminiDirectApiKey }
         AiProviderId.FIREBASE_GEMINI -> firebaseProvider
         AiProviderId.OPENROUTER -> OpenAiCompatibleProvider(
             providerId = AiProviderId.OPENROUTER,

@@ -109,8 +109,8 @@ fun DualListsScreen(
     }
 
     val activeListType = if (selectedTab == 0) TaskListType.PRIMARY_FOCUS else TaskListType.BACKLOG_LIFE
-    val filteredTasks = remember(uiState.tasks, selectedTab, searchQuery, filterMode) {
-        uiState.tasks.filter { t ->
+    val filteredTasks = remember(uiState.tasks, selectedTab, searchQuery, filterMode, prefs.prioritizeUrgentFirst) {
+        val base = uiState.tasks.filter { t ->
             val matchesList = t.listType == activeListType.name
             val matchesQuery = searchQuery.isBlank() ||
                 t.title.contains(searchQuery, ignoreCase = true) ||
@@ -122,6 +122,13 @@ fun DualListsScreen(
                 else -> t.status != TaskStatus.DONE.name
             }
             matchesList && matchesQuery && matchesFilter
+        }
+        if (prefs.prioritizeUrgentFirst) {
+            base.sortedByDescending { t ->
+                runCatching { TaskPriority.valueOf(t.priority).weight }.getOrDefault(2)
+            }
+        } else {
+            base
         }
     }
 
@@ -225,8 +232,10 @@ fun DualListsScreen(
                 }
             } else {
                 items(filteredTasks, key = { it.id }) { task ->
+                    val prioEnum = runCatching { TaskPriority.valueOf(task.priority) }.getOrDefault(TaskPriority.MEDIUM)
                     TaskExpandableCard(
                         task = task,
+                        priorityLabel = prefs.priorityLabel(prioEnum),
                         subSteps = uiState.subStepsByTask[task.id].orEmpty(),
                         timeZoneId = prefs.timeZoneId,
                         usePersianDigits = prefs.usePersianDigits,
@@ -294,6 +303,7 @@ fun DualListsScreen(
 @Composable
 private fun TaskExpandableCard(
     task: TaskEntity,
+    priorityLabel: String,
     subSteps: List<SubStepEntity>,
     timeZoneId: String,
     usePersianDigits: Boolean,
@@ -309,7 +319,6 @@ private fun TaskExpandableCard(
     var expanded by remember { mutableStateOf(false) }
     var newStepText by remember { mutableStateOf("") }
     val isDone = task.status == TaskStatus.DONE.name
-    val priorityEnum = runCatching { TaskPriority.valueOf(task.priority) }.getOrDefault(TaskPriority.MEDIUM)
 
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -342,7 +351,7 @@ private fun TaskExpandableCard(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = priorityEnum.labelFa,
+                            text = priorityLabel,
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.primary
                         )

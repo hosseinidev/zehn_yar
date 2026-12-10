@@ -16,6 +16,7 @@ import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.util.Log
 import com.example.core.ai.AiProviderRouter
+import com.example.core.ai.toFriendlyAiErrorFa
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -28,6 +29,11 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import org.vosk.Model
+import org.vosk.Recognizer
+import org.vosk.android.RecognitionListener as VoskRecognitionListener
+import org.vosk.android.SpeechService
 import java.io.File
 import java.util.Locale
 
@@ -53,7 +59,9 @@ sealed interface TtsPlaybackState {
 }
 
 /**
- * Dual-mode Persian Voice Input (MediaRecorder -> Gemini Multimodal Audio + optional offline SpeechRecognizer)
+ * Dual-mode Persian Voice Input:
+ * - Online Smart Audio: MediaRecorder -> Gemini Multimodal Audio
+ * - Offline Persian ASR: Real on-device Vosk Persian Model (downloaded on demand) + SpeechRecognizer fallback
  * and Dual-mode Persian Text-to-Speech (Gemini 3.8 Flash TTS WAV playback + native Persian TTS fallback).
  */
 class PersianVoiceManager(
@@ -64,12 +72,21 @@ class PersianVoiceManager(
     private val mainHandler = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
+    val offlineModelManager = OfflinePersianVoiceModelManager(appContext)
+    val offlineModelState: StateFlow<OfflineModelDownloadState> = offlineModelManager.state
+
     private var mediaRecorder: MediaRecorder? = null
     private var currentRecordingFile: File? = null
     private var recordingMeterJob: Job? = null
     private var recordingStartMs: Long = 0L
 
     private var speechRecognizer: SpeechRecognizer? = null
+
+    private var voskModel: Model? = null
+    private var voskModelLoadedPath: String? = null
+    private var voskSpeechService: SpeechService? = null
+    private val voskSegments = mutableListOf<String>()
+    private var voskLatestPartial: String = ""
 
     private var mediaPlayer: MediaPlayer? = null
     private var currentTtsFile: File? = null
@@ -87,15 +104,33 @@ class PersianVoiceManager(
     fun isDeviceSpeechRecognitionAvailable(): Boolean =
         runCatching { SpeechRecognizer.isRecognitionAvailable(appContext) }.getOrDefault(false)
 
+    fun downloadOfflinePersianModel() {
+        offlineModelManager.startDownload()
+    }
+
+    fun deleteOfflinePersianModel() {
+        stopVoskInternal()
+        runCatching { voskModel?.close() }
+        voskModel = null
+        voskModelLoadedPath = null
+        offlineModelManager.deleteModel()
+    }
+
     /**
      * Primary voice input:
      * - When [preferOfflineDictation] is false (default): records high-compatibility M4A AAC audio and sends
      *   to Gemini Multimodal Audio for accurate colloquial Persian understanding on ANY device.
-     * - When [preferOfflineDictation] is true: uses Android SpeechRecognizer with fa-IR and offline preference.
+     * - When [preferOfflineDictation] is true: uses downloaded Vosk Persian offline model first, or falls back
+     *   to Android SpeechRecognizer / guides user to download the offline Persian model.
      */
     fun startVoiceInput(preferOfflineDictation: Boolean = false) {
         if (preferOfflineDictation) {
-            startSpeechRecognizerDictation(preferOffline = true)
+            val readyPath = offlineModelManager.getReadyModelPath()
+            if (readyPath != null) {
+                startVoskOfflineRecognition(readyPath)
+            } else {
+                startSpeechRecognizerDictation(preferOffline = true)
+            }
         } else {
             startAudioRecording()
         }
@@ -105,9 +140,13 @@ class PersianVoiceManager(
         when (_voiceState.value) {
             is VoiceUiState.RecordingAudio -> stopAndEmitAudioRecording()
             is VoiceUiState.ListeningDictation -> {
-                runCatching { speechRecognizer?.stopListening() }
-                if (_voiceState.value is VoiceUiState.ListeningDictation) {
-                    _voiceState.value = VoiceUiState.Idle
+                if (voskSpeechService != null) {
+                    runCatching { voskSpeechService?.stop() }
+                } else {
+                    runCatching { speechRecognizer?.stopListening() }
+                    if (_voiceState.value is VoiceUiState.ListeningDictation) {
+                        _voiceState.value = VoiceUiState.Idle
+                    }
                 }
             }
             else -> cancelVoiceInput()
@@ -117,6 +156,7 @@ class PersianVoiceManager(
     fun cancelVoiceInput() {
         stopAudioRecordingInternal(deleteFile = true)
         stopSpeechRecognizerInternal()
+        stopVoskInternal()
         _voiceState.value = VoiceUiState.Idle
     }
 
@@ -234,11 +274,117 @@ class PersianVoiceManager(
         currentRecordingFile = null
     }
 
+    private fun startVoskOfflineRecognition(modelPath: String) {
+        stopAudioRecordingInternal(deleteFile = true)
+        stopSpeechRecognizerInternal()
+        stopVoskInternal()
+
+        voskSegments.clear()
+        voskLatestPartial = ""
+        _voiceState.value = VoiceUiState.ListeningDictation("در حال بارگذاری مدل فارسی آفلاین...")
+
+        scope.launch {
+            try {
+                val loadedModel = withContext(Dispatchers.IO) {
+                    val existing = voskModel
+                    if (existing != null && voskModelLoadedPath == modelPath) {
+                        existing
+                    } else {
+                        runCatching { existing?.close() }
+                        Model(modelPath).also {
+                            voskModel = it
+                            voskModelLoadedPath = modelPath
+                        }
+                    }
+                }
+                val recognizer = Recognizer(loadedModel, 16_000.0f)
+                val service = SpeechService(recognizer, 16_000.0f)
+                voskSpeechService = service
+                _voiceState.value = VoiceUiState.ListeningDictation("")
+
+                service.startListening(object : VoskRecognitionListener {
+                    override fun onPartialResult(hypothesis: String?) {
+                        val partial = extractVoskJsonField(hypothesis, "partial")
+                        if (partial.isNotBlank()) {
+                            voskLatestPartial = partial
+                            val combined = (voskSegments + partial).joinToString(" ").trim()
+                            _voiceState.value = VoiceUiState.ListeningDictation(combined)
+                        }
+                    }
+
+                    override fun onResult(hypothesis: String?) {
+                        val seg = extractVoskJsonField(hypothesis, "text")
+                        if (seg.isNotBlank()) {
+                            voskSegments.add(seg)
+                            voskLatestPartial = ""
+                            _voiceState.value = VoiceUiState.ListeningDictation(voskSegments.joinToString(" ").trim())
+                        }
+                    }
+
+                    override fun onFinalResult(hypothesis: String?) {
+                        val tail = extractVoskJsonField(hypothesis, "text")
+                        if (tail.isNotBlank()) {
+                            voskSegments.add(tail)
+                        } else if (voskSegments.isEmpty() && voskLatestPartial.isNotBlank()) {
+                            voskSegments.add(voskLatestPartial)
+                        }
+                        val fullText = voskSegments.joinToString(" ").trim()
+                        stopVoskInternal()
+                        _voiceState.value = if (fullText.isNotBlank()) {
+                            VoiceUiState.DictationResult(fullText)
+                        } else {
+                            VoiceUiState.Error("صدایی با کلمات قابل تشخیص دریافت نشد؛ لطفاً واضح‌تر صحبت کن.")
+                        }
+                    }
+
+                    override fun onError(exception: Exception?) {
+                        Log.e(VOICE_TAG, "Vosk offline recognition error", exception)
+                        stopVoskInternal()
+                        _voiceState.value = VoiceUiState.Error(
+                            toFriendlyAiErrorFa(exception?.localizedMessage)
+                        )
+                    }
+
+                    override fun onTimeout() {
+                        val fullText = (voskSegments + voskLatestPartial).filter { it.isNotBlank() }.joinToString(" ").trim()
+                        stopVoskInternal()
+                        _voiceState.value = if (fullText.isNotBlank()) {
+                            VoiceUiState.DictationResult(fullText)
+                        } else {
+                            VoiceUiState.Error("صدایی شنیده نشد.")
+                        }
+                    }
+                })
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(VOICE_TAG, "Failed to start Vosk offline recognition", e)
+                stopVoskInternal()
+                _voiceState.value = VoiceUiState.Error(
+                    "اجرای موتور آفلاین فارسی ناموفق بود: ${e.localizedMessage ?: "مدل را دوباره بررسی کنید."}"
+                )
+            }
+        }
+    }
+
+    private fun stopVoskInternal() {
+        runCatching {
+            voskSpeechService?.stop()
+            voskSpeechService?.shutdown()
+        }
+        voskSpeechService = null
+    }
+
+    private fun extractVoskJsonField(raw: String?, field: String): String {
+        if (raw.isNullOrBlank()) return ""
+        return runCatching { JSONObject(raw).optString(field, "").trim() }.getOrDefault("")
+    }
+
     private fun startSpeechRecognizerDictation(preferOffline: Boolean) {
         if (!isDeviceSpeechRecognitionAvailable()) {
             _voiceState.value = VoiceUiState.Error(
                 if (preferOffline) {
-                    "سرویس تشخیص گفتار آفلاین روی این دستگاه نصب نیست. حالت «ضبط صوتی هوشمند» بدون نیاز به بسته آفلاین کار می‌کند."
+                    "مدل آفلاین فارسی هنوز دانلود نشده است. از دکمه «دانلود مدل فارسی آفلاین» استفاده کن تا بدون اینترنت کار کند."
                 } else {
                     "سرویس تشخیص گفتار روی دستگاه فعال نیست."
                 }
@@ -268,16 +414,20 @@ class PersianVoiceManager(
                     override fun onError(error: Int) {
                         val msg = when (error) {
                             SpeechRecognizer.ERROR_AUDIO -> "مشکل در دریافت صدا از میکروفون"
-                            SpeechRecognizer.ERROR_NO_MATCH -> "گفتار فارسی تشخیص داده نشد؛ از حالت ضبط صوتی هوشمند استفاده کن."
+                            SpeechRecognizer.ERROR_NO_MATCH -> "گفتار فارسی تشخیص داده نشد؛ لطفاً واضح‌تر صحبت کن یا از حالت «صوت هوشمند» استفاده کن."
                             SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "صدایی شنیده نشد"
                             SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "دسترسی میکروفون داده نشده است"
+                            SpeechRecognizer.ERROR_CLIENT,
+                            SpeechRecognizer.ERROR_SERVER,
+                            SpeechRecognizer.ERROR_RECOGNIZER_BUSY,
+                            SpeechRecognizer.ERROR_TOO_MANY_REQUESTS,
                             SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED,
                             SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE ->
-                                "بسته زبان فارسی آفلاین روی این دستگاه نصب نیست؛ حالت عادی ضبط صدا فارسی را دقیق می‌فهمد."
+                                "تشخیص گفتار فارسی پیش‌فرض سیستم در دسترس نیست. برای تشخیص کاملاً آفلاین، دکمه «دانلود مدل فارسی آفلاین» را بزن یا از «صوت هوشمند» استفاده کن."
                             SpeechRecognizer.ERROR_NETWORK,
                             SpeechRecognizer.ERROR_NETWORK_TIMEOUT ->
-                                "برای تشخیص گفتار آنلاین اینترنت لازم است"
-                            else -> "خطا در تشخیص گفتار محلی (کد $error)"
+                                "مدل آفلاین داخلی دانلود نشده است؛ برای تشخیص بدون اینترنت دکمه «دانلود مدل فارسی آفلاین» را بزن."
+                            else -> "تشخیص گفتار محلی با خطا مواجه شد؛ لطفاً مدل آفلاین فارسی را دانلود کن یا از «صوت هوشمند» استفاده کن."
                         }
                         _voiceState.value = VoiceUiState.Error(msg)
                     }
@@ -442,8 +592,9 @@ class PersianVoiceManager(
                         if (nativeTtsHasPersian) {
                             dispatchNativeTts(ttsEngine, text, messageId)
                         } else {
+                            val cleanReason = toFriendlyAiErrorFa(cloudReason)
                             _ttsState.value = TtsPlaybackState.Error(
-                                "دستگاه صدای فارسی آفلاین ندارد و سرویس صوتی ابری نیز در دسترس نبود (${cloudReason ?: "عدم اتصال"})."
+                                "دستگاه صدای فارسی آفلاین ندارد و سرویس صوتی ابری نیز در دسترس نبود: $cleanReason"
                             )
                         }
                     } else {
@@ -489,6 +640,11 @@ class PersianVoiceManager(
     fun release() {
         stopVoiceInput()
         stopSpeaking()
+        stopVoskInternal()
+        runCatching { voskModel?.close() }
+        voskModel = null
+        voskModelLoadedPath = null
+        offlineModelManager.cancelDownload()
         runCatching {
             nativeTts?.stop()
             nativeTts?.shutdown()

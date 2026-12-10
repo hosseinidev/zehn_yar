@@ -122,7 +122,7 @@ class FirebaseAiProvider : AiProvider {
         generationConfig = generationConfig {
             responseMimeType = "application/json"
             responseSchema = schema
-            maxOutputTokens = 4096
+            maxOutputTokens = 8192
             thinkingConfig = thinkingConfig {
                 thinkingLevel = level
             }
@@ -167,7 +167,7 @@ class FirebaseAiProvider : AiProvider {
         val primaryModel = if (chosenPrimary == "gemini-3.5-flash-lite") {
             buildModel("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL, request.systemInstruction)
         } else {
-            buildModel("gemini-4-hydrogen", ThinkingLevel.LOW, request.systemInstruction)
+            buildModel("gemini-4-hydrogen", ThinkingLevel.MINIMAL, request.systemInstruction)
         }
         val fallbackModel = buildModel("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL, request.systemInstruction)
 
@@ -244,7 +244,7 @@ class FirebaseAiProvider : AiProvider {
             return AiProviderResult.Failure(
                 providerId = providerId,
                 modelId = usedModel,
-                message = e.localizedMessage ?: "خطای ارتباط با جمینای",
+                message = toFriendlyAiErrorFa(e.localizedMessage),
                 isTransient = isTransient(e),
                 latencyMs = System.currentTimeMillis() - startMs
             )
@@ -266,7 +266,7 @@ class FirebaseAiProvider : AiProvider {
         val primaryModel = if (chosenPrimary == "gemini-3.5-flash-lite") {
             buildModel("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL, request.systemInstruction, voiceResponseSchema)
         } else {
-            buildModel("gemini-4-hydrogen", ThinkingLevel.LOW, request.systemInstruction, voiceResponseSchema)
+            buildModel("gemini-4-hydrogen", ThinkingLevel.MINIMAL, request.systemInstruction, voiceResponseSchema)
         }
         val fallbackModel = buildModel(
             "gemini-3.5-flash-lite",
@@ -360,7 +360,7 @@ class FirebaseAiProvider : AiProvider {
             AiProviderResult.Failure(
                 providerId = providerId,
                 modelId = usedModel,
-                message = e.localizedMessage ?: "خطا در تحلیل پیام صوتی",
+                message = toFriendlyAiErrorFa(e.localizedMessage),
                 isTransient = isTransient(e),
                 latencyMs = System.currentTimeMillis() - startMs
             )

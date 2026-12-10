@@ -19,3 +19,11 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
+
+-keep class org.vosk.** { *; }
+-dontwarn org.vosk.**
+-keep class com.sun.jna.** { *; }
+-dontwarn com.sun.jna.**
+-keepclassmembers class * extends com.sun.jna.** { *; }
+-keepattributes Signature,RuntimeVisibleAnnotations
+

@@ -12,6 +12,8 @@ import com.example.core.data.repo.ZehnYarRepository
 import com.example.core.time.JalaliCalendar
 import com.example.planner.AdaptivePlannerEngine
 import com.example.reminders.ReminderScheduler
+import java.util.Calendar
+import java.util.TimeZone
 
 data class PendingConfirmationAction(
     val descriptionFa: String,
@@ -45,6 +47,7 @@ class AssistantToolExecutor(
 
         val existingActive = repo.getActiveTasksOnce()
         val createdTitlesThisTurn = mutableSetOf<String>()
+        val createdTaskIdsByTitle = mutableMapOf<String, Long>()
 
         for (call in toolCalls) {
             when (call.toolName) {
@@ -67,8 +70,9 @@ class AssistantToolExecutor(
                     }.getOrDefault(TaskListType.PRIMARY_FOCUS)
 
                     val priority = runCatching {
-                        TaskPriority.valueOf(call.priority ?: TaskPriority.MEDIUM.name)
-                    }.getOrDefault(TaskPriority.MEDIUM)
+                        call.priority?.takeIf { it.isNotBlank() }?.let { TaskPriority.valueOf(it) }
+                            ?: prefs.defaultTaskPriority
+                    }.getOrDefault(prefs.defaultTaskPriority)
 
                     val scheduledUtc = computeScheduleUtc(call, nowUtc, prefs.timeZoneId)
                     val safeDuration = call.estimatedMinutes?.takeIf { it in 5..480 }
@@ -88,24 +92,31 @@ class AssistantToolExecutor(
                             energyRequired = if (priority == TaskPriority.LOW) EnergyLevel.LOW.name else EnergyLevel.MEDIUM.name
                         )
                     )
+                    createdTaskIdsByTitle[normalizedKey] = taskId
 
                     call.subSteps.filter { it.isNotBlank() }.forEach { step ->
                         repo.addSubStep(taskId, step)
                     }
 
-                    // If scheduled with specific time, create linked reminder automatically
-                    if (scheduledUtc != null && scheduledUtc > nowUtc) {
+                    // If scheduled in the future, create linked reminder without firing prematurely
+                    if (scheduledUtc != null && scheduledUtc > nowUtc + 30_000L) {
+                        val leadMs = prefs.reminderLeadMinutes.coerceIn(0, 120) * 60_000L
+                        val leadCandidate = scheduledUtc - leadMs
+                        val reminderTriggerUtc = if (leadCandidate > nowUtc + 60_000L) leadCandidate else scheduledUtc
                         val remId = repo.createReminder(
                             ReminderEntity(
                                 taskId = taskId,
                                 title = "یادآوری: $title",
                                 message = call.nextStepHint?.takeIf { it.isNotBlank() }
-                                    ?: "زمان انجام «$title» رسیده است.",
-                                triggerAtUtc = scheduledUtc,
+                                    ?: prefs.customReminderMessage.ifBlank { "زمان انجام «$title» رسیده است." },
+                                triggerAtUtc = reminderTriggerUtc,
                                 isImportant = priority == TaskPriority.URGENT || priority == TaskPriority.HIGH
                             )
                         )
-                        repo.getReminderById(remId)?.let { reminderScheduler.scheduleReminder(it) }
+                        reminderScheduler.ensureNotificationChannel(prefs.reminderAlertMode)
+                        repo.getReminderById(remId)?.let {
+                            reminderScheduler.scheduleReminder(it, prefs.reminderAlertMode)
+                        }
                     }
 
                     val timeInfo = scheduledUtc?.let {
@@ -115,31 +126,58 @@ class AssistantToolExecutor(
                 }
 
                 "create_reminder" -> {
-                    val title = call.title?.trim().orEmpty()
+                    val rawTitle = call.title?.trim().orEmpty()
+                    val title = cleanReminderTitle(rawTitle).ifBlank { rawTitle }
                     if (title.length < 2) continue
-                    val triggerUtc = computeScheduleUtc(
-                        call.copy(dayOffset = call.dayOffset ?: 0, hour24 = call.hour24 ?: 9),
-                        nowUtc,
-                        prefs.timeZoneId
-                    ) ?: (nowUtc + 60 * 60_000L)
+
+                    val hasExplicitTimeOrDay = call.hour24 != null || call.dayOffset != null
+                    val triggerUtc = computeFutureReminderUtc(call, nowUtc, prefs.timeZoneId)
+
+                    val normalizedKey = title.lowercase()
+                    val linkedTaskId = call.targetTaskId
+                        ?: createdTaskIdsByTitle[normalizedKey]
+                        ?: existingActive.firstOrNull { it.title.trim().equals(title, ignoreCase = true) }?.id
+                        ?: run {
+                            val newTaskId = repo.createTask(
+                                TaskEntity(
+                                    title = title,
+                                    description = call.description.orEmpty(),
+                                    listType = TaskListType.PRIMARY_FOCUS.name,
+                                    priority = TaskPriority.HIGH.name,
+                                    status = TaskStatus.TODO.name,
+                                    scheduledAtUtc = if (hasExplicitTimeOrDay) triggerUtc else null,
+                                    isFixedEvent = call.hour24 != null,
+                                    category = call.category?.ifBlank { "یادآوری" } ?: "یادآوری",
+                                    nextStepHint = call.nextStepHint.orEmpty(),
+                                    energyRequired = EnergyLevel.MEDIUM.name
+                                )
+                            )
+                            createdTitlesThisTurn.add(normalizedKey)
+                            createdTaskIdsByTitle[normalizedKey] = newTaskId
+                            newTaskId
+                        }
 
                     val remId = repo.createReminder(
                         ReminderEntity(
-                            taskId = call.targetTaskId,
-                            title = title,
-                            message = call.description.orEmpty(),
+                            taskId = linkedTaskId,
+                            title = "یادآوری: $title",
+                            message = call.description?.takeIf { it.isNotBlank() }
+                                ?: prefs.customReminderMessage.ifBlank { "زمان انجام «$title» رسیده است." },
                             triggerAtUtc = triggerUtc,
                             isImportant = true
                         )
                     )
-                    repo.getReminderById(remId)?.let { reminderScheduler.scheduleReminder(it) }
+                    reminderScheduler.ensureNotificationChannel(prefs.reminderAlertMode)
+                    repo.getReminderById(remId)?.let {
+                        reminderScheduler.scheduleReminder(it, prefs.reminderAlertMode)
+                    }
                     val timeLabel = JalaliCalendar.formatRelativeDateTimeFa(
                         triggerUtc,
                         nowUtc,
                         prefs.timeZoneId,
                         prefs.usePersianDigits
                     )
-                    executed.add("یادآوری «$title» برای $timeLabel تنظیم شد")
+                    executed.add("یادآوری و تسک «$title» برای $timeLabel تنظیم شد")
                 }
 
                 "create_note" -> {
@@ -297,12 +335,85 @@ class AssistantToolExecutor(
         val hour = call.hour24
         val minute = call.minute ?: 0
         if (day == null && hour == null) return null
+
+        val effectiveDay = when {
+            day != null -> day
+            hour != null -> {
+                val todayCandidate = JalaliCalendar.combineDayOffsetAndTime(nowUtc, 0, hour, minute, tzId)
+                if (todayCandidate <= nowUtc + 60_000L) 1 else 0
+            }
+            else -> 0
+        }
+
+        val effectiveHour = if (hour != null) {
+            hour
+        } else {
+            val nineAm = JalaliCalendar.combineDayOffsetAndTime(nowUtc, effectiveDay, 9, 0, tzId)
+            if (effectiveDay == 0 && nineAm <= nowUtc + 15 * 60_000L) {
+                val cal = Calendar.getInstance(TimeZone.getTimeZone(tzId)).apply {
+                    timeInMillis = nowUtc + 60 * 60_000L
+                }
+                return cal.timeInMillis
+            }
+            9
+        }
+
         return JalaliCalendar.combineDayOffsetAndTime(
             baseUtcMillis = nowUtc,
-            dayOffset = day ?: 0,
-            hour24 = hour ?: 9,
+            dayOffset = effectiveDay,
+            hour24 = effectiveHour,
             minute = minute,
             timeZoneId = tzId
         )
+    }
+
+    private fun computeFutureReminderUtc(call: AiToolCall, nowUtc: Long, tzId: String): Long {
+        val day = call.dayOffset
+        val hour = call.hour24
+        val minute = call.minute ?: 0
+
+        if (day == null && hour == null) {
+            val cal = Calendar.getInstance(TimeZone.getTimeZone(tzId)).apply { timeInMillis = nowUtc }
+            val currentHour = cal.get(Calendar.HOUR_OF_DAY)
+            return if (currentHour >= 19) {
+                JalaliCalendar.combineDayOffsetAndTime(nowUtc, 1, 9, 0, tzId)
+            } else {
+                nowUtc + 2 * 60 * 60_000L
+            }
+        }
+
+        if (day == null && hour != null) {
+            val todayCandidate = JalaliCalendar.combineDayOffsetAndTime(nowUtc, 0, hour, minute, tzId)
+            return if (todayCandidate > nowUtc + 30_000L) {
+                todayCandidate
+            } else {
+                JalaliCalendar.combineDayOffsetAndTime(nowUtc, 1, hour, minute, tzId)
+            }
+        }
+
+        val resolvedDay = day ?: 0
+        if (hour == null) {
+            val nineAm = JalaliCalendar.combineDayOffsetAndTime(nowUtc, resolvedDay, 9, 0, tzId)
+            return if (nineAm > nowUtc + 60_000L) {
+                nineAm
+            } else {
+                nowUtc + 60 * 60_000L
+            }
+        }
+
+        val candidate = JalaliCalendar.combineDayOffsetAndTime(nowUtc, resolvedDay, hour, minute, tzId)
+        return if (candidate > nowUtc + 30_000L) {
+            candidate
+        } else {
+            JalaliCalendar.combineDayOffsetAndTime(nowUtc, resolvedDay + 1, hour, minute, tzId)
+        }
+    }
+
+    private fun cleanReminderTitle(raw: String): String {
+        var out = " $raw "
+        listOf(" یادم بنداز که ", " یادم بنداز ", " یادآوری کن ", " فراموش نکنم ", " یادم نره ").forEach {
+            out = out.replace(it, " ")
+        }
+        return out.replace(Regex("\\s+"), " ").trim()
     }
 }

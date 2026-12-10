@@ -1,6 +1,7 @@
 package com.example.reminders
 
 import android.Manifest
+import android.app.Notification
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
@@ -14,6 +15,8 @@ import com.example.MainActivity
 import com.example.R
 import com.example.core.data.db.AppDatabase
 import com.example.core.data.db.RecurrenceRule
+import com.example.core.data.prefs.ReminderAlertMode
+import com.example.core.data.prefs.UserPreferences
 import com.example.core.data.prefs.UserPreferencesRepository
 import com.example.core.data.repo.ZehnYarRepository
 import kotlinx.coroutines.CoroutineScope
@@ -61,8 +64,11 @@ class ReminderReceiver : BroadcastReceiver() {
                     ReminderConstants.ACTION_TRIGGER -> {
                         if (!reminder.isActive) return@launch
                         val prefs = prefsRepo.getSnapshot()
-                        // Quiet hours protection for non-important reminders
-                        if (!reminder.isImportant && isInQuietHours(prefs.timeZoneId, prefs.quietHoursStart, prefs.quietHoursEnd)) {
+                        // Quiet hours protection for non-important reminders (when enabled)
+                        if (prefs.quietHoursEnabled &&
+                            !reminder.isImportant &&
+                            isInQuietHours(prefs.timeZoneId, prefs.quietHoursStart, prefs.quietHoursEnd)
+                        ) {
                             val deferredUtc = System.currentTimeMillis() + 60 * 60_000L
                             val deferred = reminder.copy(triggerAtUtc = deferredUtc)
                             repo.updateReminder(deferred)
@@ -70,7 +76,7 @@ class ReminderReceiver : BroadcastReceiver() {
                             return@launch
                         }
 
-                        showNotification(appContext, reminder.id, reminder.title, reminder.message)
+                        showNotification(appContext, reminder.id, reminder.title, reminder.message, prefs)
 
                         val repeatRule = runCatching { RecurrenceRule.valueOf(reminder.repeatRule) }
                             .getOrDefault(RecurrenceRule.NONE)
@@ -108,13 +114,21 @@ class ReminderReceiver : BroadcastReceiver() {
         }
     }
 
-    private fun showNotification(context: Context, reminderId: Long, title: String, message: String) {
+    private fun showNotification(
+        context: Context,
+        reminderId: Long,
+        title: String,
+        message: String,
+        prefs: UserPreferences
+    ) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
             return
         }
-        ReminderScheduler(context).ensureNotificationChannel()
+        val mode = prefs.reminderAlertMode
+        ReminderScheduler(context).ensureNotificationChannel(mode)
+        val channelId = ReminderConstants.channelIdFor(mode)
 
         val openAppIntent = PendingIntent.getActivity(
             context,
@@ -145,19 +159,38 @@ class ReminderReceiver : BroadcastReceiver() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val bodyText = message.ifBlank { "وقت انجام این کار است — فقط قدم اول را بردار." }
+        val bodyText = message.ifBlank {
+            prefs.customReminderMessage.ifBlank { "وقت انجام این کار است — فقط قدم اول را بردار." }
+        }
 
-        val notification = NotificationCompat.Builder(context, ReminderConstants.CHANNEL_ID)
+        val builder = NotificationCompat.Builder(context, channelId)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle(title)
             .setContentText(bodyText)
             .setStyle(NotificationCompat.BigTextStyle().bigText(bodyText))
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setPriority(
+                when (mode) {
+                    ReminderAlertMode.SILENT_BANNER -> NotificationCompat.PRIORITY_LOW
+                    ReminderAlertMode.VIBRATE_ONLY -> NotificationCompat.PRIORITY_DEFAULT
+                    ReminderAlertMode.SOUND_AND_VIBRATE -> NotificationCompat.PRIORITY_HIGH
+                    ReminderAlertMode.PERSISTENT_URGENT -> NotificationCompat.PRIORITY_MAX
+                }
+            )
+            .setSilent(mode == ReminderAlertMode.SILENT_BANNER)
             .setAutoCancel(true)
             .setContentIntent(openAppIntent)
             .addAction(0, context.getString(R.string.action_snooze_15), snoozeIntent)
             .addAction(0, context.getString(R.string.action_mark_done), doneIntent)
-            .build()
+
+        if (mode == ReminderAlertMode.PERSISTENT_URGENT) {
+            builder.setCategory(NotificationCompat.CATEGORY_ALARM)
+        }
+
+        val notification = builder.build().apply {
+            if (mode == ReminderAlertMode.PERSISTENT_URGENT) {
+                flags = flags or Notification.FLAG_INSISTENT
+            }
+        }
 
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         nm.notify(reminderId.toInt(), notification)

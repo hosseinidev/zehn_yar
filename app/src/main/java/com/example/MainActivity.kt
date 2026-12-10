@@ -142,7 +142,10 @@ class MainActivity : ComponentActivity() {
                     )
                 )
                 val uiState by vm.uiState.collectAsStateWithLifecycle()
-                ZehnYarTheme(isRtl = uiState.prefs.language == "fa") {
+                ZehnYarTheme(
+                    isRtl = uiState.prefs.language == "fa",
+                    fontScale = uiState.prefs.fontScale
+                ) {
                     ZehnYarAppShell(
                         viewModel = vm,
                         isSignedIn = isSignedIn,
@@ -206,14 +209,27 @@ fun ZehnYarAppShell(
                 prefs = uiState.prefs,
                 isSignedIn = isSignedIn,
                 userEmail = userEmail,
+                offlineModelState = uiState.offlineVoiceModelState,
                 onBack = { activeSubScreen = SubScreen.NONE },
                 onSignOut = {
                     activeSubScreen = SubScreen.NONE
                     onSignOut()
                 },
-                onSaveAiSettings = { active, failover, fbEn, fbM, orEn, orK, orM, nvEn, nvK, nvM, olEn, olU, olM ->
+                onSetOfflineDictationImmediate = { viewModel.setPreferOfflineDictation(it) },
+                onSelectActiveProviderImmediate = { viewModel.setActiveProviderImmediate(it) },
+                onDownloadOfflineVoice = { viewModel.voiceManager.downloadOfflinePersianModel() },
+                onDeleteOfflineVoice = { viewModel.voiceManager.deleteOfflinePersianModel() },
+                onFetchModels = { pid, baseUrl, key -> viewModel.fetchProviderModels(pid, baseUrl, key) },
+                onSavePersonalizationSettings = { fs, ht, hs, l1, l2, dp, urgFirst, pu, ph, pm, pl ->
+                    viewModel.updatePersonalizationSettings(fs, ht, hs, l1, l2, dp, urgFirst, pu, ph, pm, pl)
+                },
+                onSaveAlertSettings = { mode, lead, qEn, qS, qE, msg ->
+                    ensureNotificationPermissionIfNeeded()
+                    viewModel.updateAlertSettings(mode, lead, qEn, qS, qE, msg)
+                },
+                onSaveAiSettings = { active, failover, gdEn, gdK, gdM, fbEn, fbM, orEn, orK, orM, nvEn, nvK, nvM, olEn, olU, olM ->
                     viewModel.updateAiProviderSettings(
-                        active, failover, fbEn, fbM, orEn, orK, orM, nvEn, nvK, nvM, olEn, olU, olM
+                        active, failover, gdEn, gdK, gdM, fbEn, fbM, orEn, orK, orM, nvEn, nvK, nvM, olEn, olU, olM
                     )
                 },
                 onSaveScheduleSettings = { tz, ws, we, maxF, brk, pd, tts ->
@@ -389,6 +405,7 @@ fun ZehnYarAppShell(
                         isSignedIn = isSignedIn,
                         onOpenAssistant = { currentTab = AppTab.ASSISTANT },
                         onOpenNotes = { currentTab = AppTab.NOTES },
+                        onOpenLists = { currentTab = AppTab.LISTS },
                         onOpenQuickAddNote = { showQuickAddNote = true },
                         onOpenInsights = { activeSubScreen = SubScreen.INSIGHTS },
                         onOpenSettings = { activeSubScreen = SubScreen.SETTINGS },
@@ -411,6 +428,9 @@ fun ZehnYarAppShell(
                             ensureNotificationPermissionIfNeeded()
                             viewModel.sendVoiceAudio(bytes, mime)
                         },
+                        onSetOfflineDictation = { viewModel.setPreferOfflineDictation(it) },
+                        onDownloadOfflineModel = { viewModel.voiceManager.downloadOfflinePersianModel() },
+                        onDeleteOfflineModel = { viewModel.voiceManager.deleteOfflinePersianModel() },
                         onStartVoice = { offline -> viewModel.voiceManager.startVoiceInput(offline) },
                         onStopVoice = { viewModel.voiceManager.stopVoiceInput() },
                         onCancelVoice = { viewModel.voiceManager.cancelVoiceInput() },

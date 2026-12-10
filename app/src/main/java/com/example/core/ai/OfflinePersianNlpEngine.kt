@@ -96,9 +96,10 @@ class OfflinePersianNlpEngine : AiProvider {
                         AiToolCall(
                             toolName = "create_reminder",
                             title = cleanedTitle,
-                            dayOffset = dayOffset ?: 0,
-                            hour24 = hour24 ?: 9,
-                            minute = minute ?: 0
+                            dayOffset = dayOffset,
+                            hour24 = hour24,
+                            minute = minute,
+                            category = detectCategory(clause)
                         )
                     )
                 }
@@ -195,30 +196,88 @@ class OfflinePersianNlpEngine : AiProvider {
     }
 
     private fun detectTime24h(clause: String): Pair<Int?, Int?> {
-        val regex = Regex("(?:ساعت\\s*)?(\\d{1,2})(?::(\\d{2}))?")
-        val match = regex.find(clause)
-        if (match != null && ("ساعت" in clause || match.groupValues[2].isNotBlank())) {
-            var h = match.groupValues[1].toIntOrNull() ?: return null to null
-            val m = match.groupValues[2].toIntOrNull() ?: 0
-            if (("عصر" in clause || "شب" in clause || "بعدازظهر" in clause) && h in 1..11) {
-                h += 12
+        val normalized = normalizeSpokenHourWords(clause)
+        val hasPeriod = containsAny(
+            normalized,
+            listOf("صبح", "ظهر", "عصر", "بعدازظهر", "بعد از ظهر", "شب", "بامداد", "نیمه‌شب", "نیمه شب")
+        )
+        val regex = Regex("(?:ساعت\\s*)?(\\d{1,2})(?::(\\d{2}))?(?:\\s*و\\s*نیم)?")
+        val match = regex.find(normalized)
+        if (match != null) {
+            val rawHour = match.groupValues[1].toIntOrNull()
+            val hasExplicitMarker = "ساعت" in normalized ||
+                match.groupValues[2].isNotBlank() ||
+                "و نیم" in match.value ||
+                hasPeriod
+            if (rawHour != null && rawHour in 0..23 && hasExplicitMarker) {
+                var h = rawHour
+                var m = match.groupValues[2].toIntOrNull()
+                    ?: if ("و نیم" in match.value) 30 else 0
+
+                when {
+                    ("عصر" in normalized || "بعدازظهر" in normalized || "بعد از ظهر" in normalized) && h in 1..11 -> {
+                        h += 12
+                    }
+                    "شب" in normalized -> {
+                        if (h in 6..11) {
+                            h += 12
+                        } else if (h == 12) {
+                            h = 23
+                            if (match.groupValues[2].isBlank() && "و نیم" !in match.value) m = 59
+                        }
+                    }
+                    "ظهر" in normalized && h in 1..11 -> {
+                        h += 12
+                    }
+                    ("صبح" in normalized || "بامداد" in normalized) && h == 12 -> {
+                        h = 0
+                    }
+                }
+                return h.coerceIn(0, 23) to m.coerceIn(0, 59)
             }
-            return h.coerceIn(0, 23) to m.coerceIn(0, 59)
         }
         return when {
-            "صبح" in clause -> 9 to 0
-            "ظهر" in clause -> 13 to 0
-            "عصر" in clause -> 17 to 0
-            "شب" in clause -> 20 to 0
+            "نیمه‌شب" in normalized || "نیمه شب" in normalized -> 23 to 59
+            "صبح" in normalized -> 9 to 0
+            "ظهر" in normalized -> 13 to 0
+            "عصر" in normalized || "بعدازظهر" in normalized || "بعد از ظهر" in normalized -> 17 to 0
+            "شب" in normalized -> 21 to 0
             else -> null to null
         }
     }
 
+    private fun normalizeSpokenHourWords(clause: String): String {
+        val wordToNum = linkedMapOf(
+            "دوازده" to "12",
+            "یازده" to "11",
+            "ده" to "10",
+            "نه" to "9",
+            "هشت" to "8",
+            "هفت" to "7",
+            "شش" to "6",
+            "شیش" to "6",
+            "پنج" to "5",
+            "چهار" to "4",
+            "سه" to "3",
+            "دو" to "2",
+            "یک" to "1"
+        )
+        var out = clause
+        for ((word, digit) in wordToNum) {
+            val afterSaAt = Regex("(ساعت\\s+)$word(?=$|\\s)")
+            out = afterSaAt.replace(out) { "${it.groupValues[1]}$digit" }
+            val beforePeriod = Regex("(^|\\s)$word(?=\\s+(?:و\\s*نیم\\s+)?(?:صبح|ظهر|عصر|بعدازظهر|بعد از ظهر|شب|بامداد|نیمه‌شب|نیمه شب|دقیقه))")
+            out = beforePeriod.replace(out) { "${it.groupValues[1]}$digit" }
+        }
+        return out
+    }
+
     private fun cleanClauseToTitle(clause: String): String {
-        var result = clause
+        var result = " $clause "
         val fillers = listOf(
-            "راستی ", "یادم بنداز که ", "یادم بنداز ", "یادآوری کن ", "یادداشت کن ",
-            "باید ", "یه زمانی هم برای ", "یه زمانی برای ", "بذار", "هم ", "رو ", "را "
+            " راستی ", " یادم بنداز که ", " یادم بنداز ", " یادآوری کن ", " یادآوری ",
+            " یادداشت کن ", " یادداشت ", " فراموش نکنم ", " یادم نره ", " بنویس ",
+            " باید ", " یه زمانی هم برای ", " یه زمانی برای ", " بذار ", " هم ", " رو ", " را "
         )
         for (f in fillers) {
             result = result.replace(f, " ")

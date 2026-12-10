@@ -29,6 +29,7 @@ import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.Insights
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Schedule
@@ -64,6 +65,7 @@ import androidx.compose.ui.unit.dp
 import com.example.core.data.db.DailyPlanSlotEntity
 import com.example.core.data.db.EnergyLevel
 import com.example.core.data.db.TaskEntity
+import com.example.core.data.db.TaskPriority
 import com.example.core.data.db.TaskStatus
 import com.example.core.time.JalaliCalendar
 import com.example.ui.MainUiState
@@ -78,6 +80,7 @@ fun TodayScreen(
     isSignedIn: Boolean = false,
     onOpenAssistant: () -> Unit,
     onOpenNotes: () -> Unit = {},
+    onOpenLists: () -> Unit = {},
     onOpenQuickAddNote: () -> Unit = {},
     onOpenInsights: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -96,8 +99,15 @@ fun TodayScreen(
         JalaliCalendar.fromUtcMillis(nowUtc, prefs.timeZoneId)
     }
 
-    val activeTasks = remember(uiState.tasks) {
-        uiState.tasks.filter { it.status != TaskStatus.DONE.name }
+    val activeTasks = remember(uiState.tasks, prefs.prioritizeUrgentFirst) {
+        val base = uiState.tasks.filter { it.status != TaskStatus.DONE.name }
+        if (prefs.prioritizeUrgentFirst) {
+            base.sortedByDescending { t ->
+                runCatching { TaskPriority.valueOf(t.priority).weight }.getOrDefault(2)
+            }
+        } else {
+            base
+        }
     }
     val doneTodayCount = remember(uiState.tasks) {
         uiState.tasks.count { it.status == TaskStatus.DONE.name }
@@ -107,6 +117,12 @@ fun TodayScreen(
             (it.scheduledAtUtc != null && it.scheduledAtUtc < nowUtc) ||
                 (it.deadlineUtc != null && it.deadlineUtc < nowUtc)
         }
+    }
+    val upcomingReminders = remember(uiState.reminders) {
+        val current = System.currentTimeMillis()
+        uiState.reminders
+            .filter { it.isActive && !it.isFired && it.triggerAtUtc > current }
+            .sortedBy { it.triggerAtUtc }
     }
     val nextActionTask = activeTasks.firstOrNull()
     val nextSubSteps = nextActionTask?.let { uiState.subStepsByTask[it.id].orEmpty() }.orEmpty()
@@ -215,13 +231,13 @@ fun TodayScreen(
 
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(
-                                text = "ذهن‌یار کنار توست",
+                                text = prefs.heroGreetingTitle.ifBlank { "ذهن‌یار کنار توست" },
                                 style = MaterialTheme.typography.headlineSmall,
                                 color = Color.White,
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
-                                text = "فقط قدم بعدی مهم است؛ بقیه افکار را به من بسپار.",
+                                text = prefs.heroGreetingSubtitle.ifBlank { "فقط قدم بعدی مهم است؛ بقیه افکار را به من بسپار." },
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = Color.White.copy(alpha = 0.90f)
                             )
@@ -580,6 +596,79 @@ fun TodayScreen(
                             modifier = Modifier.testTag("postpone_overdue_button")
                         ) {
                             Text("انتقال به فردا")
+                        }
+                    }
+                }
+            }
+        }
+
+        // 5.5 Upcoming Reminders Preview
+        if (upcomingReminders.isNotEmpty()) {
+            item {
+                Card(
+                    onClick = onOpenLists,
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = auroraCardBorder(),
+                    shape = MaterialTheme.shapes.medium,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("today_upcoming_reminders_card")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    Icons.Rounded.NotificationsActive,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                                Text(
+                                    text = "یادآورهای پیش‌رو (${JalaliCalendar.toPersianDigits(upcomingReminders.size.toString())})",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                            Text(
+                                text = "مشاهده در کارها",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        upcomingReminders.take(2).forEach { rem ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "• ${rem.title.removePrefix("یادآوری: ").trim()}",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.weight(1f),
+                                    maxLines = 1
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = JalaliCalendar.formatRelativeDateTimeFa(
+                                        rem.triggerAtUtc,
+                                        System.currentTimeMillis(),
+                                        prefs.timeZoneId,
+                                        prefs.usePersianDigits
+                                    ),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
                         }
                     }
                 }

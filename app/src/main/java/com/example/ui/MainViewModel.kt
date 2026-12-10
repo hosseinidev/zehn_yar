@@ -6,9 +6,11 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.core.ai.AiModelFetcher
 import com.example.core.ai.AiProviderRouter
 import com.example.core.ai.AssistantToolExecutor
 import com.example.core.ai.PendingConfirmationAction
+import com.example.core.ai.toFriendlyAiErrorFa
 import com.example.core.data.db.ActivityLogEntity
 import com.example.core.data.db.AiUsageLogEntity
 import com.example.core.data.db.AppDatabase
@@ -25,6 +27,7 @@ import com.example.core.data.db.TaskListType
 import com.example.core.data.db.TaskPriority
 import com.example.core.data.db.TaskStatus
 import com.example.core.data.prefs.AiProviderId
+import com.example.core.data.prefs.ReminderAlertMode
 import com.example.core.data.prefs.UserPreferences
 import com.example.core.data.prefs.UserPreferencesRepository
 import com.example.core.data.remote.FirestoreSyncRepository
@@ -33,6 +36,7 @@ import com.example.core.data.repo.ZehnYarRepository
 import com.example.core.time.JalaliCalendar
 import com.example.planner.AdaptivePlannerEngine
 import com.example.reminders.ReminderScheduler
+import com.example.voice.OfflineModelDownloadState
 import com.example.voice.PersianVoiceManager
 import com.example.voice.TtsPlaybackState
 import com.example.voice.VoiceUiState
@@ -65,6 +69,7 @@ data class MainUiState(
     val pendingConfirmation: PendingConfirmationAction? = null,
     val voiceState: VoiceUiState = VoiceUiState.Idle,
     val ttsState: TtsPlaybackState = TtsPlaybackState.Idle,
+    val offlineVoiceModelState: OfflineModelDownloadState = OfflineModelDownloadState.NotDownloaded,
     val statusBannerFa: String? = null
 )
 
@@ -148,6 +153,7 @@ class MainViewModel(
         val confirm: PendingConfirmationAction?,
         val voice: VoiceUiState,
         val tts: TtsPlaybackState,
+        val offlineModel: OfflineModelDownloadState,
         val banner: String?
     )
 
@@ -173,8 +179,14 @@ class MainViewModel(
 
     private val transientBundleFlow = combine(
         combine(isAiThinking, aiError, cloudSyncError) { t, e, s -> Triple(t, e, s) },
-        combine(pendingConfirm, voiceManager.voiceState, voiceManager.ttsState, statusBanner) { c, v, tts, b ->
-            listOf<Any?>(c, v, tts, b)
+        combine(
+            pendingConfirm,
+            voiceManager.voiceState,
+            voiceManager.ttsState,
+            voiceManager.offlineModelState,
+            statusBanner
+        ) { c, v, tts, offlineModel, b ->
+            listOf<Any?>(c, v, tts, offlineModel, b)
         }
     ) { (thinking, err, syncErr), rest ->
         TransientUiBundle(
@@ -184,7 +196,8 @@ class MainViewModel(
             confirm = rest[0] as PendingConfirmationAction?,
             voice = rest[1] as VoiceUiState,
             tts = rest[2] as TtsPlaybackState,
-            banner = rest[3] as String?
+            offlineModel = rest[3] as OfflineModelDownloadState,
+            banner = rest[4] as String?
         )
     }
 
@@ -211,6 +224,7 @@ class MainViewModel(
             pendingConfirmation = transient.confirm,
             voiceState = transient.voice,
             ttsState = transient.tts,
+            offlineVoiceModelState = transient.offlineModel,
             statusBannerFa = transient.banner
         )
     }.stateIn(
@@ -246,7 +260,7 @@ class MainViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                aiError.value = e.localizedMessage ?: "خطایی در پردازش پیام رخ داد."
+                aiError.value = toFriendlyAiErrorFa(e.localizedMessage)
             } finally {
                 isAiThinking.value = false
             }
@@ -276,7 +290,7 @@ class MainViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                aiError.value = e.localizedMessage ?: "خطایی در پردازش پیام صوتی رخ داد."
+                aiError.value = toFriendlyAiErrorFa(e.localizedMessage)
             } finally {
                 isAiThinking.value = false
             }
@@ -420,17 +434,22 @@ class MainViewModel(
                     recurrenceRule = recurrenceRule.name
                 )
             )
-            if (scheduledUtc != null && scheduledUtc > now) {
+            if (scheduledUtc != null && scheduledUtc > now + 30_000L) {
+                val leadMs = prefs.reminderLeadMinutes.coerceIn(0, 120) * 60_000L
+                val leadCandidate = scheduledUtc - leadMs
+                val triggerUtc = if (leadCandidate > now + 60_000L) leadCandidate else scheduledUtc
                 val remId = repo.createReminder(
                     ReminderEntity(
                         taskId = taskId,
                         title = "یادآوری: ${title.trim()}",
-                        triggerAtUtc = scheduledUtc,
+                        message = prefs.customReminderMessage,
+                        triggerAtUtc = triggerUtc,
                         repeatRule = recurrenceRule.name,
                         isImportant = priority == TaskPriority.URGENT || priority == TaskPriority.HIGH
                     )
                 )
-                repo.getReminderById(remId)?.let { reminderScheduler.scheduleReminder(it) }
+                reminderScheduler.ensureNotificationChannel(prefs.reminderAlertMode)
+                repo.getReminderById(remId)?.let { reminderScheduler.scheduleReminder(it, prefs.reminderAlertMode) }
             }
             statusBanner.value = "کار «${title.trim()}» ثبت شد."
         }
@@ -532,7 +551,7 @@ class MainViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                aiError.value = e.localizedMessage ?: "خطا در تقسیم‌بندی هوشمند کار."
+                aiError.value = toFriendlyAiErrorFa(e.localizedMessage)
             } finally {
                 isAiThinking.value = false
             }
@@ -601,7 +620,7 @@ class MainViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                aiError.value = e.localizedMessage ?: "خطا در خلاصه‌سازی یادداشت."
+                aiError.value = toFriendlyAiErrorFa(e.localizedMessage)
             } finally {
                 isAiThinking.value = false
             }
@@ -671,6 +690,77 @@ class MainViewModel(
         }
     }
 
+    fun setPreferOfflineDictation(preferOffline: Boolean) {
+        viewModelScope.launch {
+            prefsRepo.updatePreferOfflineDictation(preferOffline)
+        }
+    }
+
+    fun setActiveProviderImmediate(providerId: AiProviderId) {
+        viewModelScope.launch {
+            prefsRepo.updateActiveProviderImmediate(providerId)
+        }
+    }
+
+    suspend fun fetchProviderModels(
+        providerId: AiProviderId,
+        baseUrl: String,
+        apiKey: String
+    ): Result<List<String>> = AiModelFetcher.fetchModels(providerId, baseUrl, apiKey)
+
+    fun updatePersonalizationSettings(
+        fontScale: Float,
+        heroGreetingTitle: String,
+        heroGreetingSubtitle: String,
+        listOneTitle: String,
+        listTwoTitle: String,
+        defaultTaskPriority: TaskPriority,
+        prioritizeUrgentFirst: Boolean,
+        priorityUrgentLabel: String,
+        priorityHighLabel: String,
+        priorityMediumLabel: String,
+        priorityLowLabel: String
+    ) {
+        viewModelScope.launch {
+            prefsRepo.updatePersonalizationSettings(
+                fontScale = fontScale,
+                heroGreetingTitle = heroGreetingTitle,
+                heroGreetingSubtitle = heroGreetingSubtitle,
+                listOneTitle = listOneTitle,
+                listTwoTitle = listTwoTitle,
+                defaultTaskPriority = defaultTaskPriority,
+                prioritizeUrgentFirst = prioritizeUrgentFirst,
+                priorityUrgentLabel = priorityUrgentLabel,
+                priorityHighLabel = priorityHighLabel,
+                priorityMediumLabel = priorityMediumLabel,
+                priorityLowLabel = priorityLowLabel
+            )
+            statusBanner.value = "ظاهر، اندازه متن و اولویت‌ها ذخیره شد."
+        }
+    }
+
+    fun updateAlertSettings(
+        reminderAlertMode: ReminderAlertMode,
+        reminderLeadMinutes: Int,
+        quietHoursEnabled: Boolean,
+        quietHoursStart: Int,
+        quietHoursEnd: Int,
+        customReminderMessage: String
+    ) {
+        viewModelScope.launch {
+            prefsRepo.updateAlertSettings(
+                reminderAlertMode = reminderAlertMode,
+                reminderLeadMinutes = reminderLeadMinutes,
+                quietHoursEnabled = quietHoursEnabled,
+                quietHoursStart = quietHoursStart,
+                quietHoursEnd = quietHoursEnd,
+                customReminderMessage = customReminderMessage
+            )
+            reminderScheduler.ensureNotificationChannel(reminderAlertMode)
+            statusBanner.value = "تنظیمات هشدارها و زمان‌بندی یادآورها ذخیره شد."
+        }
+    }
+
     fun updateSchedulePreferences(
         timeZoneId: String,
         workStart: Int,
@@ -691,6 +781,9 @@ class MainViewModel(
     fun updateAiProviderSettings(
         activeProvider: AiProviderId,
         autoFailover: Boolean,
+        geminiDirectEnabled: Boolean,
+        geminiDirectKey: String,
+        geminiDirectModel: String,
         firebaseEnabled: Boolean,
         firebaseModel: String,
         openRouterEnabled: Boolean,
@@ -705,13 +798,24 @@ class MainViewModel(
     ) {
         viewModelScope.launch {
             prefsRepo.updateAiProviderConfig(
-                activeProvider, autoFailover,
-                firebaseEnabled, firebaseModel,
-                openRouterEnabled, openRouterKey, openRouterModel,
-                nvidiaEnabled, nvidiaKey, nvidiaModel,
-                ollamaEnabled, ollamaUrl, ollamaModel
+                activeProvider = activeProvider,
+                autoFailoverEnabled = autoFailover,
+                geminiDirectEnabled = geminiDirectEnabled,
+                geminiDirectApiKey = geminiDirectKey,
+                geminiDirectModelId = geminiDirectModel,
+                firebaseEnabled = firebaseEnabled,
+                firebaseModelId = firebaseModel,
+                openRouterEnabled = openRouterEnabled,
+                openRouterApiKey = openRouterKey,
+                openRouterModelId = openRouterModel,
+                nvidiaEnabled = nvidiaEnabled,
+                nvidiaApiKey = nvidiaKey,
+                nvidiaModelId = nvidiaModel,
+                localOllamaEnabled = ollamaEnabled,
+                localOllamaUrl = ollamaUrl,
+                localOllamaModelId = ollamaModel
             )
-            statusBanner.value = "تنظیمات هوش مصنوعی ذخیره شد."
+            statusBanner.value = "تنظیمات هوش مصنوعی با امنیت ذخیره شد."
         }
     }
 

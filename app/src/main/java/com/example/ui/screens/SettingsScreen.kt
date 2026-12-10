@@ -18,8 +18,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudDone
+import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.CloudOff
+import androidx.compose.material.icons.rounded.FormatSize
+import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -29,16 +34,22 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -49,13 +60,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
-import com.example.core.ai.AiModelCatalog
+import com.example.core.data.db.TaskPriority
 import com.example.core.data.prefs.AiProviderId
+import com.example.core.data.prefs.ReminderAlertMode
 import com.example.core.data.prefs.UserPreferences
+import com.example.core.time.JalaliCalendar
 import com.example.ui.theme.auroraCardBorder
+import com.example.voice.OfflineModelDownloadState
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -63,11 +77,41 @@ fun SettingsScreen(
     prefs: UserPreferences,
     isSignedIn: Boolean,
     userEmail: String?,
+    offlineModelState: OfflineModelDownloadState,
     onBack: () -> Unit,
     onSignOut: () -> Unit,
+    onSetOfflineDictationImmediate: (Boolean) -> Unit,
+    onSelectActiveProviderImmediate: (AiProviderId) -> Unit,
+    onDownloadOfflineVoice: () -> Unit,
+    onDeleteOfflineVoice: () -> Unit,
+    onFetchModels: suspend (AiProviderId, String, String) -> Result<List<String>>,
+    onSavePersonalizationSettings: (
+        fontScale: Float,
+        heroGreetingTitle: String,
+        heroGreetingSubtitle: String,
+        listOneTitle: String,
+        listTwoTitle: String,
+        defaultTaskPriority: TaskPriority,
+        prioritizeUrgentFirst: Boolean,
+        priorityUrgentLabel: String,
+        priorityHighLabel: String,
+        priorityMediumLabel: String,
+        priorityLowLabel: String
+    ) -> Unit,
+    onSaveAlertSettings: (
+        reminderAlertMode: ReminderAlertMode,
+        reminderLeadMinutes: Int,
+        quietHoursEnabled: Boolean,
+        quietHoursStart: Int,
+        quietHoursEnd: Int,
+        customReminderMessage: String
+    ) -> Unit,
     onSaveAiSettings: (
         activeProvider: AiProviderId,
         autoFailover: Boolean,
+        geminiDirectEnabled: Boolean,
+        geminiDirectKey: String,
+        geminiDirectModel: String,
         firebaseEnabled: Boolean,
         firebaseModel: String,
         openRouterEnabled: Boolean,
@@ -91,37 +135,103 @@ fun SettingsScreen(
     ) -> Unit,
     onClearAllLogs: () -> Unit
 ) {
-    var activeProvider by remember(prefs) { mutableStateOf(prefs.activeProvider) }
-    var autoFailover by remember(prefs) { mutableStateOf(prefs.autoFailoverEnabled) }
-    var firebaseEnabled by remember(prefs) { mutableStateOf(prefs.firebaseGeminiEnabled) }
-    var firebaseModel by remember(prefs) { mutableStateOf(prefs.firebaseModelId) }
-    var openRouterEnabled by remember(prefs) { mutableStateOf(prefs.openRouterEnabled) }
-    var openRouterKey by remember(prefs) { mutableStateOf(prefs.openRouterApiKey) }
-    var openRouterModel by remember(prefs) { mutableStateOf(prefs.openRouterModelId) }
-    var nvidiaEnabled by remember(prefs) { mutableStateOf(prefs.nvidiaEnabled) }
-    var nvidiaKey by remember(prefs) { mutableStateOf(prefs.nvidiaApiKey) }
-    var nvidiaModel by remember(prefs) { mutableStateOf(prefs.nvidiaModelId) }
-    var ollamaEnabled by remember(prefs) { mutableStateOf(prefs.localOllamaEnabled) }
-    var ollamaUrl by remember(prefs) { mutableStateOf(prefs.localOllamaUrl) }
-    var ollamaModel by remember(prefs) { mutableStateOf(prefs.localOllamaModelId) }
-
-    var timeZoneId by remember(prefs) { mutableStateOf(prefs.timeZoneId) }
-    var maxFocusMin by remember(prefs) { mutableIntStateOf(prefs.maxDailyFocusMinutes) }
-    var persianDigits by remember(prefs) { mutableStateOf(prefs.usePersianDigits) }
-    var ttsEnabled by remember(prefs) { mutableStateOf(prefs.ttsEnabled) }
-
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val localSnackbar = remember { SnackbarHostState() }
+
+    // Key each field independently so saving one section never resets unsaved edits in another!
+    var fontScale by remember(prefs.fontScale) { mutableFloatStateOf(prefs.fontScale) }
+    var heroTitle by remember(prefs.heroGreetingTitle) { mutableStateOf(prefs.heroGreetingTitle) }
+    var heroSubtitle by remember(prefs.heroGreetingSubtitle) { mutableStateOf(prefs.heroGreetingSubtitle) }
+    var listOneTitle by remember(prefs.listOneTitle) { mutableStateOf(prefs.listOneTitle) }
+    var listTwoTitle by remember(prefs.listTwoTitle) { mutableStateOf(prefs.listTwoTitle) }
+
+    var defaultPriority by remember(prefs.defaultTaskPriority) { mutableStateOf(prefs.defaultTaskPriority) }
+    var prioritizeUrgentFirst by remember(prefs.prioritizeUrgentFirst) { mutableStateOf(prefs.prioritizeUrgentFirst) }
+    var prioUrgentLabel by remember(prefs.priorityUrgentLabel) { mutableStateOf(prefs.priorityUrgentLabel) }
+    var prioHighLabel by remember(prefs.priorityHighLabel) { mutableStateOf(prefs.priorityHighLabel) }
+    var prioMediumLabel by remember(prefs.priorityMediumLabel) { mutableStateOf(prefs.priorityMediumLabel) }
+    var prioLowLabel by remember(prefs.priorityLowLabel) { mutableStateOf(prefs.priorityLowLabel) }
+
+    var alertMode by remember(prefs.reminderAlertMode) { mutableStateOf(prefs.reminderAlertMode) }
+    var leadMinutes by remember(prefs.reminderLeadMinutes) { mutableIntStateOf(prefs.reminderLeadMinutes) }
+    var quietEnabled by remember(prefs.quietHoursEnabled) { mutableStateOf(prefs.quietHoursEnabled) }
+    var quietStart by remember(prefs.quietHoursStart) { mutableIntStateOf(prefs.quietHoursStart) }
+    var quietEnd by remember(prefs.quietHoursEnd) { mutableIntStateOf(prefs.quietHoursEnd) }
+    var customReminderMsg by remember(prefs.customReminderMessage) { mutableStateOf(prefs.customReminderMessage) }
+
+    var preferOfflineDictation by remember(prefs.preferOfflineDictation) { mutableStateOf(prefs.preferOfflineDictation) }
+
+    var activeProvider by remember(prefs.activeProvider) { mutableStateOf(prefs.activeProvider) }
+    var autoFailover by remember(prefs.autoFailoverEnabled) { mutableStateOf(prefs.autoFailoverEnabled) }
+    var geminiDirectEnabled by remember(prefs.geminiDirectEnabled) { mutableStateOf(prefs.geminiDirectEnabled) }
+    var geminiDirectKey by remember(prefs.geminiDirectApiKey) { mutableStateOf(prefs.geminiDirectApiKey) }
+    var geminiDirectModel by remember(prefs.geminiDirectModelId) { mutableStateOf(prefs.geminiDirectModelId) }
+    var firebaseEnabled by remember(prefs.firebaseGeminiEnabled) { mutableStateOf(prefs.firebaseGeminiEnabled) }
+    var firebaseModel by remember(prefs.firebaseModelId) { mutableStateOf(prefs.firebaseModelId) }
+    var openRouterEnabled by remember(prefs.openRouterEnabled) { mutableStateOf(prefs.openRouterEnabled) }
+    var openRouterKey by remember(prefs.openRouterApiKey) { mutableStateOf(prefs.openRouterApiKey) }
+    var openRouterModel by remember(prefs.openRouterModelId) { mutableStateOf(prefs.openRouterModelId) }
+    var nvidiaEnabled by remember(prefs.nvidiaEnabled) { mutableStateOf(prefs.nvidiaEnabled) }
+    var nvidiaKey by remember(prefs.nvidiaApiKey) { mutableStateOf(prefs.nvidiaApiKey) }
+    var nvidiaModel by remember(prefs.nvidiaModelId) { mutableStateOf(prefs.nvidiaModelId) }
+    var ollamaEnabled by remember(prefs.localOllamaEnabled) { mutableStateOf(prefs.localOllamaEnabled) }
+    var ollamaUrl by remember(prefs.localOllamaUrl) { mutableStateOf(prefs.localOllamaUrl) }
+    var ollamaModel by remember(prefs.localOllamaModelId) { mutableStateOf(prefs.localOllamaModelId) }
+
+    var timeZoneId by remember(prefs.timeZoneId) { mutableStateOf(prefs.timeZoneId) }
+    var maxFocusMin by remember(prefs.maxDailyFocusMinutes) { mutableIntStateOf(prefs.maxDailyFocusMinutes) }
+    var persianDigits by remember(prefs.usePersianDigits) { mutableStateOf(prefs.usePersianDigits) }
+    var ttsEnabled by remember(prefs.ttsEnabled) { mutableStateOf(prefs.ttsEnabled) }
+
     var isSigningIn by remember { mutableStateOf(false) }
     var authErrorMessage by remember { mutableStateOf<String?>(null) }
 
+    fun showLocalToast(msg: String) {
+        scope.launch { localSnackbar.showSnackbar(msg) }
+    }
+
+    fun saveAllSections() {
+        onSetOfflineDictationImmediate(preferOfflineDictation)
+        onSavePersonalizationSettings(
+            fontScale, heroTitle, heroSubtitle, listOneTitle, listTwoTitle,
+            defaultPriority, prioritizeUrgentFirst,
+            prioUrgentLabel, prioHighLabel, prioMediumLabel, prioLowLabel
+        )
+        onSaveAlertSettings(
+            alertMode, leadMinutes, quietEnabled, quietStart, quietEnd, customReminderMsg
+        )
+        onSaveAiSettings(
+            activeProvider, autoFailover,
+            geminiDirectEnabled, geminiDirectKey, geminiDirectModel,
+            firebaseEnabled, firebaseModel,
+            openRouterEnabled, openRouterKey, openRouterModel,
+            nvidiaEnabled, nvidiaKey, nvidiaModel,
+            ollamaEnabled, ollamaUrl, ollamaModel
+        )
+        onSaveScheduleSettings(
+            timeZoneId, prefs.workStartHour, prefs.workEndHour,
+            maxFocusMin, prefs.preferredBreakMinutes, persianDigits, ttsEnabled
+        )
+        showLocalToast("تمام تنظیمات ذخیره و اعمال شد.")
+    }
+
     Scaffold(
+        snackbarHost = { SnackbarHost(localSnackbar) },
         topBar = {
             TopAppBar(
-                title = { Text("تنظیمات و پشتیبان‌گیری ابری") },
+                title = { Text("تنظیمات و شخصی‌سازی") },
                 navigationIcon = {
                     IconButton(onClick = onBack, modifier = Modifier.testTag("settings_back_button")) {
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "بازگشت")
+                    }
+                },
+                actions = {
+                    TextButton(
+                        onClick = { saveAllSections() },
+                        modifier = Modifier.testTag("top_save_all_settings_button")
+                    ) {
+                        Text("ذخیره همه")
                     }
                 }
             )
@@ -130,7 +240,8 @@ fun SettingsScreen(
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding),
+                .padding(innerPadding)
+                .testTag("settings_lazy_column"),
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
@@ -146,17 +257,9 @@ fun SettingsScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Icon(
-                                    Icons.Rounded.CloudDone,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.secondary
-                                )
+                                Icon(Icons.Rounded.CloudDone, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "همگام‌سازی ابری فعال است",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
+                                    Text("همگام‌سازی ابری فعال است", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                                     Text(
                                         text = userEmail?.takeIf { it.isNotBlank() } ?: "کاربر متصل با حساب گوگل",
                                         style = MaterialTheme.typography.bodySmall,
@@ -164,16 +267,9 @@ fun SettingsScreen(
                                     )
                                 }
                             }
-                            Text(
-                                text = "کارها و یادداشت‌های شما به صورت خودکار در حساب گوگل ذخیره می‌شوند.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
                             OutlinedButton(
                                 onClick = onSignOut,
-                                colors = ButtonDefaults.outlinedButtonColors(
-                                    contentColor = MaterialTheme.colorScheme.error
-                                ),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(48.dp)
@@ -188,35 +284,18 @@ fun SettingsScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Icon(
-                                    Icons.Rounded.CloudOff,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary
-                                )
+                                Icon(Icons.Rounded.CloudOff, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                                 Column(modifier = Modifier.weight(1f)) {
+                                    Text("حالت محلی (ذخیره روی دستگاه)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                                     Text(
-                                        text = "حالت محلی (ذخیره روی دستگاه)",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                    Text(
-                                        text = "استفاده از اپ نیازی به ورود ندارد؛ داده‌ها روی گوشی شما ذخیره می‌شوند.",
+                                        text = "داده‌ها در گوشی شما ماندگارند؛ برای پشتیبان‌گیری ابری می‌توانید به صورت اختیاری وارد گوگل شوید.",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
                             }
-                            Text(
-                                text = "اگر می‌خواهید کارها و یادداشت‌ها در حساب گوگل شما ذخیره و بین دستگاه‌ها همگام شوند، به صورت اختیاری وارد شوید.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
                             if (authErrorMessage != null) {
-                                Surface(
-                                    color = MaterialTheme.colorScheme.errorContainer,
-                                    shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
+                                Surface(color = MaterialTheme.colorScheme.errorContainer, shape = RoundedCornerShape(12.dp)) {
                                     Text(
                                         text = authErrorMessage.orEmpty(),
                                         style = MaterialTheme.typography.bodySmall,
@@ -233,9 +312,7 @@ fun SettingsScreen(
                                     scope.launch {
                                         val res = signInWithGoogleInteractive(context)
                                         isSigningIn = false
-                                        res.onFailure { err ->
-                                            authErrorMessage = err.message
-                                        }
+                                        res.onFailure { authErrorMessage = it.message }
                                     }
                                 },
                                 enabled = !isSigningIn,
@@ -245,11 +322,7 @@ fun SettingsScreen(
                                     .testTag("optional_google_sign_in_button")
                             ) {
                                 if (isSigningIn) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(18.dp),
-                                        strokeWidth = 2.dp,
-                                        color = MaterialTheme.colorScheme.onPrimary
-                                    )
+                                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
                                     Spacer(Modifier.width(8.dp))
                                     Text("در حال اتصال به گوگل...")
                                 } else {
@@ -261,197 +334,418 @@ fun SettingsScreen(
                 }
             }
 
-            // 1. Primary AI Provider Selection
+            // 1. Font Scale, Appearance & Custom Text Card
             item {
                 Card(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                     border = auroraCardBorder()
                 ) {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("معماری چندارائه‌دهنده هوش مصنوعی", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                        Text(
-                            text = "اولویت با مدل‌های رایگان است. در صورت خطا یا محدودیت نرخ، تغییر خودکار به ارائه‌دهنده بعدی انجام می‌شود.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Icon(Icons.Rounded.FormatSize, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Text("اندازه متن، ظاهر و متون دلخواه", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        }
+
+                        val pct = (fontScale * 100).roundToInt()
+                        Text("مقیاس اندازه متن کل برنامه: ${JalaliCalendar.toPersianDigits(pct.toString())}٪", style = MaterialTheme.typography.labelLarge)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf(
+                                0.85f to "کوچک (۸۵٪)",
+                                1.00f to "معمولی (۱۰۰٪)",
+                                1.15f to "بزرگ (۱۱۵٪)",
+                                1.30f to "خیلی بزرگ (۱۳۰٪)"
+                            ).forEach { (scaleVal, label) ->
+                                FilterChip(
+                                    selected = kotlin.math.abs(fontScale - scaleVal) < 0.03f,
+                                    onClick = { fontScale = scaleVal },
+                                    label = { Text(label) },
+                                    modifier = Modifier.testTag("font_preset_${(scaleVal * 100).roundToInt()}")
+                                )
+                            }
+                        }
+                        Slider(
+                            value = fontScale,
+                            onValueChange = { fontScale = (it * 20f).roundToInt() / 20f },
+                            valueRange = 0.85f..1.40f
                         )
-
-                        Text("ارائه‌دهنده اصلی:", style = MaterialTheme.typography.labelLarge)
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            AiProviderId.entries.forEach { pid ->
-                                FilterChip(
-                                    selected = activeProvider == pid,
-                                    onClick = { activeProvider = pid },
-                                    label = { Text(pid.displayNameFa) }
-                                )
-                            }
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                        Surface(
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text("تغییر خودکار ارائه‌دهنده در صورت خطا", style = MaterialTheme.typography.bodyMedium)
-                            Switch(checked = autoFailover, onCheckedChange = { autoFailover = it })
+                            Text(
+                                text = "پیش‌نمایش متن فارسی: ذهن‌یار کمک می‌کند کارهای امروز را آرام و بدون شلوغی پیش ببری.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.padding(12.dp)
+                            )
                         }
-                    }
-                }
-            }
 
-            // 2. Built-in Zero-Key Firebase Gemini
-            item {
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = auroraCardBorder()
-                ) {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text("جمینای داخلی (رایگان و بدون کلید)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                            Switch(checked = firebaseEnabled, onCheckedChange = { firebaseEnabled = it })
-                        }
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            AiModelCatalog.firebaseModels.forEach { m ->
-                                FilterChip(
-                                    selected = firebaseModel == m.id,
-                                    onClick = { firebaseModel = m.id },
-                                    label = { Text(m.id) }
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            // 3. OpenRouter Free Models
-            item {
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = auroraCardBorder()
-                ) {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text("OpenRouter (مدل‌های رایگان)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                            Switch(checked = openRouterEnabled, onCheckedChange = { openRouterEnabled = it })
-                        }
                         OutlinedTextField(
-                            value = openRouterKey,
-                            onValueChange = { openRouterKey = it },
-                            label = { Text("کلید API اختصاصی OpenRouter") },
-                            visualTransformation = PasswordVisualTransformation(),
+                            value = heroTitle,
+                            onValueChange = { heroTitle = it },
+                            label = { Text("تیتر خوش‌آمد صفحه اصلی") },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth()
                         )
+                        OutlinedTextField(
+                            value = heroSubtitle,
+                            onValueChange = { heroSubtitle = it },
+                            label = { Text("زیرتیتر انگیزشی صفحه اصلی") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = listOneTitle,
+                            onValueChange = { listOneTitle = it },
+                            label = { Text("نام فهرست اول") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = listTwoTitle,
+                            onValueChange = { listTwoTitle = it },
+                            label = { Text("نام فهرست دوم") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+
+                        Text("اولویت پیش‌فرض و برچسب‌های اولویت:", style = MaterialTheme.typography.labelLarge)
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            AiModelCatalog.openRouterFreeModels.forEach { m ->
+                            TaskPriority.entries.forEach { p ->
                                 FilterChip(
-                                    selected = openRouterModel == m.id,
-                                    onClick = { openRouterModel = m.id },
-                                    label = { Text(m.labelFa) }
+                                    selected = defaultPriority == p,
+                                    onClick = { defaultPriority = p },
+                                    label = { Text(p.labelFa) }
                                 )
                             }
                         }
-                    }
-                }
-            }
-
-            // 4. NVIDIA NIM
-            item {
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = auroraCardBorder()
-                ) {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("NVIDIA NIM API", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                            Switch(checked = nvidiaEnabled, onCheckedChange = { nvidiaEnabled = it })
+                            Text("نمایش کارهای فوری در بالای فهرست", style = MaterialTheme.typography.bodyMedium)
+                            Switch(checked = prioritizeUrgentFirst, onCheckedChange = { prioritizeUrgentFirst = it })
                         }
-                        OutlinedTextField(
-                            value = nvidiaKey,
-                            onValueChange = { nvidiaKey = it },
-                            label = { Text("کلید API اختصاصی NVIDIA") },
-                            visualTransformation = PasswordVisualTransformation(),
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            AiModelCatalog.nvidiaNimModels.forEach { m ->
-                                FilterChip(
-                                    selected = nvidiaModel == m.id,
-                                    onClick = { nvidiaModel = m.id },
-                                    label = { Text(m.labelFa) }
-                                )
-                            }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(
+                                value = prioUrgentLabel,
+                                onValueChange = { prioUrgentLabel = it },
+                                label = { Text("برچسب فوری") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                            OutlinedTextField(
+                                value = prioHighLabel,
+                                onValueChange = { prioHighLabel = it },
+                                label = { Text("برچسب بالا") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
                         }
-                    }
-                }
-            }
-
-            // 5. Local Ollama / GGUF
-            item {
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = auroraCardBorder()
-                ) {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text("مدل محلی سبک (Ollama / llama.cpp)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                            Switch(checked = ollamaEnabled, onCheckedChange = { ollamaEnabled = it })
-                        }
-                        OutlinedTextField(
-                            value = ollamaUrl,
-                            onValueChange = { ollamaUrl = it },
-                            label = { Text("آدرس سرور محلی") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            AiModelCatalog.localOllamaModels.forEach { m ->
-                                FilterChip(
-                                    selected = ollamaModel == m.id,
-                                    onClick = { ollamaModel = m.id },
-                                    label = { Text(m.labelFa) }
-                                )
-                            }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(
+                                value = prioMediumLabel,
+                                onValueChange = { prioMediumLabel = it },
+                                label = { Text("برچسب متوسط") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                            OutlinedTextField(
+                                value = prioLowLabel,
+                                onValueChange = { prioLowLabel = it },
+                                label = { Text("برچسب عادی") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
                         }
 
                         Button(
                             onClick = {
-                                onSaveAiSettings(
-                                    activeProvider, autoFailover,
-                                    firebaseEnabled, firebaseModel,
-                                    openRouterEnabled, openRouterKey, openRouterModel,
-                                    nvidiaEnabled, nvidiaKey, nvidiaModel,
-                                    ollamaEnabled, ollamaUrl, ollamaModel
+                                onSavePersonalizationSettings(
+                                    fontScale, heroTitle, heroSubtitle, listOneTitle, listTwoTitle,
+                                    defaultPriority, prioritizeUrgentFirst,
+                                    prioUrgentLabel, prioHighLabel, prioMediumLabel, prioLowLabel
                                 )
+                                showLocalToast("ظاهر، اندازه متن و اولویت‌ها ذخیره شد.")
                             },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(48.dp)
-                                .testTag("save_ai_settings_button")
+                                .testTag("save_personalization_settings_button")
                         ) {
-                            Text("ذخیره تنظیمات هوش مصنوعی")
+                            Text("ذخیره ظاهر و اندازه متن")
                         }
                     }
                 }
             }
 
-            // 6. Jalali, TimeZone & ADHD Capacity
+            // 2. Offline Persian Voice Recognition (Vosk) & TTS Card
+            item {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = auroraCardBorder()
+                ) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Icon(Icons.Rounded.RecordVoiceOver, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Text("تشخیص گفتار آفلاین فارسی و خوانش صوتی", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("حالت پیش‌فرض دیکته آفلاین", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                                Text(
+                                    text = "با فعال‌سازی، میکروفون دستیار فوراً با مدل آفلاین ذخیره می‌شود.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = preferOfflineDictation,
+                                onCheckedChange = { checked ->
+                                    preferOfflineDictation = checked
+                                    onSetOfflineDictationImmediate(checked)
+                                    showLocalToast(
+                                        if (checked) "حالت تشخیص گفتار آفلاین فعال و ذخیره شد."
+                                        else "حالت صوت هوشمند ابری ذخیره شد."
+                                    )
+                                },
+                                modifier = Modifier.testTag("settings_offline_voice_switch")
+                            )
+                        }
+
+                        when (offlineModelState) {
+                            OfflineModelDownloadState.NotDownloaded -> {
+                                Button(
+                                    onClick = onDownloadOfflineVoice,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .testTag("settings_download_offline_voice_button")
+                                ) {
+                                    Icon(Icons.Rounded.CloudDownload, contentDescription = null)
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("دانلود مدل تشخیص گفتار فارسی آفلاین (Vosk ~۴۵MB)")
+                                }
+                            }
+                            is OfflineModelDownloadState.Downloading -> {
+                                Text(
+                                    text = "در حال دانلود مدل فارسی: ${JalaliCalendar.toPersianDigits(offlineModelState.progressPercent.toString())}٪",
+                                    style = MaterialTheme.typography.labelLarge
+                                )
+                                LinearProgressIndicator(
+                                    progress = { (offlineModelState.progressPercent / 100f).coerceIn(0f, 1f) },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                            OfflineModelDownloadState.Extracting -> {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                                    Text("در حال استخراج مدل فارسی آفلاین...")
+                                }
+                            }
+                            is OfflineModelDownloadState.Ready -> {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
+                                        Text("مدل فارسی آفلاین نصب و آماده است", style = MaterialTheme.typography.bodyMedium)
+                                    }
+                                    OutlinedButton(onClick = onDeleteOfflineVoice) {
+                                        Text("حذف")
+                                    }
+                                }
+                            }
+                            is OfflineModelDownloadState.Error -> {
+                                Text(offlineModelState.messageFa, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                                OutlinedButton(onClick = onDownloadOfflineVoice, modifier = Modifier.fillMaxWidth()) {
+                                    Text("تلاش مجدد دانلود مدل فارسی")
+                                }
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("خواندن خودکار پاسخ دستیار (صدای فارسی)", style = MaterialTheme.typography.bodyMedium)
+                            Switch(checked = ttsEnabled, onCheckedChange = { ttsEnabled = it })
+                        }
+                    }
+                }
+            }
+
+            // 3. Alerts, Lead Time & Quiet Hours Card
+            item {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = auroraCardBorder()
+                ) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Icon(Icons.Rounded.NotificationsActive, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Text("نوع هشدار، ساعات سکوت و یادآورها", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        }
+
+                        Text("نوع هشدار یادآوری:", style = MaterialTheme.typography.labelLarge)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            ReminderAlertMode.entries.forEach { mode ->
+                                FilterChip(
+                                    selected = alertMode == mode,
+                                    onClick = { alertMode = mode },
+                                    label = { Text(mode.labelFa) },
+                                    modifier = Modifier.testTag("alert_mode_${mode.name}")
+                                )
+                            }
+                        }
+                        Text(alertMode.descFa, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+
+                        Text("زمان هشدار پیش از موعد کار:", style = MaterialTheme.typography.labelLarge)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf(
+                                0 to "سرتایم",
+                                10 to "۱۰ دقیقه قبل",
+                                15 to "۱۵ دقیقه قبل",
+                                30 to "۳۰ دقیقه قبل",
+                                60 to "۱ ساعت قبل"
+                            ).forEach { (mins, label) ->
+                                FilterChip(
+                                    selected = leadMinutes == mins,
+                                    onClick = { leadMinutes = mins },
+                                    label = { Text(label) }
+                                )
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("حالت ساعات سکوت شبانه (بی‌صدا در خواب)", style = MaterialTheme.typography.bodyMedium)
+                            Switch(checked = quietEnabled, onCheckedChange = { quietEnabled = it })
+                        }
+
+                        if (quietEnabled) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("شروع سکوت:", style = MaterialTheme.typography.labelMedium)
+                                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        listOf(22, 23, 0).forEach { h ->
+                                            FilterChip(
+                                                selected = quietStart == h,
+                                                onClick = { quietStart = h },
+                                                label = { Text(JalaliCalendar.toPersianDigits("%02d:00".format(h))) }
+                                            )
+                                        }
+                                    }
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("پایان سکوت:", style = MaterialTheme.typography.labelMedium)
+                                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        listOf(6, 7, 8).forEach { h ->
+                                            FilterChip(
+                                                selected = quietEnd == h,
+                                                onClick = { quietEnd = h },
+                                                label = { Text(JalaliCalendar.toPersianDigits("%02d:00".format(h))) }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        OutlinedTextField(
+                            value = customReminderMsg,
+                            onValueChange = { customReminderMsg = it },
+                            label = { Text("متن پیش‌فرض پیام هشدار") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+
+                        Button(
+                            onClick = {
+                                onSaveAlertSettings(
+                                    alertMode, leadMinutes, quietEnabled, quietStart, quietEnd, customReminderMsg
+                                )
+                                showLocalToast("تنظیمات هشدارها ذخیره شد.")
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("save_alert_settings_button")
+                        ) {
+                            Text("ذخیره تنظیمات هشدار")
+                        }
+                    }
+                }
+            }
+
+            // 4. AI Providers, Live Model Fetch & Keystore Security
+            settingsAiProvidersSection(
+                activeProvider = activeProvider,
+                onSelectActiveProvider = { pid ->
+                    activeProvider = pid
+                    onSelectActiveProviderImmediate(pid)
+                    showLocalToast("ارائه‌دهنده اصلی روی «${pid.displayNameFa}» ذخیره شد.")
+                },
+                autoFailover = autoFailover,
+                onAutoFailoverChange = { autoFailover = it },
+                geminiDirectEnabled = geminiDirectEnabled,
+                onGeminiDirectEnabledChange = { geminiDirectEnabled = it },
+                geminiDirectKey = geminiDirectKey,
+                onGeminiDirectKeyChange = { geminiDirectKey = it },
+                geminiDirectModel = geminiDirectModel,
+                onGeminiDirectModelChange = { geminiDirectModel = it },
+                firebaseEnabled = firebaseEnabled,
+                onFirebaseEnabledChange = { firebaseEnabled = it },
+                firebaseModel = firebaseModel,
+                onFirebaseModelChange = { firebaseModel = it },
+                openRouterEnabled = openRouterEnabled,
+                onOpenRouterEnabledChange = { openRouterEnabled = it },
+                openRouterKey = openRouterKey,
+                onOpenRouterKeyChange = { openRouterKey = it },
+                openRouterModel = openRouterModel,
+                onOpenRouterModelChange = { openRouterModel = it },
+                nvidiaEnabled = nvidiaEnabled,
+                onNvidiaEnabledChange = { nvidiaEnabled = it },
+                nvidiaKey = nvidiaKey,
+                onNvidiaKeyChange = { nvidiaKey = it },
+                nvidiaModel = nvidiaModel,
+                onNvidiaModelChange = { nvidiaModel = it },
+                ollamaEnabled = ollamaEnabled,
+                onOllamaEnabledChange = { ollamaEnabled = it },
+                ollamaUrl = ollamaUrl,
+                onOllamaUrlChange = { ollamaUrl = it },
+                ollamaModel = ollamaModel,
+                onOllamaModelChange = { ollamaModel = it },
+                onFetchModels = onFetchModels,
+                onSaveAiClick = {
+                    onSaveAiSettings(
+                        activeProvider, autoFailover,
+                        geminiDirectEnabled, geminiDirectKey, geminiDirectModel,
+                        firebaseEnabled, firebaseModel,
+                        openRouterEnabled, openRouterKey, openRouterModel,
+                        nvidiaEnabled, nvidiaKey, nvidiaModel,
+                        ollamaEnabled, ollamaUrl, ollamaModel
+                    )
+                    showLocalToast("تنظیمات هوش مصنوعی با امنیت ذخیره شد.")
+                }
+            )
+
+            // 5. Jalali, TimeZone & ADHD Capacity
             item {
                 Card(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -470,7 +764,7 @@ fun SettingsScreen(
                             }
                         }
 
-                        Text("حداکثر تمرکز روزانه (برای جلوگیری از فشار بیش از حد):", style = MaterialTheme.typography.labelLarge)
+                        Text("حداکثر تمرکز روزانه:", style = MaterialTheme.typography.labelLarge)
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             listOf(120 to "۲ ساعت", 180 to "۳ ساعت", 240 to "۴ ساعت", 360 to "۶ ساعت").forEach { (m, label) ->
                                 FilterChip(
@@ -490,26 +784,13 @@ fun SettingsScreen(
                             Switch(checked = persianDigits, onCheckedChange = { persianDigits = it })
                         }
 
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text("خواندن خودکار پاسخ دستیار (صدای فارسی)", style = MaterialTheme.typography.bodyMedium)
-                            Switch(checked = ttsEnabled, onCheckedChange = { ttsEnabled = it })
-                        }
-
                         Button(
                             onClick = {
                                 onSaveScheduleSettings(
-                                    timeZoneId,
-                                    prefs.workStartHour,
-                                    prefs.workEndHour,
-                                    maxFocusMin,
-                                    prefs.preferredBreakMinutes,
-                                    persianDigits,
-                                    ttsEnabled
+                                    timeZoneId, prefs.workStartHour, prefs.workEndHour,
+                                    maxFocusMin, prefs.preferredBreakMinutes, persianDigits, ttsEnabled
                                 )
+                                showLocalToast("تنظیمات زمان‌بندی ذخیره شد.")
                             },
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -522,14 +803,27 @@ fun SettingsScreen(
                 }
             }
 
+            // 6. Save All + Clear Logs
             item {
-                OutlinedButton(
-                    onClick = onClearAllLogs,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("پاک‌سازی تاریخچه گفتگو و حافظه محلی")
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Button(
+                        onClick = { saveAllSections() },
+                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.secondary),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(50.dp)
+                            .testTag("save_all_settings_button")
+                    ) {
+                        Text("ذخیره تمام تنظیمات")
+                    }
+                    OutlinedButton(
+                        onClick = onClearAllLogs,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("پاک‌سازی تاریخچه گفتگو و حافظه محلی")
+                    }
+                    Spacer(Modifier.height(32.dp))
                 }
-                Spacer(Modifier.height(32.dp))
             }
         }
     }

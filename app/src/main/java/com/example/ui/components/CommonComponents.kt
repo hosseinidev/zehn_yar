@@ -136,7 +136,7 @@ fun QuickAddTaskSheet(
 ) {
     var title by remember { mutableStateOf("") }
     var listType by remember { mutableStateOf(defaultListType) }
-    var priority by remember { mutableStateOf(TaskPriority.MEDIUM) }
+    var priority by remember(prefs.defaultTaskPriority) { mutableStateOf(prefs.defaultTaskPriority) }
     var selectedDayOffset by remember { mutableStateOf<Int?>(0) }
     var selectedHour by remember { mutableStateOf<Int?>(null) }
     var selectedEst by remember { mutableStateOf<Int?>(null) }
@@ -210,7 +210,7 @@ fun QuickAddTaskSheet(
                     FilterChip(
                         selected = priority == p,
                         onClick = { priority = p },
-                        label = { Text(p.labelFa) }
+                        label = { Text(prefs.priorityLabel(p)) }
                     )
                 }
             }

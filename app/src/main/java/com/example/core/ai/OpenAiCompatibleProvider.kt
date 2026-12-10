@@ -88,7 +88,18 @@ class OpenAiCompatibleProvider(
             })
         }
 
-        val endpoint = baseUrlProvider().trimEnd('/') + "/v1/chat/completions"
+        val rawBase = baseUrlProvider().trim().trimEnd('/')
+        if (!AiEndpointValidator.isAllowedEndpointUrl(rawBase)) {
+            return AiProviderResult.Failure(
+                providerId = providerId,
+                modelId = request.preferredModelId,
+                message = "برای امنیت داده‌ها، آدرس سرور خارجی باید با https:// شروع شود (http فقط برای سرور محلی مجاز است).",
+                isTransient = false,
+                latencyMs = 0
+            )
+        }
+
+        val endpoint = "$rawBase/v1/chat/completions"
 
         return try {
             withTimeout(28_000L) {
@@ -113,7 +124,7 @@ class OpenAiCompatibleProvider(
                             return@withContext AiProviderResult.Failure(
                                 providerId = providerId,
                                 modelId = request.preferredModelId,
-                                message = "خطای سرویس (${resp.code}): ${bodyStr.take(120)}",
+                                message = "خطای سرویس (${resp.code}): ${toFriendlyAiErrorFa(bodyStr.take(120))}",
                                 isTransient = isTransient,
                                 latencyMs = latency
                             )
@@ -156,10 +167,124 @@ class OpenAiCompatibleProvider(
             AiProviderResult.Failure(
                 providerId = providerId,
                 modelId = request.preferredModelId,
-                message = e.localizedMessage ?: "خطای شبکه",
+                message = toFriendlyAiErrorFa(e.localizedMessage),
                 isTransient = true,
                 latencyMs = System.currentTimeMillis() - startMs
             )
         }
     }
 }
+
+object AiEndpointValidator {
+    fun isAllowedEndpointUrl(url: String): Boolean {
+        val clean = url.trim().lowercase()
+        if (clean.startsWith("https://")) return true
+        if (!clean.startsWith("http://")) return false
+        val host = clean.removePrefix("http://").substringBefore("/").substringBefore(":")
+        return host == "localhost" ||
+            host == "127.0.0.1" ||
+            host == "10.0.2.2" ||
+            host.startsWith("192.168.") ||
+            host.startsWith("10.") ||
+            Regex("^172\\.(1[6-9]|2[0-9]|3[0-1])\\.").containsMatchIn(host)
+    }
+}
+
+object AiModelFetcher {
+    private val client = OkHttpClient.Builder()
+        .connectTimeout(12, TimeUnit.SECONDS)
+        .readTimeout(20, TimeUnit.SECONDS)
+        .build()
+
+    suspend fun fetchModels(
+        providerId: AiProviderId,
+        baseUrl: String,
+        apiKey: String
+    ): Result<List<String>> {
+        if (providerId == AiProviderId.GEMINI_DIRECT) {
+            return DirectGeminiProvider.fetchModels(apiKey)
+        }
+
+        return withContext(Dispatchers.IO) {
+            runCatching {
+                when (providerId) {
+                    AiProviderId.OPENROUTER -> fetchOpenAiStyleModels(
+                        url = "https://openrouter.ai/api/v1/models",
+                        apiKey = apiKey,
+                        prioritizeFreeSuffix = true
+                    )
+                    AiProviderId.NVIDIA_NIM -> {
+                        if (apiKey.isBlank()) error("برای دریافت مدل‌های NVIDIA ابتدا کلید API را وارد کن.")
+                        fetchOpenAiStyleModels(
+                            url = "https://integrate.api.nvidia.com/v1/models",
+                            apiKey = apiKey,
+                            prioritizeFreeSuffix = false
+                        )
+                    }
+                    AiProviderId.LOCAL_OLLAMA -> {
+                        val cleanBase = baseUrl.trim().trimEnd('/').ifBlank { "http://10.0.2.2:11434" }
+                        if (!AiEndpointValidator.isAllowedEndpointUrl(cleanBase)) {
+                            error("آدرس سرور باید https:// یا آدرس شبکه محلی باشد.")
+                        }
+                        fetchOllamaTagsOrV1Models(cleanBase)
+                    }
+                    AiProviderId.FIREBASE_GEMINI -> AiModelCatalog.firebaseModels.map { it.id }
+                    AiProviderId.OFFLINE_NLP -> listOf("persian-offline-parser-v1")
+                    AiProviderId.GEMINI_DIRECT -> emptyList()
+                }
+            }
+        }
+    }
+
+    private fun fetchOpenAiStyleModels(
+        url: String,
+        apiKey: String,
+        prioritizeFreeSuffix: Boolean
+    ): List<String> {
+        val reqBuilder = Request.Builder().url(url).get()
+        if (apiKey.isNotBlank()) {
+            reqBuilder.header("Authorization", "Bearer ${apiKey.trim()}")
+        }
+        client.newCall(reqBuilder.build()).execute().use { resp ->
+            val bodyStr = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) {
+                error("خطا در دریافت لیست مدل‌ها (کد ${resp.code})")
+            }
+            val arr = JSONObject(bodyStr).optJSONArray("data") ?: JSONArray()
+            val ids = mutableListOf<String>()
+            for (i in 0 until arr.length()) {
+                val id = arr.optJSONObject(i)?.optString("id")?.trim().orEmpty()
+                if (id.isNotBlank()) ids.add(id)
+            }
+            val unique = ids.distinct()
+            return if (prioritizeFreeSuffix) {
+                unique.sortedWith(compareByDescending<String> { it.endsWith(":free") }.thenBy { it })
+            } else {
+                unique.sorted()
+            }
+        }
+    }
+
+    private fun fetchOllamaTagsOrV1Models(cleanBase: String): List<String> {
+        val tagsReq = Request.Builder().url("$cleanBase/api/tags").get().build()
+        runCatching {
+            client.newCall(tagsReq).execute().use { resp ->
+                if (resp.isSuccessful) {
+                    val arr = JSONObject(resp.body?.string().orEmpty()).optJSONArray("models") ?: JSONArray()
+                    val names = mutableListOf<String>()
+                    for (i in 0 until arr.length()) {
+                        val name = arr.optJSONObject(i)?.optString("name")?.trim().orEmpty()
+                        if (name.isNotBlank()) names.add(name)
+                    }
+                    if (names.isNotEmpty()) return names.distinct().sorted()
+                }
+            }
+        }
+        return fetchOpenAiStyleModels(
+            url = "$cleanBase/v1/models",
+            apiKey = "",
+            prioritizeFreeSuffix = false
+        )
+    }
+}
+

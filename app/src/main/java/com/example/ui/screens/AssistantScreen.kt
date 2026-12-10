@@ -31,6 +31,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CloudDownload
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Mic
@@ -51,6 +53,7 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -78,6 +81,7 @@ import com.example.core.data.db.ChatMessageEntity
 import com.example.core.time.JalaliCalendar
 import com.example.ui.MainUiState
 import com.example.ui.theme.auroraCardBorder
+import com.example.voice.OfflineModelDownloadState
 import com.example.voice.TtsPlaybackState
 import com.example.voice.VoiceUiState
 
@@ -87,6 +91,9 @@ fun AssistantScreen(
     uiState: MainUiState,
     onSendMessage: (String) -> Unit,
     onSendVoiceAudio: (ByteArray, String) -> Unit,
+    onSetOfflineDictation: (Boolean) -> Unit,
+    onDownloadOfflineModel: () -> Unit,
+    onDeleteOfflineModel: () -> Unit,
     onStartVoice: (preferOfflineDictation: Boolean) -> Unit,
     onStopVoice: () -> Unit,
     onCancelVoice: () -> Unit,
@@ -101,7 +108,7 @@ fun AssistantScreen(
 ) {
     val context = LocalContext.current
     var inputText by remember { mutableStateOf("") }
-    var preferOfflineDictation by remember { mutableStateOf(false) }
+    val preferOfflineDictation = uiState.prefs.preferOfflineDictation
     var micPermissionError by remember { mutableStateOf<String?>(null) }
     val listState = rememberLazyListState()
 
@@ -229,7 +236,7 @@ fun AssistantScreen(
                 ) {
                     FilterChip(
                         selected = !preferOfflineDictation,
-                        onClick = { preferOfflineDictation = false },
+                        onClick = { onSetOfflineDictation(false) },
                         leadingIcon = {
                             Icon(Icons.Rounded.GraphicEq, contentDescription = null, modifier = Modifier.size(16.dp))
                         },
@@ -242,7 +249,7 @@ fun AssistantScreen(
                     )
                     FilterChip(
                         selected = preferOfflineDictation,
-                        onClick = { preferOfflineDictation = true },
+                        onClick = { onSetOfflineDictation(true) },
                         leadingIcon = {
                             Icon(Icons.Rounded.OfflineBolt, contentDescription = null, modifier = Modifier.size(16.dp))
                         },
@@ -252,6 +259,14 @@ fun AssistantScreen(
                         ),
                         label = { Text("دیکته آفلاین", style = MaterialTheme.typography.labelMedium) },
                         modifier = Modifier.testTag("voice_mode_offline_chip")
+                    )
+                }
+
+                AnimatedVisibility(visible = preferOfflineDictation) {
+                    OfflinePersianModelInlineCard(
+                        modelState = uiState.offlineVoiceModelState,
+                        onDownload = onDownloadOfflineModel,
+                        onDelete = onDeleteOfflineModel
                     )
                 }
             }
@@ -725,3 +740,95 @@ private fun ChatBubble(
         }
     }
 }
+
+@Composable
+private fun OfflinePersianModelInlineCard(
+    modelState: OfflineModelDownloadState,
+    onDownload: () -> Unit,
+    onDelete: () -> Unit
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("offline_voice_model_card")
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            when (modelState) {
+                OfflineModelDownloadState.NotDownloaded -> {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "برای تشخیص گفتار فارسی کاملاً آفلاین، مدل Vosk را دانلود کن (~۴۵ مگابایت).",
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Button(
+                            onClick = onDownload,
+                            modifier = Modifier.testTag("download_offline_voice_button")
+                        ) {
+                            Icon(Icons.Rounded.CloudDownload, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("دانلود مدل فارسی آفلاین")
+                        }
+                    }
+                }
+                is OfflineModelDownloadState.Downloading -> {
+                    Text(
+                        text = "در حال دانلود مدل فارسی آفلاین: ${JalaliCalendar.toPersianDigits(modelState.progressPercent.toString())}٪",
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                    LinearProgressIndicator(
+                        progress = { (modelState.progressPercent / 100f).coerceIn(0f, 1f) },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                OfflineModelDownloadState.Extracting -> {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        Text("در حال استخراج و آماده‌سازی مدل فارسی...", style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+                is OfflineModelDownloadState.Ready -> {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Icon(
+                                Icons.Rounded.CheckCircle,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text("مدل فارسی آفلاین (Vosk) آماده است", style = MaterialTheme.typography.labelMedium)
+                        }
+                        TextButton(onClick = onDelete) {
+                            Text("حذف مدل")
+                        }
+                    }
+                }
+                is OfflineModelDownloadState.Error -> {
+                    Text(
+                        text = modelState.messageFa,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                    OutlinedButton(onClick = onDownload) {
+                        Text("تلاش مجدد دانلود مدل فارسی")
+                    }
+                }
+            }
+        }
+    }
+}
+
