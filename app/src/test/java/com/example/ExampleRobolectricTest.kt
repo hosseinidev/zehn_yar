@@ -46,17 +46,18 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `navigation across primary tabs and voice controls render cleanly`() {
+    fun `navigation across primary tabs and voice controls render cleanly without sign in`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        val vm = MainViewModel(context, userId = "test-user", enableCloudSync = false)
+        val vm = MainViewModel(context, userId = "", enableCloudSync = false)
         composeRule.setContent {
             ZehnYarTheme(isRtl = true) {
-                ZehnYarAppShell(viewModel = vm, userEmail = "test@example.com")
+                ZehnYarAppShell(viewModel = vm, isSignedIn = false, userEmail = null)
             }
         }
 
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("today_talk_assistant_card").assertIsDisplayed()
+        composeRule.onNodeWithTag("cloud_sync_status_button").assertIsDisplayed()
 
         composeRule.onNodeWithTag("nav_tab_assistant").performClick()
         composeRule.waitForIdle()
@@ -71,6 +72,38 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("nav_tab_notes").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("add_note_button").assertIsDisplayed()
+    }
+
+    @Test
+    fun `settings offers optional google sign in when signed out`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val vm = MainViewModel(context, userId = "", enableCloudSync = false)
+        composeRule.setContent {
+            ZehnYarTheme(isRtl = true) {
+                ZehnYarAppShell(viewModel = vm, isSignedIn = false, userEmail = null)
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("open_settings_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("optional_google_sign_in_button").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun `settings offers sign out when signed in`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val vm = MainViewModel(context, userId = "test-user", enableCloudSync = false)
+        composeRule.setContent {
+            ZehnYarTheme(isRtl = true) {
+                ZehnYarAppShell(viewModel = vm, isSignedIn = true, userEmail = "test@example.com")
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("open_settings_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("sign_out_button").performScrollTo().assertIsDisplayed()
     }
 
     @Test

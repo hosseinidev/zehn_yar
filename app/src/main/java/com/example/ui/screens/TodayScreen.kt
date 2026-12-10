@@ -22,6 +22,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.CloudDone
+import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.Coffee
 import androidx.compose.material.icons.rounded.Insights
 import androidx.compose.material.icons.rounded.Lock
@@ -72,6 +74,7 @@ import com.example.ui.theme.auroraCardBorder
 @Composable
 fun TodayScreen(
     uiState: MainUiState,
+    isSignedIn: Boolean = false,
     onOpenAssistant: () -> Unit,
     onOpenInsights: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -160,6 +163,20 @@ fun TodayScreen(
                                 )
                             }
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                IconButton(
+                                    onClick = onOpenSettings,
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.White.copy(alpha = 0.18f))
+                                        .testTag("cloud_sync_status_button")
+                                ) {
+                                    Icon(
+                                        imageVector = if (isSignedIn) Icons.Rounded.CloudDone else Icons.Rounded.CloudOff,
+                                        contentDescription = if (isSignedIn) "همگام‌سازی ابری فعال" else "حالت محلی • ذخیره ابری اختیاری",
+                                        tint = Color.White
+                                    )
+                                }
                                 IconButton(
                                     onClick = onOpenInsights,
                                     modifier = Modifier

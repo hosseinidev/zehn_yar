@@ -61,7 +61,6 @@ import com.example.ui.components.QuickAddNoteSheet
 import com.example.ui.components.QuickAddReminderSheet
 import com.example.ui.components.QuickAddTaskSheet
 import com.example.ui.screens.AssistantScreen
-import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.DualListsScreen
 import com.example.ui.screens.NotesScreen
 import com.example.ui.screens.SettingsScreen
@@ -70,6 +69,7 @@ import com.example.ui.screens.TrackingScreen
 import com.example.ui.screens.signOutUser
 import com.example.ui.theme.ZehnYarTheme
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
@@ -96,7 +96,12 @@ private enum class SubScreen {
     SETTINGS
 }
 
-private fun authStateFlow(): Flow<FirebaseUser?> = callbackFlow {
+private fun authStateFlow(context: android.content.Context): Flow<FirebaseUser?> = callbackFlow {
+    if (FirebaseApp.getApps(context).isEmpty()) {
+        trySend(null)
+        awaitClose { }
+        return@callbackFlow
+    }
     val listener = FirebaseAuth.AuthStateListener { auth ->
         trySend(auth.currentUser)
     }
@@ -114,34 +119,38 @@ class MainActivity : ComponentActivity() {
 
         enableEdgeToEdge()
         setContent {
-            val currentUser by remember { authStateFlow() }
-                .collectAsStateWithLifecycle(initialValue = Firebase.auth.currentUser)
+            val context = LocalContext.current
+            val scope = rememberCoroutineScope()
+            val initialUser = remember(context) {
+                if (FirebaseApp.getApps(context).isNotEmpty()) Firebase.auth.currentUser else null
+            }
+            val currentUser by remember(context) { authStateFlow(context) }
+                .collectAsStateWithLifecycle(initialValue = initialUser)
 
-            ZehnYarTheme(isRtl = true) {
-                val user = currentUser
-                if (user == null) {
-                    AuthScreen()
-                } else {
-                    val context = LocalContext.current
-                    val scope = rememberCoroutineScope()
-                    key(user.uid) {
-                        val vm: MainViewModel = viewModel(
-                            key = user.uid,
-                            factory = MainViewModel.provideFactory(context, user.uid)
-                        )
-                        val uiState by vm.uiState.collectAsStateWithLifecycle()
-                        ZehnYarTheme(isRtl = uiState.prefs.language == "fa") {
-                            ZehnYarAppShell(
-                                viewModel = vm,
-                                userEmail = user.email,
-                                onSignOut = {
-                                    scope.launch {
-                                        signOutUser(context)
-                                    }
-                                }
-                            )
+            val userId = currentUser?.uid.orEmpty()
+            val isSignedIn = currentUser != null
+
+            key(userId) {
+                val vm: MainViewModel = viewModel(
+                    key = userId.ifBlank { "local-guest" },
+                    factory = MainViewModel.provideFactory(
+                        context = context,
+                        userId = userId,
+                        enableCloudSync = isSignedIn
+                    )
+                )
+                val uiState by vm.uiState.collectAsStateWithLifecycle()
+                ZehnYarTheme(isRtl = uiState.prefs.language == "fa") {
+                    ZehnYarAppShell(
+                        viewModel = vm,
+                        isSignedIn = isSignedIn,
+                        userEmail = currentUser?.email,
+                        onSignOut = {
+                            scope.launch {
+                                signOutUser(context)
+                            }
                         }
-                    }
+                    )
                 }
             }
         }
@@ -151,6 +160,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun ZehnYarAppShell(
     viewModel: MainViewModel,
+    isSignedIn: Boolean = false,
     userEmail: String? = null,
     onSignOut: () -> Unit = {}
 ) {
@@ -191,6 +201,7 @@ fun ZehnYarAppShell(
             BackHandler { activeSubScreen = SubScreen.NONE }
             SettingsScreen(
                 prefs = uiState.prefs,
+                isSignedIn = isSignedIn,
                 userEmail = userEmail,
                 onBack = { activeSubScreen = SubScreen.NONE },
                 onSignOut = {
@@ -335,6 +346,7 @@ fun ZehnYarAppShell(
                 when (currentTab) {
                     AppTab.TODAY -> TodayScreen(
                         uiState = uiState,
+                        isSignedIn = isSignedIn,
                         onOpenAssistant = { currentTab = AppTab.ASSISTANT },
                         onOpenInsights = { activeSubScreen = SubScreen.INSIGHTS },
                         onOpenSettings = { activeSubScreen = SubScreen.SETTINGS },
