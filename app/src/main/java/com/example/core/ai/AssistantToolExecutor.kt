@@ -2,6 +2,7 @@ package com.example.core.ai
 
 import com.example.core.data.db.EnergyLevel
 import com.example.core.data.db.NoteEntity
+import com.example.core.data.db.RecurrenceRule
 import com.example.core.data.db.ReminderEntity
 import com.example.core.data.db.TaskEntity
 import com.example.core.data.db.TaskListType
@@ -24,7 +25,9 @@ data class PendingConfirmationAction(
 data class ToolExecutionReport(
     val executedSummariesFa: List<String>,
     val dynamicFindingsFa: List<String>,
-    val pendingConfirmation: PendingConfirmationAction?
+    val pendingConfirmation: PendingConfirmationAction?,
+    val hadReadToolCalls: Boolean = false,
+    val observationsForAiFa: String = ""
 )
 
 /**
@@ -43,6 +46,8 @@ class AssistantToolExecutor(
     ): ToolExecutionReport {
         val executed = mutableListOf<String>()
         val findings = mutableListOf<String>()
+        val observations = mutableListOf<String>()
+        var hadReadTools = false
         var pendingConfirm: PendingConfirmationAction? = null
 
         val existingActive = repo.getActiveTasksOnce()
@@ -74,6 +79,9 @@ class AssistantToolExecutor(
                             ?: prefs.defaultTaskPriority
                     }.getOrDefault(prefs.defaultTaskPriority)
 
+                    val rule = parseRecurrenceRule(call.recurrenceRule)
+                    val interval = (call.recurrenceInterval ?: 1).coerceAtLeast(1)
+
                     val scheduledUtc = computeScheduleUtc(call, nowUtc, prefs.timeZoneId)
                     val safeDuration = call.estimatedMinutes?.takeIf { it in 5..480 }
 
@@ -86,8 +94,10 @@ class AssistantToolExecutor(
                             status = TaskStatus.TODO.name,
                             scheduledAtUtc = scheduledUtc,
                             estimatedMinutes = safeDuration,
-                            isFixedEvent = call.isFixedEvent == true && scheduledUtc != null,
+                            isFixedEvent = call.isFixedEvent == true && call.hour24 != null && scheduledUtc != null,
                             category = call.category?.ifBlank { "عمومی" } ?: "عمومی",
+                            recurrenceRule = rule.name,
+                            recurrenceInterval = interval,
                             nextStepHint = call.nextStepHint.orEmpty(),
                             scheduledTimeZoneId = if (scheduledUtc != null) prefs.timeZoneId else "",
                             energyRequired = if (priority == TaskPriority.LOW) EnergyLevel.LOW.name else EnergyLevel.MEDIUM.name
@@ -95,12 +105,12 @@ class AssistantToolExecutor(
                     )
                     createdTaskIdsByTitle[normalizedKey] = taskId
 
-                    call.subSteps.filter { it.isNotBlank() }.forEach { step ->
+                    call.subSteps.filter { it.isNotBlank() }.distinct().forEach { step ->
                         repo.addSubStep(taskId, step)
                     }
 
-                    // If scheduled in the future, create linked reminder without firing prematurely
-                    if (scheduledUtc != null && scheduledUtc > nowUtc + 30_000L) {
+                    // Only schedule a linked alarm reminder when an explicit clock hour was given
+                    if (call.hour24 != null && scheduledUtc != null && scheduledUtc > nowUtc + 30_000L) {
                         val leadMs = prefs.reminderLeadMinutes.coerceIn(0, 120) * 60_000L
                         val leadCandidate = scheduledUtc - leadMs
                         val reminderTriggerUtc = if (leadCandidate > nowUtc + 60_000L) leadCandidate else scheduledUtc
@@ -109,8 +119,11 @@ class AssistantToolExecutor(
                                 taskId = taskId,
                                 title = "یادآوری: $title",
                                 message = call.nextStepHint?.takeIf { it.isNotBlank() }
+                                    ?: call.description?.takeIf { it.isNotBlank() }
                                     ?: prefs.customReminderMessage.ifBlank { "زمان انجام «$title» رسیده است." },
                                 triggerAtUtc = reminderTriggerUtc,
+                                repeatRule = rule.name,
+                                repeatInterval = interval,
                                 priority = priority.name,
                                 alertMode = prefs.reminderAlertMode.name,
                                 offsetMinutesBeforeTask = prefs.reminderLeadMinutes.coerceIn(0, 120),
@@ -124,10 +137,17 @@ class AssistantToolExecutor(
                         }
                     }
 
-                    val timeInfo = scheduledUtc?.let {
-                        " (${JalaliCalendar.formatRelativeDateTimeFa(it, nowUtc, prefs.timeZoneId, prefs.usePersianDigits)})"
-                    } ?: ""
-                    executed.add("تسک «$title» ثبت شد$timeInfo")
+                    val timeInfo = if (scheduledUtc != null) {
+                        if (call.hour24 != null) {
+                            " (${JalaliCalendar.formatRelativeDateTimeFa(scheduledUtc, nowUtc, prefs.timeZoneId, prefs.usePersianDigits)})"
+                        } else {
+                            " (${JalaliCalendar.fromUtcMillis(scheduledUtc, prefs.timeZoneId).formatFa(prefs.usePersianDigits)} - بدون ساعت زنگ)"
+                        }
+                    } else ""
+                    val stepInfo = if (call.subSteps.isNotEmpty()) {
+                        " + ${JalaliCalendar.toPersianDigits(call.subSteps.size.toString())} زیرمرحله"
+                    } else ""
+                    executed.add("تسک «$title» ثبت شد$timeInfo$stepInfo")
                 }
 
                 "create_reminder" -> {
@@ -137,6 +157,11 @@ class AssistantToolExecutor(
 
                     val hasExplicitTimeOrDay = call.hour24 != null || call.dayOffset != null
                     val triggerUtc = computeFutureReminderUtc(call, nowUtc, prefs.timeZoneId)
+                    val rule = parseRecurrenceRule(call.recurrenceRule)
+                    val interval = (call.recurrenceInterval ?: 1).coerceAtLeast(1)
+                    val priority = runCatching {
+                        call.priority?.takeIf { it.isNotBlank() }?.let { TaskPriority.valueOf(it) }
+                    }.getOrNull() ?: TaskPriority.HIGH
 
                     val normalizedKey = title.lowercase()
                     val linkedTaskId = call.targetTaskId
@@ -148,16 +173,22 @@ class AssistantToolExecutor(
                                     title = title,
                                     description = call.description.orEmpty(),
                                     listType = TaskListType.PRIMARY_FOCUS.name,
-                                    priority = TaskPriority.HIGH.name,
+                                    priority = priority.name,
                                     status = TaskStatus.TODO.name,
                                     scheduledAtUtc = if (hasExplicitTimeOrDay) triggerUtc else null,
+                                    estimatedMinutes = call.estimatedMinutes?.takeIf { it in 5..480 },
                                     isFixedEvent = call.hour24 != null,
                                     category = call.category?.ifBlank { "یادآوری" } ?: "یادآوری",
+                                    recurrenceRule = rule.name,
+                                    recurrenceInterval = interval,
                                     nextStepHint = call.nextStepHint.orEmpty(),
                                     scheduledTimeZoneId = if (hasExplicitTimeOrDay) prefs.timeZoneId else "",
                                     energyRequired = EnergyLevel.MEDIUM.name
                                 )
                             )
+                            call.subSteps.filter { it.isNotBlank() }.distinct().forEach { step ->
+                                repo.addSubStep(newTaskId, step)
+                            }
                             createdTitlesThisTurn.add(normalizedKey)
                             createdTaskIdsByTitle[normalizedKey] = newTaskId
                             newTaskId
@@ -168,9 +199,12 @@ class AssistantToolExecutor(
                             taskId = linkedTaskId,
                             title = "یادآوری: $title",
                             message = call.description?.takeIf { it.isNotBlank() }
+                                ?: call.nextStepHint?.takeIf { it.isNotBlank() }
                                 ?: prefs.customReminderMessage.ifBlank { "زمان انجام «$title» رسیده است." },
                             triggerAtUtc = triggerUtc,
-                            priority = TaskPriority.HIGH.name,
+                            repeatRule = rule.name,
+                            repeatInterval = interval,
+                            priority = priority.name,
                             alertMode = prefs.reminderAlertMode.name,
                             scheduledTimeZoneId = prefs.timeZoneId,
                             isImportant = true
@@ -187,6 +221,44 @@ class AssistantToolExecutor(
                         prefs.usePersianDigits
                     )
                     executed.add("یادآوری و تسک «$title» برای $timeLabel تنظیم شد")
+                }
+
+                "expand_task" -> {
+                    val target = resolveTask(call, existingActive) ?: existingActive.firstOrNull()
+                    if (target != null) {
+                        val mergedDescription = when {
+                            call.description.isNullOrBlank() -> target.description
+                            target.description.isBlank() -> call.description.trim()
+                            call.description.trim() in target.description -> target.description
+                            else -> "${target.description}\n${call.description.trim()}"
+                        }
+                        val updatedNextStep = call.nextStepHint?.takeIf { it.isNotBlank() } ?: target.nextStepHint
+                        val updatedMinutes = call.estimatedMinutes?.takeIf { it in 5..480 } ?: target.estimatedMinutes
+                        val updatedPriority = call.priority?.let {
+                            runCatching { TaskPriority.valueOf(it).name }.getOrNull()
+                        } ?: target.priority
+                        repo.updateTask(
+                            target.copy(
+                                description = mergedDescription,
+                                nextStepHint = updatedNextStep,
+                                estimatedMinutes = updatedMinutes,
+                                priority = updatedPriority
+                            )
+                        )
+                        val addedCount = call.subSteps.filter { it.isNotBlank() }.distinct().count { step ->
+                            repo.addSubStep(target.id, step)
+                            true
+                        }
+                        executed.add(
+                            if (addedCount > 0) {
+                                "تسک «${target.title}» با ${JalaliCalendar.toPersianDigits(addedCount.toString())} زیرمرحله و جزئیات بسط داده شد"
+                            } else {
+                                "جزئیات تسک «${target.title}» تکمیل شد"
+                            }
+                        )
+                    } else {
+                        findings.add("تسکی برای بسط دادن پیدا نشد؛ ابتدا تسک را ثبت کن.")
+                    }
                 }
 
                 "create_note" -> {
@@ -237,20 +309,33 @@ class AssistantToolExecutor(
                         val newList = call.listType?.let {
                             runCatching { TaskListType.valueOf(it).name }.getOrNull()
                         } ?: target.listType
+                        val newRule = call.recurrenceRule?.let { parseRecurrenceRule(it).name } ?: target.recurrenceRule
+                        val newInterval = call.recurrenceInterval?.coerceAtLeast(1) ?: target.recurrenceInterval
                         repo.updateTask(
                             target.copy(
+                                title = call.title?.takeIf { it.isNotBlank() } ?: target.title,
+                                description = call.description?.takeIf { it.isNotBlank() } ?: target.description,
                                 scheduledAtUtc = newSched,
                                 scheduledTimeZoneId = if (newSched != null) prefs.timeZoneId else target.scheduledTimeZoneId,
+                                estimatedMinutes = call.estimatedMinutes?.takeIf { it in 5..480 } ?: target.estimatedMinutes,
                                 priority = newPriority,
-                                listType = newList
+                                listType = newList,
+                                nextStepHint = call.nextStepHint?.takeIf { it.isNotBlank() } ?: target.nextStepHint,
+                                recurrenceRule = newRule,
+                                recurrenceInterval = newInterval
                             )
                         )
+                        call.subSteps.filter { it.isNotBlank() }.distinct().forEach { step ->
+                            repo.addSubStep(target.id, step)
+                        }
                         if (newSched != null && newSched != target.scheduledAtUtc) {
                             repo.getRemindersForTask(target.id).forEach { rem ->
                                 val offsetMs = (rem.offsetMinutesBeforeTask ?: 0).coerceAtLeast(0) * 60_000L
                                 val nextTrigger = newSched - offsetMs
                                 val updatedRem = rem.copy(
                                     triggerAtUtc = nextTrigger,
+                                    repeatRule = newRule,
+                                    repeatInterval = newInterval,
                                     scheduledTimeZoneId = prefs.timeZoneId,
                                     isActive = true,
                                     isFired = false
@@ -279,36 +364,55 @@ class AssistantToolExecutor(
                 }
 
                 "search_tasks" -> {
+                    hadReadTools = true
                     val q = call.searchQuery?.trim().orEmpty()
-                    if (q.isNotBlank()) {
-                        val matched = repo.searchTasks(q)
-                        if (matched.isEmpty()) {
-                            findings.add("در تسک‌ها موردی مرتبط با «$q» پیدا نشد.")
-                        } else {
-                            val lines = matched.take(5).joinToString("، ") { it.title }
-                            findings.add("تسک‌های مرتبط با «$q»: $lines")
-                        }
+                    val matched = if (q.isNotBlank()) repo.searchTasks(q) else existingActive.take(8)
+                    if (matched.isEmpty()) {
+                        val msg = "در تسک‌ها موردی مرتبط با «$q» پیدا نشد."
+                        findings.add(msg)
+                        observations.add("search_tasks('$q'): 0 مورد")
+                    } else {
+                        val lines = matched.take(5).joinToString("، ") { it.title }
+                        findings.add("تسک‌های مرتبط با «$q»: $lines")
+                        observations.add(
+                            "search_tasks('$q'): " + matched.take(6).joinToString(" | ") { t ->
+                                val sched = t.scheduledAtUtc?.let {
+                                    JalaliCalendar.formatRelativeDateTimeFa(it, nowUtc, prefs.timeZoneId, false)
+                                } ?: "بدون زمان"
+                                "[id=${t.id}] ${t.title} (${t.status}, $sched, جزئیات=${t.description.take(60)})"
+                            }
+                        )
                     }
                 }
 
                 "search_notes" -> {
+                    hadReadTools = true
                     val q = call.searchQuery?.trim().orEmpty()
-                    if (q.isNotBlank()) {
-                        val matched = repo.searchNotes(q)
-                        if (matched.isNotEmpty()) {
-                            val lines = matched.take(4).joinToString("، ") { it.title }
-                            findings.add("یادداشت‌های مرتبط با «$q»: $lines")
-                        }
+                    val matched = repo.searchNotes(q)
+                    if (matched.isEmpty()) {
+                        observations.add("search_notes('$q'): 0 مورد")
+                    } else {
+                        val lines = matched.take(4).joinToString("، ") { it.title }
+                        findings.add("یادداشت‌های مرتبط با «$q»: $lines")
+                        observations.add(
+                            "search_notes('$q'): " + matched.take(5).joinToString(" | ") {
+                                "[noteId=${it.id}] ${it.title}: ${it.content.take(80)}"
+                            }
+                        )
                     }
                 }
 
                 "search_user_memory" -> {
+                    hadReadTools = true
                     val q = call.searchQuery?.trim().orEmpty()
                     if (q.isNotBlank()) {
                         val facts = repo.searchMemoryFacts(q)
-                        if (facts.isNotEmpty()) {
+                        if (facts.isEmpty()) {
+                            observations.add("search_user_memory('$q'): 0 مورد")
+                        } else {
                             val lines = facts.take(4).joinToString(" | ") { "${it.factKey}: ${it.content}" }
                             findings.add("از حافظه قبلی: $lines")
+                            observations.add("search_user_memory('$q'): $lines")
                         }
                     }
                 }
@@ -323,20 +427,30 @@ class AssistantToolExecutor(
                 }
 
                 "get_overdue_tasks" -> {
+                    hadReadTools = true
                     val overdue = repo.getOverdueTasks(nowUtc)
                     if (overdue.isEmpty()) {
-                        findings.add("هیچ کار عقب‌افتاده‌ای نداری! همه‌چیز تحت کنترل است.")
+                        val msg = "هیچ کار عقب‌افتاده‌ای نداری! همه‌چیز تحت کنترل است."
+                        findings.add(msg)
+                        observations.add("get_overdue_tasks: 0 کار عقب‌افتاده")
                     } else {
                         val titles = overdue.take(6).joinToString("، ") { it.title }
                         findings.add("${JalaliCalendar.toPersianDigits(overdue.size.toString())} کار عقب‌افتاده داری: $titles")
+                        observations.add(
+                            "get_overdue_tasks: " + overdue.take(8).joinToString(" | ") { t ->
+                                "[id=${t.id}] ${t.title} (اولویت=${t.priority})"
+                            }
+                        )
                     }
                 }
 
                 "generate_daily_plan" -> {
-                    val plan = plannerEngine.buildAdaptivePlan(existingActive, prefs, nowUtc)
+                    val refreshedTasks = repo.getActiveTasksOnce()
+                    val plan = plannerEngine.buildAdaptivePlan(refreshedTasks, prefs, nowUtc)
                     repo.replacePlanForDate(plan.jalaliDateKey, plan.slots)
                     val taskSlots = plan.slots.count { it.slotType == "TASK" || it.slotType == "FIXED_EVENT" }
                     executed.add("برنامه امروز با ${JalaliCalendar.toPersianDigits(taskSlots.toString())} فعالیت و استراحت‌های منظم ساخته شد")
+                    observations.add("generate_daily_plan: $taskSlots اسلات برای امروز ساخته شد.")
                 }
             }
         }
@@ -344,7 +458,9 @@ class AssistantToolExecutor(
         return ToolExecutionReport(
             executedSummariesFa = executed,
             dynamicFindingsFa = findings,
-            pendingConfirmation = pendingConfirm
+            pendingConfirmation = pendingConfirm,
+            hadReadToolCalls = hadReadTools,
+            observationsForAiFa = observations.joinToString("\n")
         )
     }
 
@@ -354,6 +470,10 @@ class AssistantToolExecutor(
         repo.deleteTaskById(taskId)
         return "تسک «${task.title}» با تأیید شما حذف شد."
     }
+
+    private fun parseRecurrenceRule(raw: String?): RecurrenceRule =
+        raw?.trim()?.let { r -> runCatching { RecurrenceRule.valueOf(r) }.getOrNull() }
+            ?: RecurrenceRule.NONE
 
     private suspend fun resolveTask(call: AiToolCall, active: List<TaskEntity>): TaskEntity? {
         call.targetTaskId?.let { id ->
@@ -380,18 +500,7 @@ class AssistantToolExecutor(
             else -> 0
         }
 
-        val effectiveHour = if (hour != null) {
-            hour
-        } else {
-            val nineAm = JalaliCalendar.combineDayOffsetAndTime(nowUtc, effectiveDay, 9, 0, tzId)
-            if (effectiveDay == 0 && nineAm <= nowUtc + 15 * 60_000L) {
-                val cal = Calendar.getInstance(TimeZone.getTimeZone(tzId)).apply {
-                    timeInMillis = nowUtc + 60 * 60_000L
-                }
-                return cal.timeInMillis
-            }
-            9
-        }
+        val effectiveHour = hour ?: 9
 
         return JalaliCalendar.combineDayOffsetAndTime(
             baseUtcMillis = nowUtc,

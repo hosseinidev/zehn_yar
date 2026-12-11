@@ -12,23 +12,42 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Checklist
 import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.Today
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Alarm
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Checklist
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.EditNote
+import androidx.compose.material.icons.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.Snooze
 import androidx.compose.material.icons.rounded.Today
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -37,6 +56,7 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -51,13 +71,18 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -72,6 +97,8 @@ import com.example.core.data.db.TaskEntity
 import com.example.core.data.db.TaskListType
 import com.example.core.data.db.TaskPriority
 import com.example.core.data.prefs.ReminderAlertMode
+import com.example.core.time.JalaliCalendar
+import com.example.reminders.ReminderAlarmBus
 import com.example.reminders.ReminderConstants
 import com.example.ui.MainViewModel
 import com.example.ui.components.ListsAndCategoriesManagerSheet
@@ -87,6 +114,8 @@ import com.example.ui.screens.TodayScreen
 import com.example.ui.screens.TrackingScreen
 import com.example.ui.screens.signOutUser
 import com.example.ui.theme.LiquidAmbientBackground
+import com.example.ui.theme.LiquidGlassCard
+import com.example.ui.theme.LiquidGlassPill
 import com.example.ui.theme.ZehnYarTheme
 import com.example.ui.theme.liquidGlassBorder
 import com.google.firebase.Firebase
@@ -229,16 +258,45 @@ fun ZehnYarAppShell(
 
     var showQuickAddNote by remember { mutableStateOf(false) }
     var editingNote by remember { mutableStateOf<NoteEntity?>(null) }
+    var activeAlarmReminder by remember { mutableStateOf<ReminderEntity?>(null) }
 
-    // Keep timezone synced whenever app resumes (handles travel / DST transitions seamlessly)
-    DisposableEffect(lifecycleOwner) {
+    // Keep foreground state, timezone, and lockscreen alarm permissions synced
+    DisposableEffect(lifecycleOwner, viewModel) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                viewModel.refreshDeviceTimeZoneIfNeeded()
+            when (event) {
+                Lifecycle.Event.ON_START -> ReminderAlarmBus.setAppForeground(true)
+                Lifecycle.Event.ON_RESUME -> {
+                    ReminderAlarmBus.setAppForeground(true)
+                    viewModel.refreshDeviceTimeZoneIfNeeded()
+                    viewModel.refreshReminderCapabilities()
+                }
+                Lifecycle.Event.ON_STOP -> ReminderAlarmBus.setAppForeground(false)
+                else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+        onDispose {
+            ReminderAlarmBus.setAppForeground(false)
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
+    LaunchedEffect(viewModel) {
+        ReminderAlarmBus.triggeredReminderIds.collect { remId ->
+            val matched = viewModel.uiState.value.reminders.firstOrNull { it.id == remId }
+                ?: viewModel.repo.getReminderById(remId)
+            if (matched != null) {
+                activeAlarmReminder = matched
+            }
+        }
+    }
+
+    LaunchedEffect(viewModel) {
+        ReminderAlarmBus.dismissedReminderIds.collect { remId ->
+            if (activeAlarmReminder?.id == remId) {
+                activeAlarmReminder = null
+            }
+        }
     }
 
     // Handle notification "جزئیات" deep-link navigation directly into the task or reminder editor
@@ -263,7 +321,9 @@ fun ZehnYarAppShell(
 
     val notifPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
-    ) { _ -> }
+    ) { _ ->
+        viewModel.refreshReminderCapabilities()
+    }
 
     fun ensureNotificationPermissionIfNeeded() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -291,6 +351,7 @@ fun ZehnYarAppShell(
                 isSignedIn = isSignedIn,
                 userEmail = userEmail,
                 offlineModelState = uiState.offlineVoiceModelState,
+                reminderCapabilities = uiState.reminderCapabilities,
                 onBack = { activeSubScreen = SubScreen.NONE },
                 onSignOut = {
                     activeSubScreen = SubScreen.NONE
@@ -301,6 +362,11 @@ fun ZehnYarAppShell(
                 onDownloadOfflineVoice = { viewModel.voiceManager.downloadOfflinePersianModel() },
                 onDeleteOfflineVoice = { viewModel.voiceManager.deleteOfflinePersianModel() },
                 onFetchModels = { pid, baseUrl, key -> viewModel.fetchProviderModels(pid, baseUrl, key) },
+                onRequestNotificationPermission = { ensureNotificationPermissionIfNeeded() },
+                onOpenNotificationSettings = { viewModel.openNotificationSettings() },
+                onOpenExactAlarmSettings = { viewModel.openExactAlarmSettings() },
+                onOpenFullScreenIntentSettings = { viewModel.openFullScreenIntentSettings() },
+                onTestFullScreenAlarm = { viewModel.launchPreviewAlarmScreen() },
                 onSavePersonalizationSettings = { fs, ht, hs, l1, l2, dp, urgFirst, pu, ph, pm, pl ->
                     viewModel.updatePersonalizationSettings(fs, ht, hs, l1, l2, dp, urgFirst, pu, ph, pm, pl)
                 },
@@ -454,6 +520,33 @@ fun ZehnYarAppShell(
         )
     }
 
+    activeAlarmReminder?.let { alarmRem ->
+        ForegroundReminderAlarmDialog(
+            reminder = alarmRem,
+            timeZoneId = uiState.prefs.timeZoneId,
+            usePersianDigits = uiState.prefs.usePersianDigits,
+            onMarkDone = {
+                viewModel.completeReminderById(alarmRem.id)
+                activeAlarmReminder = null
+            },
+            onSnooze = { minutes ->
+                viewModel.snoozeReminder(alarmRem.id, minutes)
+                activeAlarmReminder = null
+            },
+            onDismiss = {
+                viewModel.dismissActiveAlarmReminder(alarmRem.id)
+                activeAlarmReminder = null
+            },
+            onOpenDetails = {
+                viewModel.dismissActiveAlarmReminder(alarmRem.id)
+                activeAlarmReminder = null
+                currentTab = AppTab.LISTS
+                openListsRemindersTab = true
+                editingReminder = alarmRem
+            }
+        )
+    }
+
     LiquidAmbientBackground {
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val useRail = maxWidth >= 600.dp
@@ -602,9 +695,14 @@ fun ZehnYarAppShell(
                             onSelectEnergy = { viewModel.updateEnergyAndRefreshPlan(it) },
                             onRegeneratePlan = { viewModel.regenerateDailyPlan() },
                             onTogglePlanSlot = { viewModel.togglePlanSlot(it) },
+                            onShiftPlanSlot = { slot, delta -> viewModel.shiftPlanSlotMinutes(slot, delta) },
+                            onMoveSlotToTomorrow = { slot -> viewModel.moveSlotTaskToTomorrow(slot) },
                             onToggleTaskDone = { viewModel.toggleTaskDone(it) },
                             onPostponeOverdue = { viewModel.postponeAllOverdueToTomorrow() },
-                            onLogFocusMinutes = { title, mins -> viewModel.logQuickFocusSession(title, mins) }
+                            onLogFocusMinutes = { title, mins -> viewModel.logQuickFocusSession(title, mins) },
+                            onRequestNotificationPermission = { ensureNotificationPermissionIfNeeded() },
+                            onOpenExactAlarmSettings = { viewModel.openExactAlarmSettings() },
+                            onOpenFullScreenIntentSettings = { viewModel.openFullScreenIntentSettings() }
                         )
 
                         AppTab.ASSISTANT -> AssistantScreen(
@@ -667,3 +765,142 @@ fun ZehnYarAppShell(
         }
     }
 }
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ForegroundReminderAlarmDialog(
+    reminder: ReminderEntity,
+    timeZoneId: String,
+    usePersianDigits: Boolean,
+    onMarkDone: () -> Unit,
+    onSnooze: (Int) -> Unit,
+    onDismiss: () -> Unit,
+    onOpenDetails: () -> Unit
+) {
+    val prio = runCatching { TaskPriority.valueOf(reminder.priority) }.getOrDefault(TaskPriority.HIGH)
+    val accent = when (prio) {
+        TaskPriority.URGENT -> MaterialTheme.colorScheme.error
+        TaskPriority.HIGH -> MaterialTheme.colorScheme.tertiary
+        else -> MaterialTheme.colorScheme.primary
+    }
+    val timeLabel = JalaliCalendar.formatDateTimeFa(
+        reminder.triggerAtUtc,
+        reminder.scheduledTimeZoneId.ifBlank { timeZoneId },
+        usePersianDigits
+    )
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        LiquidGlassCard(
+            accentColor = accent,
+            elevated = true,
+            shape = RoundedCornerShape(28.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp, vertical = 24.dp)
+                .testTag("foreground_alarm_dialog")
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Alarm,
+                    contentDescription = null,
+                    tint = accent,
+                    modifier = Modifier.size(40.dp)
+                )
+                LiquidGlassPill(color = accent, selected = true) {
+                    Text(
+                        text = "یادآور ${prio.labelFa} • $timeLabel",
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                }
+                Text(
+                    text = reminder.title.removePrefix("یادآوری: ").trim(),
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    textAlign = TextAlign.Center
+                )
+                if (reminder.message.isNotBlank()) {
+                    Text(
+                        text = reminder.message,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
+                    )
+                }
+
+                Button(
+                    onClick = onMarkDone,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.secondary,
+                        contentColor = MaterialTheme.colorScheme.onSecondary
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 50.dp)
+                        .testTag("fg_alarm_complete_button")
+                ) {
+                    Icon(Icons.Rounded.CheckCircle, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("انجام شد")
+                }
+
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf(5 to "۵ دقیقه تعویق", 15 to "۱۵ دقیقه تعویق", 60 to "۱ ساعت تعویق").forEach { (mins, label) ->
+                        FilledTonalButton(
+                            onClick = { onSnooze(mins) },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("fg_alarm_snooze_${mins}_button")
+                        ) {
+                            Icon(Icons.Rounded.Snooze, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(label)
+                        }
+                    }
+                }
+
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = onDismiss,
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("fg_alarm_dismiss_button")
+                    ) {
+                        Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("بستن")
+                    }
+                    OutlinedButton(
+                        onClick = onOpenDetails,
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("fg_alarm_open_button")
+                    ) {
+                        Icon(Icons.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("جزئیات یادآور")
+                    }
+                }
+            }
+        }
+    }
+}
+

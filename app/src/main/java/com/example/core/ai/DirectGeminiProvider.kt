@@ -111,9 +111,9 @@ $transcriptLine  "assistantReplyFa": "پاسخ کوتاه و صمیمی فارس
   "followUpQuestionFa": null,
   "toolCalls": [
     {
-      "toolName": "create_task | create_reminder | create_note | complete_task | update_task | delete_task | search_tasks | search_notes | get_overdue_tasks | generate_daily_plan | search_user_memory | save_memory_fact",
-      "title": "...",
-      "description": null,
+      "toolName": "create_task | create_reminder | create_note | expand_task | complete_task | update_task | delete_task | search_tasks | search_notes | get_overdue_tasks | generate_daily_plan | search_user_memory | save_memory_fact",
+      "title": "عنوان کوتاه ۳ تا ۷ کلمه‌ای",
+      "description": "جزئیات، ظرافت‌ها و نکات کامل جمله یا null",
       "listType": "PRIMARY_FOCUS",
       "priority": "MEDIUM",
       "dayOffset": 0,
@@ -128,7 +128,9 @@ $transcriptLine  "assistantReplyFa": "پاسخ کوتاه و صمیمی فارس
       "noteContent": null,
       "memoryKey": null,
       "memoryValue": null,
-      "subSteps": []
+      "subSteps": [],
+      "recurrenceRule": null,
+      "recurrenceInterval": null
     }
   ]
 }

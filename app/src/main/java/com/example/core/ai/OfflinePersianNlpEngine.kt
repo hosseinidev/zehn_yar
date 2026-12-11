@@ -1,5 +1,6 @@
 package com.example.core.ai
 
+import com.example.core.data.db.RecurrenceRule
 import com.example.core.data.db.TaskListType
 import com.example.core.data.db.TaskPriority
 import com.example.core.data.prefs.AiProviderId
@@ -22,7 +23,7 @@ class OfflinePersianNlpEngine : AiProvider {
         return AiProviderResult.Success(
             structured = reply,
             providerId = AiProviderId.OFFLINE_NLP,
-            modelId = "persian-offline-parser-v1",
+            modelId = "persian-offline-parser-v2",
             latencyMs = (System.currentTimeMillis() - start).coerceAtLeast(1L),
             rawOutputLength = reply.assistantReplyFa.length
         )
@@ -38,7 +39,7 @@ class OfflinePersianNlpEngine : AiProvider {
             return AiStructuredReply("پیامت خالی بود؛ هر وقت آماده بودی بگو چه کاری در ذهنت هست.")
         }
 
-        // Check query intents first
+        // Check query / expansion intents first
         if (isOverdueQuery(normalized)) {
             return AiStructuredReply(
                 assistantReplyFa = "بیا کارهای عقب‌افتاده را با هم بررسی کنیم (بدون نگرانی، فقط اولویت‌بندی می‌کنیم).",
@@ -50,6 +51,25 @@ class OfflinePersianNlpEngine : AiProvider {
             return AiStructuredReply(
                 assistantReplyFa = "برنامه امروزت را با توجه به زمان و سطح انرژیت می‌چینم.",
                 toolCalls = listOf(AiToolCall(toolName = "generate_daily_plan"))
+            )
+        }
+
+        if (isExpandTaskQuery(normalized)) {
+            val targetQuery = extractExpandKeyword(normalized)
+            val category = detectCategory(targetQuery)
+            val steps = generateContextualSubSteps(targetQuery, category, forceSteps = true)
+            val hint = steps.firstOrNull() ?: "فقط ۲ دقیقه با آماده‌کردن اولین وسیله شروع کن."
+            return AiStructuredReply(
+                assistantReplyFa = "این کار را به زیرمراحل کوچک و قابل شروع شکستم تا انجامش سبک‌تر شود.",
+                toolCalls = listOf(
+                    AiToolCall(
+                        toolName = "expand_task",
+                        searchQuery = targetQuery,
+                        description = normalized,
+                        nextStepHint = hint,
+                        subSteps = steps
+                    )
+                )
             )
         }
 
@@ -74,25 +94,34 @@ class OfflinePersianNlpEngine : AiProvider {
             if (clause.length < 3) continue
             val dayOffset = detectDayOffset(clause, nowUtc, timeZoneId)
             val (hour24, minute) = detectTime24h(clause)
+            val explicitDuration = detectExplicitDurationMinutes(clause)
+            val (recurrenceRule, recurrenceInterval) = detectRecurrence(clause)
             val isReminder = containsAny(clause, listOf("یادم بنداز", "یادآوری", "فراموش نکنم", "یادم نره"))
             val isNote = containsAny(clause, listOf("یادداشت کن", "یادداشت", "ایده دارم", "ایده:", "بنویس"))
             val isComplete = containsAny(clause, listOf("انجام شد", "تموم شد", "تکمیل شد"))
             val isDelete = containsAny(clause, listOf("حذف کن", "پاک کن"))
 
-            val cleanedTitle = cleanClauseToTitle(clause)
-            if (cleanedTitle.isBlank()) continue
+            val (shortTitle, nuancedDescription) = decomposeTitleAndDescription(clause)
+            if (shortTitle.isBlank()) continue
+            val category = detectCategory(clause)
+            val subSteps = if (!isNote && !isComplete && !isDelete) {
+                generateContextualSubSteps(clause, category, forceSteps = clause.length >= 46)
+            } else {
+                emptyList()
+            }
+            val nextHint = subSteps.firstOrNull()
 
             when {
                 isComplete -> calls.add(
-                    AiToolCall(toolName = "complete_task", searchQuery = cleanedTitle)
+                    AiToolCall(toolName = "complete_task", searchQuery = shortTitle)
                 )
                 isDelete -> calls.add(
-                    AiToolCall(toolName = "delete_task", searchQuery = cleanedTitle)
+                    AiToolCall(toolName = "delete_task", searchQuery = shortTitle)
                 )
                 isNote -> calls.add(
                     AiToolCall(
                         toolName = "create_note",
-                        title = cleanedTitle.take(48),
+                        title = shortTitle,
                         noteContent = clause,
                         category = if ("ایده" in clause) "ایده" else "یادداشت"
                     )
@@ -102,11 +131,17 @@ class OfflinePersianNlpEngine : AiProvider {
                     calls.add(
                         AiToolCall(
                             toolName = "create_reminder",
-                            title = cleanedTitle,
+                            title = shortTitle,
+                            description = nuancedDescription,
                             dayOffset = dayOffset,
                             hour24 = hour24,
                             minute = minute,
-                            category = detectCategory(clause)
+                            estimatedMinutes = explicitDuration,
+                            category = category,
+                            nextStepHint = nextHint,
+                            subSteps = subSteps,
+                            recurrenceRule = recurrenceRule,
+                            recurrenceInterval = recurrenceInterval
                         )
                     )
                 }
@@ -119,7 +154,8 @@ class OfflinePersianNlpEngine : AiProvider {
                     calls.add(
                         AiToolCall(
                             toolName = "create_task",
-                            title = cleanedTitle,
+                            title = shortTitle,
+                            description = nuancedDescription,
                             listType = if (isLifeBacklog) TaskListType.BACKLOG_LIFE.name else TaskListType.PRIMARY_FOCUS.name,
                             priority = when {
                                 isUrgent -> TaskPriority.HIGH.name
@@ -130,8 +166,13 @@ class OfflinePersianNlpEngine : AiProvider {
                             dayOffset = dayOffset,
                             hour24 = hour24,
                             minute = minute,
+                            estimatedMinutes = explicitDuration,
                             isFixedEvent = isMeeting && hour24 != null,
-                            category = detectCategory(clause)
+                            category = category,
+                            nextStepHint = nextHint,
+                            subSteps = subSteps,
+                            recurrenceRule = recurrenceRule,
+                            recurrenceInterval = recurrenceInterval
                         )
                     )
                 }
@@ -149,9 +190,14 @@ class OfflinePersianNlpEngine : AiProvider {
         } else null
 
         val summary = if (calls.size == 1) {
-            "ثبت شد! مورد «${calls.first().title ?: "جدید"}» را در سیستمت قرار دادم."
+            val item = calls.first()
+            val stepCount = item.subSteps.size
+            val suffix = if (stepCount > 0) {
+                " همراه با ${JalaliCalendar.toPersianDigits(stepCount.toString())} زیرمرحله عملیاتی"
+            } else ""
+            "ثبت شد! مورد «${item.title ?: "جدید"}» را$suffix در سیستمت قرار دادم."
         } else {
-            "عالیه! ${JalaliCalendar.toPersianDigits(calls.size.toString())} مورد را از صحبتت جدا کردم و ثبت کردم."
+            "عالیه! ${JalaliCalendar.toPersianDigits(calls.size.toString())} مورد را از صحبتت استخراج و مرتب ثبت کردم."
         }
 
         return AiStructuredReply(
@@ -163,11 +209,15 @@ class OfflinePersianNlpEngine : AiProvider {
 
     private fun splitPersianClauses(text: String): List<String> {
         val preSplit = text
+            .replace("، و ", "|")
             .replace("،", "|")
             .replace(".", "|")
             .replace("؛", "|")
             .replace("\n", "|")
             .replace(" راستی ", "|راستی ")
+            .replace(" ضمناً ", "|")
+            .replace(" ضمنا ", "|")
+            .replace(" در ضمن ", "|")
             .replace(" بعدش هم ", "|")
             .replace(" بعدش ", "|")
             .replace(" همچنین ", "|")
@@ -212,10 +262,18 @@ class OfflinePersianNlpEngine : AiProvider {
         val match = regex.find(normalized)
         if (match != null) {
             val rawHour = match.groupValues[1].toIntOrNull()
-            val hasExplicitMarker = "ساعت" in normalized ||
-                match.groupValues[2].isNotBlank() ||
-                "و نیم" in match.value ||
-                hasPeriod
+            // Avoid mistaking duration phrases like "20 دقیقه" or "2 ساعت" (number BEFORE ساعت) as clock hours
+            val beforeMatch = normalized.substring(0, match.range.first)
+            val afterMatch = normalized.substring(match.range.last + 1)
+            val looksLikeDuration = afterMatch.trimStart().startsWith("دقیقه") ||
+                (afterMatch.trimStart().startsWith("ساعت") && !beforeMatch.trimEnd().endsWith("ساعت"))
+            val hasExplicitMarker = !looksLikeDuration && (
+                "ساعت" in beforeMatch ||
+                    "ساعت" in match.value ||
+                    match.groupValues[2].isNotBlank() ||
+                    "و نیم" in match.value ||
+                    hasPeriod
+                )
             if (rawHour != null && rawHour in 0..23 && hasExplicitMarker) {
                 var h = rawHour
                 var m = match.groupValues[2].toIntOrNull()
@@ -253,6 +311,87 @@ class OfflinePersianNlpEngine : AiProvider {
         }
     }
 
+    private fun detectExplicitDurationMinutes(clause: String): Int? {
+        val wordNormalized = replacePersianDurationWords(clause)
+        if ("نیم ساعت" in wordNormalized) return 30
+        if ("یک ربع" in wordNormalized || "یه ربع" in wordNormalized) return 15
+        if ("سه ربع" in wordNormalized) return 45
+
+        val hourHalfMatch = Regex("(\\d+(?:\\.\\d+)?)\\s*ساعت\\s*و\\s*نیم").find(wordNormalized)
+        if (hourHalfMatch != null) {
+            val h = hourHalfMatch.groupValues[1].toFloatOrNull()
+            if (h != null) return ((h * 60f) + 30f).toInt().coerceIn(5, 480)
+        }
+
+        // Only match "<number> ساعت" (number precedes ساعت, unlike clock time "ساعت 10")
+        val hoursDuration = Regex("(?:^|\\s|مدت\\s*)(\\d+)\\s*ساعت(?:ه|ی|\\s|$)").find(wordNormalized)
+        if (hoursDuration != null) {
+            val h = hoursDuration.groupValues[1].toIntOrNull()
+            if (h != null && h in 1..8) return h * 60
+        }
+
+        val minsDuration = Regex("(\\d+)\\s*دقیقه(?:\\s*ای|ای)?").find(wordNormalized)
+        if (minsDuration != null) {
+            val m = minsDuration.groupValues[1].toIntOrNull()
+            if (m != null && m in 5..480) return m
+        }
+
+        return null
+    }
+
+    private fun detectRecurrence(clause: String): Pair<String?, Int?> {
+        val norm = replacePersianDurationWords(clause)
+        val customDays = Regex("هر\\s*(\\d+)\\s*روز").find(norm)
+        if (customDays != null) {
+            val interval = customDays.groupValues[1].toIntOrNull()?.coerceAtLeast(1) ?: 1
+            return RecurrenceRule.CUSTOM_DAYS.name to interval
+        }
+        val customWeeks = Regex("هر\\s*(\\d+)\\s*هفته").find(norm)
+        if (customWeeks != null) {
+            val interval = customWeeks.groupValues[1].toIntOrNull()?.coerceAtLeast(1) ?: 1
+            return RecurrenceRule.CUSTOM_WEEKS.name to interval
+        }
+        val customHours = Regex("هر\\s*(\\d+)\\s*ساعت").find(norm)
+        if (customHours != null) {
+            val interval = customHours.groupValues[1].toIntOrNull()?.coerceAtLeast(1) ?: 1
+            return RecurrenceRule.CUSTOM_HOURS.name to interval
+        }
+        return when {
+            "هر روز" in norm || "روزانه" in norm || "هرروز" in norm -> RecurrenceRule.DAILY.name to 1
+            "هر هفته" in norm || "هفتگی" in norm -> RecurrenceRule.WEEKLY.name to 1
+            "هر ماه" in norm || "ماهانه" in norm -> RecurrenceRule.MONTHLY.name to 1
+            else -> null to null
+        }
+    }
+
+    private fun replacePersianDurationWords(text: String): String {
+        val map = linkedMapOf(
+            "شصت" to "60",
+            "پنجاه" to "50",
+            "چهل و پنج" to "45",
+            "چهل" to "40",
+            "سی و پنج" to "35",
+            "سی" to "30",
+            "بیست و پنج" to "25",
+            "بیست" to "20",
+            "پانزده" to "15",
+            "پونزده" to "15",
+            "ده" to "10",
+            "پنج" to "5",
+            "چهار" to "4",
+            "سه" to "3",
+            "دو" to "2",
+            "یک" to "1",
+            "یه" to "1"
+        )
+        var out = text
+        for ((word, digit) in map) {
+            out = Regex("(^|\\s)$word(?=\\s*(?:دقیقه|ساعت|روز|هفته))")
+                .replace(out) { "${it.groupValues[1]}$digit" }
+        }
+        return out
+    }
+
     private fun normalizeSpokenHourWords(clause: String): String {
         val wordToNum = linkedMapOf(
             "دوازده" to "12",
@@ -279,24 +418,105 @@ class OfflinePersianNlpEngine : AiProvider {
         return out
     }
 
-    private fun cleanClauseToTitle(clause: String): String {
-        var result = " $clause "
+    /**
+     * Separates the crisp action title (<= 44 chars on word boundary) from conversational nuances,
+     * conditions ("اگر...", "چون...", "تا اینکه..."), locations, and secondary details so long
+     * sentences never get shoved raw into the task title.
+     */
+    private fun decomposeTitleAndDescription(clause: String): Pair<String, String?> {
+        var core = " $clause "
+        val nuanceMarkers = listOf(" چون ", " اگر ", " اگه ", " تا اینکه ", " برای اینکه ", " در صورتی که ", " ولی ", " البته ", " وگرنه ", " ضمناً ", " مخصوصاً ")
+        var splitIndex = -1
+        for (marker in nuanceMarkers) {
+            val idx = core.indexOf(marker)
+            if (idx > 6 && (splitIndex == -1 || idx < splitIndex)) {
+                splitIndex = idx
+            }
+        }
+        if (splitIndex > 0) {
+            core = core.substring(0, splitIndex)
+        }
+
+        // Strip temporal / recurrence / duration modifiers from the short title while retaining them in description
+        core = Regex("\\b(?:پس‌فردا|پس فردا|فردا|امروز|امشب)\\b").replace(core, " ")
+        core = Regex("(?:ساعت\\s*\\d{1,2}(?::\\d{2})?(?:\\s*و\\s*نیم)?|\\d+\\s*(?:دقیقه|ساعت)(?:\\s*و\\s*نیم)?|نیم ساعت|یه ربع|یک ربع)").replace(core, " ")
+        core = Regex("هر\\s*(?:\\d+\\s*)?(?:روز|هفته|ماه|ساعت)").replace(core, " ")
+        core = Regex("\\s+(?:صبح|ظهر|عصر|بعدازظهر|بعد از ظهر|شب|بامداد)\\s+").replace(core, " ")
+
         val fillers = listOf(
             " راستی ", " یادم بنداز که ", " یادم بنداز ", " یادآوری کن ", " یادآوری ",
             " یادداشت کن ", " یادداشت ", " فراموش نکنم ", " یادم نره ", " بنویس ",
-            " باید ", " یه زمانی هم برای ", " یه زمانی برای ", " بذار ", " هم ", " رو ", " را "
+            " لطفاً ", " لطفا ", " می‌خوام ", " میخوام ", " قراره ", " باید ",
+            " یه زمانی هم برای ", " یه زمانی برای ", " بذار ", " حتماً ", " حتما ",
+            " هم ", " رو ", " را "
         )
         for (f in fillers) {
-            result = result.replace(f, " ")
+            core = core.replace(f, " ")
         }
-        return result.replace(Regex("\\s+"), " ").trim().take(80)
+        val cleanedCore = core.replace(Regex("\\s+"), " ").trim()
+        val finalCore = if (cleanedCore.length >= 2) cleanedCore else clause.trim()
+
+        val shortTitle = shortenOnWordBoundary(finalCore, maxChars = 44, maxWords = 7)
+        val hasNuance = clause.length > shortTitle.length + 10 || splitIndex > 0
+        val description = if (hasNuance) clause.trim() else null
+        return shortTitle to description
+    }
+
+    private fun shortenOnWordBoundary(text: String, maxChars: Int, maxWords: Int): String {
+        val words = text.split(Regex("\\s+")).filter { it.isNotBlank() }
+        if (words.isEmpty()) return ""
+        val sb = StringBuilder()
+        for ((index, word) in words.take(maxWords).withIndex()) {
+            val candidateLen = sb.length + (if (index > 0) 1 else 0) + word.length
+            if (candidateLen > maxChars && sb.isNotEmpty()) break
+            if (sb.isNotEmpty()) sb.append(' ')
+            sb.append(word)
+        }
+        return sb.toString().ifBlank { words.first().take(maxChars) }
+    }
+
+    private fun generateContextualSubSteps(clause: String, category: String, forceSteps: Boolean): List<String> {
+        if (!forceSteps) return emptyList()
+        return when {
+            containsAny(clause, listOf("دکتر", "پزشک", "آزمایش", "درمانگاه", "دندان")) -> listOf(
+                "ثبت یا تأیید ساعت دقیق نوبت",
+                "آماده‌کردن دفترچه، کارت ملی و مدارک قبلی",
+                "تنظیم زمان حرکت ۲۰ دقیقه زودتر"
+            )
+            containsAny(clause, listOf("گزارش", "ارائه", "پروژه", "فایل", "ایمیل", "مقاله", "تکلیف")) -> listOf(
+                "باز کردن سند و نوشتن ۳ تیتر اصلی",
+                "تکمیل بخش اول در ۱۵ دقیقه متمرکز",
+                "بازبینی سریع و ارسال نهایی"
+            )
+            containsAny(clause, listOf("قبض", "بانک", "پرداخت", "مالیات", "قسط", "حساب")) -> listOf(
+                "پیدا کردن شناسه پرداخت یا قبض",
+                "انجام پرداخت و ذخیره رسید"
+            )
+            containsAny(clause, listOf("خرید", "بخرم", "فروشگاه", "بازار", "سفارش")) -> listOf(
+                "یادداشت اقلام دقیق مورد نیاز",
+                "بررسی بودجه و خرید یا سفارش"
+            )
+            containsAny(clause, listOf("زنگ", "تماس", "هماهنگ", "پیام")) -> listOf(
+                "یادداشت ۲ نکته کلیدی که باید بگویم",
+                "برقراری تماس و ثبت نتیجه"
+            )
+            category == "کار و تحصیل" -> listOf(
+                "آماده‌کردن محیط و بستن حواس‌پرتی‌ها",
+                "شروع با اولین قدم کوچک به مدت ۱۰ دقیقه",
+                "جمع‌بندی و علامت‌زدن پیشرفت"
+            )
+            else -> listOf(
+                "مشخص‌کردن اولین قدم ۲ دقیقه‌ای",
+                "شروع اجرا و ثبت نتیجه در ذهن‌یار"
+            )
+        }
     }
 
     private fun detectCategory(clause: String): String = when {
-        containsAny(clause, listOf("دکتر", "پزشک", "دارو", "آزمایش", "ورزش")) -> "سلامت"
-        containsAny(clause, listOf("دانشگاه", "پروژه", "درس", "امتحان", "گزارش", "جلسه")) -> "کار و تحصیل"
-        containsAny(clause, listOf("قبض", "بانک", "خرید", "قطعات", "پست")) -> "امور مالی و خرید"
-        containsAny(clause, listOf("زنگ", "تماس", "دوست", "مامان", "بابا")) -> "ارتباطات"
+        containsAny(clause, listOf("دکتر", "پزشک", "دارو", "آزمایش", "ورزش", "دندان")) -> "سلامت"
+        containsAny(clause, listOf("دانشگاه", "پروژه", "درس", "امتحان", "گزارش", "جلسه", "کلاس")) -> "کار و تحصیل"
+        containsAny(clause, listOf("قبض", "بانک", "خرید", "قطعات", "پست", "قسط", "پرداخت")) -> "امور مالی و خرید"
+        containsAny(clause, listOf("زنگ", "تماس", "دوست", "مامان", "بابا", "هماهنگ")) -> "ارتباطات"
         else -> "عمومی"
     }
 
@@ -306,8 +526,17 @@ class OfflinePersianNlpEngine : AiProvider {
     private fun isPlanQuery(text: String): Boolean =
         containsAny(text, listOf("برنامه امروز", "برنامه‌ریزی", "برنامه ریزی", "چیکار کنم امروز", "چی کار کنم"))
 
+    private fun isExpandTaskQuery(text: String): Boolean =
+        containsAny(text, listOf("بسط بده", "خرد کن", "مراحلشو بنویس", "زیرمرحله", "جزئیات اضافه کن", "کوچیکش کن", "تقسیم کن"))
+
     private fun isMemoryOrSearchQuery(text: String): Boolean =
         containsAny(text, listOf("چی بود", "کجا بود", "پیدا کن", "جستجو", "جست‌وجو", "قرار بود"))
+
+    private fun extractExpandKeyword(text: String): String {
+        val stopWords = listOf("کار", "تسک", "رو", "را", "بسط", "بده", "خرد", "کن", "مراحلشو", "بنویس", "جزئیات", "اضافه", "به", "کوچیکش", "تقسیم", "این", "اون")
+        val tokens = text.split(Regex("\\s+")).map { it.trim() }.filter { it.length > 1 && it !in stopWords }
+        return tokens.joinToString(" ").ifBlank { text }
+    }
 
     private fun extractSearchKeyword(text: String): String {
         val stopWords = listOf("اون", "کاری", "که", "قرار", "بود", "برای", "انجام", "بدم", "چی", "؟", "?")

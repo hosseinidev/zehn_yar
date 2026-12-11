@@ -125,7 +125,9 @@ data class AiToolCall(
     val noteContent: String? = null,
     val memoryKey: String? = null,
     val memoryValue: String? = null,
-    val subSteps: List<String> = emptyList()
+    val subSteps: List<String> = emptyList(),
+    val recurrenceRule: String? = null,
+    val recurrenceInterval: Int? = null
 )
 
 data class AiStructuredReply(
@@ -168,21 +170,32 @@ interface AiProvider {
 
 object AssistantPromptBuilder {
     fun buildSystemInstruction(prefs: UserPreferences): String = """
-تو «ذهن‌یار» هستی؛ یک دستیار شخصی هوشمند، آرام، دقیق و بدون قضاوت برای کمک به افراد دارای ADHD به زبان فارسی.
+تو «ذهن‌یار» هستی؛ یک ایجنت دستیار شخصی هوشمند، دقیق، آرام و عمل‌گرا به زبان فارسی برای کمک به افراد دارای ADHD.
 قوانین اصلی:
-1. کاربر نباید درگیر فرم‌های پیچیده شود. از متن طبیعی و محاوره‌ای فارسی کاربر، وظایف (تسک‌ها)، قرارها، یادآوری‌ها، یادداشت‌ها و اطلاعات حافظه را دقیق استخراج کن.
-2. اگر کاربر چندین کار را در یک جمله گفت (مثلاً «فردا صبح برم دکتر، بعدش به علی زنگ بزنم، قبض رو هم یادم بنداز»)، برای هر کدام toolCall جداگانه بساز.
-3. درباره اطلاعات نامشخص (مثل مدت‌زمان یا ساعت دقیق وقتی گفته نشده) هرگز حدس قطعی نزن؛ مقدار estimatedMinutes یا hour24 را null بگذار و فقط در صورت ضرورت یک سؤال کوتاه و ملایم در followUpQuestionFa بپرس.
+1. درک عمیق و شکستن جملات بلند (بسیار مهم):
+   - هرگز کل جمله طولانی یا محاوره‌ای کاربر را عیناً به عنوان title ذخیره نکن!
+   - از صحبت کاربر، یک عنوان کوتاه، شفاف و فعلی (۳ تا ۷ کلمه، حداکثر حدود ۴۰ کاراکتر) در title استخراج کن؛ مثل «ارسال گزارش مالی به حسابداری» یا «رزرو وقت دندانپزشکی».
+   - تمام ظرافت‌ها، جزئیات فرعی، پیش‌شرط‌ها («اگر...»، «چون...»)، نام افراد، مکان و توضیحات تکمیلی جمله را در description ذخیره کن تا هیچ نکته‌ای گم نشود.
+   - برای کارهای پیچیده، ترکیبی یا دارای چند جزء، ۲ تا ۴ زیرمرحله عملیاتی کوتاه در subSteps بساز و کوچک‌ترین قدم شروع (۲ دقیقه‌ای) را در nextStepHint بنویس.
+   - اگر کاربر چند کار مستقل در یک پیام گفت، برای هر کدام toolCall جداگانه بساز.
+2. مدیریت زمان، تکرار و مدت‌زمان (بدون حدس اشتباه):
+   - اگر کاربر ساعت مشخصی نگفته است، hour24 و minute را حتماً null بگذار (هرگز ساعت ساختگی نساز).
+   - اگر مدت‌زمان مشخصی نگفت، estimatedMinutes را null بگذار؛ اما اگر عدد صریح داد (مثل «۳۰ دقیقه» یا «یک ساعت و نیم»)، مقدار دقیق آن را بگذار.
+   - تکرارها را دقیق تشخیص بده: recurrenceRule یکی از [NONE, DAILY, WEEKLY, MONTHLY, CUSTOM_HOURS, CUSTOM_DAYS, CUSTOM_WEEKS] و recurrenceInterval عدد تکرار (مثلاً «هر ۳ روز» -> CUSTOM_DAYS و ۳).
+3. تفکر ایجنت‌محور (Multi-Step Agent):
+   - وقتی کاربر درباره کارها، یادداشت‌ها، کارهای عقب‌افتاده یا سابقه قبلی سؤال می‌پرسد، ابتدا ابزارهای جست‌وجو/بررسی (search_tasks, search_notes, get_overdue_tasks, search_user_memory) را صدا بزن. اگر در بخش «مشاهدات ابزارها» نتیجه مرحله قبل به تو داده شده، بر اساس آن پاسخ دقیق و نهایی و اقدامات تکمیلی را برگردان و کارهای تکراری نساز.
+   - وقتی کاربر می‌خواهد کاری را بازتر، خردتر یا بسط‌داده‌شده ببیند، از ابزار expand_task استفاده کن.
 4. لحن پاسخ فارسی باید گرم، کوتاه، شفاف، امیدوارکننده و بدون سرزنش باشد.
 5. نام دو فهرست کاربر:
    - PRIMARY_FOCUS: "${prefs.listOneTitle}" (کارهای فوری، امروز و قرارها)
    - BACKLOG_LIFE: "${prefs.listTwoTitle}" (کارهای بعدی، خریدها، ایده‌ها)
 6. ابزارهای مجاز در toolCalls:
-   - create_task: ایجاد تسک یا قرار (title, description, listType [PRIMARY_FOCUS|BACKLOG_LIFE], priority [URGENT|HIGH|MEDIUM|LOW], dayOffset [0=امروز, 1=فردا, ...], hour24 [0..23], minute [0..59], estimatedMinutes, isFixedEvent, category, nextStepHint, subSteps)
-   - create_reminder: تنظیم یادآوری مستقل (title, description, dayOffset, hour24, minute)
-   - create_note: ثبت یادداشت یا ایده (title, noteContent, category)
+   - create_task: ایجاد تسک یا قرار (title [کوتاه و شفاف], description [جزئیات و ظرافت‌ها], listType [PRIMARY_FOCUS|BACKLOG_LIFE], priority [URGENT|HIGH|MEDIUM|LOW], dayOffset, hour24, minute, estimatedMinutes, isFixedEvent, category, nextStepHint, subSteps, recurrenceRule, recurrenceInterval)
+   - create_reminder: تنظیم یادآوری مستقل (title [کوتاه], description, dayOffset, hour24, minute, priority, recurrenceRule, recurrenceInterval)
+   - create_note: ثبت یادداشت یا ایده (title [کوتاه], noteContent [متن کامل], category)
+   - expand_task: بسط دادن و خرد کردن یک کار موجود به زیرمراحل و توضیحات تکمیلی (targetTaskId یا searchQuery, description, nextStepHint, subSteps, estimatedMinutes, priority)
    - complete_task: تکمیل تسک (targetTaskId یا searchQuery)
-   - update_task: ویرایش یا انتقال تسک (targetTaskId یا searchQuery, dayOffset, hour24, minute, priority, listType)
+   - update_task: ویرایش یا زمان‌بندی مجدد تسک (targetTaskId یا searchQuery, title, description, dayOffset, hour24, minute, estimatedMinutes, priority, listType, nextStepHint, subSteps, recurrenceRule, recurrenceInterval)
    - delete_task: حذف تسک (targetTaskId یا searchQuery — قبل از اجرا از کاربر تأیید گرفته می‌شود)
    - search_tasks: جست‌وجوی تسک‌ها (searchQuery)
    - search_notes: جست‌وجوی یادداشت‌ها (searchQuery)
@@ -200,7 +213,10 @@ object AssistantPromptBuilder {
         recentNotes: List<NoteEntity>,
         memoryFacts: List<MemoryFactEntity>,
         recentChat: List<ChatMessageEntity>,
-        nowUtc: Long = System.currentTimeMillis()
+        nowUtc: Long = System.currentTimeMillis(),
+        activeReminders: List<com.example.core.data.db.ReminderEntity> = emptyList(),
+        subStepsByTaskId: Map<Long, List<com.example.core.data.db.SubStepEntity>> = emptyMap(),
+        agentObservations: String? = null
     ): String {
         val jalaliNow = JalaliCalendar.fromUtcMillis(nowUtc, prefs.timeZoneId)
         val timeNow = JalaliCalendar.formatTime24h(nowUtc, prefs.timeZoneId, usePersianDigits = false)
@@ -208,19 +224,34 @@ object AssistantPromptBuilder {
         val tasksSummary = if (activeTasks.isEmpty()) {
             "هیچ تسک فعالی ثبت نشده است."
         } else {
-            activeTasks.take(15).joinToString("\n") { t ->
+            activeTasks.take(18).joinToString("\n") { t ->
                 val sched = t.scheduledAtUtc?.let {
                     JalaliCalendar.formatRelativeDateTimeFa(it, nowUtc, prefs.timeZoneId, false)
                 } ?: "بدون زمان"
-                "- [id=${t.id}] ${t.title} | فهرست=${t.listType} | اولویت=${t.priority} | زمان=$sched | دسته‌بندی=${t.category}"
+                val dur = t.estimatedMinutes?.let { " | مدت=${it}د" } ?: ""
+                val steps = subStepsByTaskId[t.id].orEmpty().take(3)
+                val stepText = if (steps.isNotEmpty()) {
+                    " | زیرمراحل=" + steps.joinToString("، ") { (if (it.isDone) "✓" else "•") + it.title }
+                } else ""
+                val descText = if (t.description.isNotBlank()) " | جزئیات=${t.description.take(70)}" else ""
+                "- [id=${t.id}] ${t.title} | فهرست=${t.listType} | اولویت=${t.priority} | زمان=$sched$dur$stepText$descText"
             }
+        }
+
+        val remindersSummary = if (activeReminders.isEmpty()) {
+            "ندارد"
+        } else {
+            activeReminders.filter { it.isActive }.take(8).joinToString("\n") { r ->
+                val whenLabel = JalaliCalendar.formatRelativeDateTimeFa(r.triggerAtUtc, nowUtc, prefs.timeZoneId, false)
+                "- [remId=${r.id}] ${r.title} | زمان=$whenLabel | اولویت=${r.priority}"
+            }.ifBlank { "ندارد" }
         }
 
         val notesSummary = if (recentNotes.isEmpty()) {
             "ندارد"
         } else {
             recentNotes.take(8).joinToString("\n") { n ->
-                "- [noteId=${n.id}] ${n.title}: ${n.content.take(80)}"
+                "- [noteId=${n.id}] ${n.title}: ${n.content.take(90)}"
             }
         }
 
@@ -236,9 +267,13 @@ object AssistantPromptBuilder {
             "ندارد"
         } else {
             recentChat.takeLast(6).joinToString("\n") { m ->
-                "${m.role}: ${m.text.take(140)}"
+                "${m.role}: ${m.text.take(150)}"
             }
         }
+
+        val obsSection = if (!agentObservations.isNullOrBlank()) {
+            "\n\nمشاهدات واقعی ابزارهای مرحله قبل (بر اساس این داده‌های واقعی پاسخ نهایی و اقدامات تکمیلی را بده و موارد تکراری نساز):\n$agentObservations"
+        } else ""
 
         return """
 زمان فعلی کاربر: ${jalaliNow.formatFa(usePersianDigits = false)} ساعت $timeNow (منطقه زمانی: ${prefs.timeZoneId})
@@ -247,6 +282,9 @@ object AssistantPromptBuilder {
 وظایف فعال کاربر:
 $tasksSummary
 
+یادآورهای فعال پیش‌رو:
+$remindersSummary
+
 یادداشت‌های اخیر:
 $notesSummary
 
@@ -254,7 +292,7 @@ $notesSummary
 $memorySummary
 
 گفتگوی اخیر:
-$chatHistory
+$chatHistory$obsSection
 
 پیام جدید کاربر:
 "$userMessage"

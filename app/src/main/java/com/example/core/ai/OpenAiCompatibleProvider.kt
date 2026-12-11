@@ -49,9 +49,9 @@ class OpenAiCompatibleProvider(
   "followUpQuestionFa": null,
   "toolCalls": [
     {
-      "toolName": "create_task | create_reminder | create_note | complete_task | update_task | delete_task | search_tasks | search_notes | get_overdue_tasks | generate_daily_plan | search_user_memory | save_memory_fact",
-      "title": "...",
-      "description": null,
+      "toolName": "create_task | create_reminder | create_note | expand_task | complete_task | update_task | delete_task | search_tasks | search_notes | get_overdue_tasks | generate_daily_plan | search_user_memory | save_memory_fact",
+      "title": "عنوان کوتاه ۳ تا ۷ کلمه‌ای",
+      "description": "جزئیات و ظرافت‌های کامل یا null",
       "listType": "PRIMARY_FOCUS",
       "priority": "MEDIUM",
       "dayOffset": 0,
@@ -66,7 +66,9 @@ class OpenAiCompatibleProvider(
       "noteContent": null,
       "memoryKey": null,
       "memoryValue": null,
-      "subSteps": []
+      "subSteps": [],
+      "recurrenceRule": null,
+      "recurrenceInterval": null
     }
   ]
 }
@@ -75,7 +77,7 @@ class OpenAiCompatibleProvider(
         val payload = JSONObject().apply {
             put("model", request.preferredModelId)
             put("temperature", 0.2)
-            put("max_tokens", 1200)
+            put("max_tokens", 2800)
             put("messages", JSONArray().apply {
                 put(JSONObject().apply {
                     put("role", "system")

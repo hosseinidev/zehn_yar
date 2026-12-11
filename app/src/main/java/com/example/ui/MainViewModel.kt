@@ -1,6 +1,7 @@
 package com.example.ui
 
 import android.content.Context
+import android.content.Intent
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -10,6 +11,7 @@ import com.example.core.ai.AiModelFetcher
 import com.example.core.ai.AiProviderRouter
 import com.example.core.ai.AssistantToolExecutor
 import com.example.core.ai.PendingConfirmationAction
+import com.example.core.ai.RoutedAiResponse
 import com.example.core.ai.toFriendlyAiErrorFa
 import com.example.core.data.db.ActivityLogEntity
 import com.example.core.data.db.AiUsageLogEntity
@@ -37,6 +39,11 @@ import com.example.core.data.remote.toFriendlyFirestoreMessageFa
 import com.example.core.data.repo.ZehnYarRepository
 import com.example.core.time.JalaliCalendar
 import com.example.planner.AdaptivePlannerEngine
+import com.example.reminders.ReminderAlarmActivity
+import com.example.reminders.ReminderAlarmBus
+import com.example.reminders.ReminderCapabilities
+import com.example.reminders.ReminderConstants
+import com.example.reminders.ReminderReceiver
 import com.example.reminders.ReminderScheduler
 import com.example.ui.components.ReminderDraft
 import com.example.voice.OfflineModelDownloadState
@@ -44,8 +51,8 @@ import com.example.voice.PersianVoiceManager
 import com.example.voice.TtsPlaybackState
 import com.example.voice.VoiceUiState
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -53,8 +60,11 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -81,10 +91,15 @@ data class MainUiState(
     val voiceState: VoiceUiState = VoiceUiState.Idle,
     val ttsState: TtsPlaybackState = TtsPlaybackState.Idle,
     val offlineVoiceModelState: OfflineModelDownloadState = OfflineModelDownloadState.NotDownloaded,
-    val statusBannerFa: String? = null
+    val statusBannerFa: String? = null,
+    val reminderCapabilities: ReminderCapabilities = ReminderCapabilities(
+        postNotificationsGranted = true,
+        exactAlarmsAllowed = true,
+        fullScreenIntentAllowed = true
+    )
 )
 
-@OptIn(ExperimentalCoroutinesApi::class)
+@OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
 class MainViewModel(
     appContext: Context,
     private val userId: String,
@@ -110,6 +125,7 @@ class MainViewModel(
     private val statusBanner = MutableStateFlow<String?>(null)
     private val optimisticOfflineDictation = MutableStateFlow<Boolean?>(null)
     private val optimisticActiveProvider = MutableStateFlow<AiProviderId?>(null)
+    private val reminderCapabilitiesFlow = MutableStateFlow(reminderScheduler.checkCapabilities())
     private var lastSyncedZoneId: String? = null
 
     init {
@@ -117,6 +133,23 @@ class MainViewModel(
             val prefs = prefsRepo.getSnapshot()
             repo.ensureDefaultListsAndCategoriesSeeded(prefs)
             refreshDeviceTimeZoneIfNeeded()
+            refreshReminderCapabilities()
+        }
+
+        // Keep today's daily plan dynamically synchronized when tasks or energy preferences change
+        viewModelScope.launch {
+            combine(
+                repo.allTasks.map { tasks ->
+                    tasks.map { Triple(it.id, it.status, it.scheduledAtUtc to it.estimatedMinutes) }
+                }.distinctUntilChanged(),
+                prefsRepo.preferencesFlow.map {
+                    listOf(it.currentEnergyLevel, it.workStartHour, it.workEndHour, it.maxDailyFocusMinutes, it.timeZoneId)
+                }.distinctUntilChanged()
+            ) { _, _ -> Unit }
+                .debounce(350L)
+                .collect {
+                    recalculateTodayPlanQuietly()
+                }
         }
 
         if (firestoreSync != null && userId.isNotBlank()) {
@@ -143,6 +176,22 @@ class MainViewModel(
                     }
             }
         }
+    }
+
+    fun refreshReminderCapabilities() {
+        reminderCapabilitiesFlow.value = reminderScheduler.checkCapabilities()
+    }
+
+    fun openExactAlarmSettings() = reminderScheduler.openExactAlarmSettings()
+    fun openFullScreenIntentSettings() = reminderScheduler.openFullScreenIntentSettings()
+    fun openNotificationSettings() = reminderScheduler.openNotificationSettings()
+
+    fun launchPreviewAlarmScreen() {
+        val intent = Intent(context, ReminderAlarmActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK
+            putExtra(ReminderConstants.EXTRA_IS_PREVIEW, true)
+        }
+        context.startActivity(intent)
     }
 
     fun refreshDeviceTimeZoneIfNeeded() {
@@ -257,8 +306,9 @@ class MainViewModel(
     val uiState: StateFlow<MainUiState> = combine(
         coreBundleFlow,
         secondaryBundleFlow,
-        transientBundleFlow
-    ) { core, secondary, transient ->
+        transientBundleFlow,
+        reminderCapabilitiesFlow
+    ) { core, secondary, transient, capabilities ->
         val subStepMap = core.subSteps.groupBy { it.taskId }
         val remByTask = core.reminders.filter { it.taskId != null }.groupBy { it.taskId!! }
         MainUiState(
@@ -283,7 +333,8 @@ class MainViewModel(
             voiceState = transient.voice,
             ttsState = transient.tts,
             offlineVoiceModelState = transient.offlineModel,
-            statusBannerFa = transient.banner
+            statusBannerFa = transient.banner,
+            reminderCapabilities = capabilities
         )
     }
         .stateIn(
@@ -310,7 +361,7 @@ class MainViewModel(
                 repo.addChatMessage(ChatMessageEntity(role = "USER", text = text))
                 val prefs = prefsRepo.getSnapshot()
                 val routed = aiRouter.sendTurn(text, prefs)
-                handleStructuredAiResponse(routed.result, routed.failoverNotesFa, prefs)
+                runAgentLoopAndSaveReply(text, routed, prefs)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -335,7 +386,7 @@ class MainViewModel(
                     ?: "پیام صوتی ارسال‌شده"
 
                 repo.addChatMessage(ChatMessageEntity(role = "USER", text = transcript))
-                handleStructuredAiResponse(routed.result, routed.failoverNotesFa, prefs)
+                runAgentLoopAndSaveReply(transcript, routed, prefs)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -346,45 +397,90 @@ class MainViewModel(
         }
     }
 
-    private suspend fun handleStructuredAiResponse(
-        result: com.example.core.ai.AiProviderResult.Success,
-        failoverNotesFa: String?,
+    private suspend fun runAgentLoopAndSaveReply(
+        userPromptText: String,
+        pass1Routed: RoutedAiResponse,
         prefs: UserPreferences
     ) {
-        val structured = result.structured
-        val execReport = toolExecutor.executeTools(structured.toolCalls, prefs)
-        pendingConfirm.value = execReport.pendingConfirmation
+        val readTools = setOf("search_tasks", "search_notes", "search_user_memory", "get_overdue_tasks")
+        val pass1Result = pass1Routed.result
+        val pass1Structured = pass1Result.structured
+        val execReport1 = toolExecutor.executeTools(pass1Structured.toolCalls, prefs)
 
-        val fullReply = buildString {
-            append(structured.assistantReplyFa)
-            if (execReport.dynamicFindingsFa.isNotEmpty()) {
-                append("\n\n")
-                append(execReport.dynamicFindingsFa.joinToString("\n"))
-            }
-            if (!structured.followUpQuestionFa.isNullOrBlank()) {
-                append("\n\n")
-                append(structured.followUpQuestionFa)
-            }
-            if (!failoverNotesFa.isNullOrBlank()) {
-                append("\n\n")
-                append("($failoverNotesFa)")
+        var finalResult = pass1Result
+        var finalStructured = pass1Structured
+        var failoverNote = pass1Routed.failoverNotesFa
+        val allExecuted = execReport1.executedSummariesFa.toMutableList()
+        var finalFindings = execReport1.dynamicFindingsFa
+        var finalPending = execReport1.pendingConfirmation
+
+        // Pass 2: true multi-step agent loop when cloud model requested inspection/search tools
+        if (execReport1.hadReadToolCalls &&
+            execReport1.observationsForAiFa.isNotBlank() &&
+            pass1Result.providerId != AiProviderId.OFFLINE_NLP
+        ) {
+            val pass2Routed = runCatching {
+                aiRouter.sendTurn(
+                    userMessage = userPromptText,
+                    prefs = prefs,
+                    agentObservations = execReport1.observationsForAiFa
+                )
+            }.getOrNull()
+
+            if (pass2Routed != null && pass2Routed.result.providerId != AiProviderId.OFFLINE_NLP) {
+                val followUpCalls = pass2Routed.result.structured.toolCalls.filter { it.toolName !in readTools }
+                val execReport2 = toolExecutor.executeTools(followUpCalls, prefs)
+                allExecuted.addAll(execReport2.executedSummariesFa)
+                if (execReport2.dynamicFindingsFa.isNotEmpty()) {
+                    finalFindings = execReport2.dynamicFindingsFa
+                }
+                if (execReport2.pendingConfirmation != null) {
+                    finalPending = execReport2.pendingConfirmation
+                }
+                finalResult = pass2Routed.result
+                finalStructured = pass2Routed.result.structured
+                if (!pass2Routed.failoverNotesFa.isNullOrBlank()) {
+                    failoverNote = pass2Routed.failoverNotesFa
+                }
+                // Avoid duplicating findings when Pass 2 already synthesized them cleanly
+                if (finalStructured.assistantReplyFa.length > 20 && followUpCalls.isEmpty()) {
+                    finalFindings = emptyList()
+                }
             }
         }
 
-        val actionSummary = execReport.executedSummariesFa.joinToString(" • ")
+        pendingConfirm.value = finalPending
+
+        val fullReply = buildString {
+            append(finalStructured.assistantReplyFa)
+            if (finalFindings.isNotEmpty()) {
+                append("\n\n")
+                append(finalFindings.joinToString("\n"))
+            }
+            if (!finalStructured.followUpQuestionFa.isNullOrBlank()) {
+                append("\n\n")
+                append(finalStructured.followUpQuestionFa)
+            }
+            if (!failoverNote.isNullOrBlank()) {
+                append("\n\n")
+                append("($failoverNote)")
+            }
+        }
+
+        val actionSummary = allExecuted.distinct().joinToString(" • ")
 
         val msgId = repo.addChatMessage(
             ChatMessageEntity(
                 role = "ASSISTANT",
                 text = fullReply,
                 actionSummary = actionSummary,
-                providerName = "${result.providerId.displayNameFa} (${result.modelId})",
-                isOfflineFallback = result.providerId == AiProviderId.OFFLINE_NLP
+                providerName = "${finalResult.providerId.displayNameFa} (${finalResult.modelId})",
+                isOfflineFallback = finalResult.providerId == AiProviderId.OFFLINE_NLP
             )
         )
 
         if (prefs.ttsEnabled) {
-            voiceManager.speakPersian(structured.assistantReplyFa, msgId)
+            voiceManager.speakPersian(finalStructured.assistantReplyFa, msgId)
         }
     }
 
@@ -425,9 +521,7 @@ class MainViewModel(
     fun regenerateDailyPlan() {
         viewModelScope.launch {
             val prefs = prefsRepo.getSnapshot()
-            val active = repo.getActiveTasksOnce()
-            val result = plannerEngine.buildAdaptivePlan(active, prefs)
-            repo.replacePlanForDate(result.jalaliDateKey, result.slots)
+            val result = recalculateTodayPlanQuietly(prefs)
             val msg = buildString {
                 append("برنامه امروز متناسب با سطح انرژی «${prefs.currentEnergyLevel.labelFa}» به‌روزرسانی شد.")
                 if (result.conflictWarningsFa.isNotEmpty()) {
@@ -441,10 +535,74 @@ class MainViewModel(
         }
     }
 
+    private suspend fun recalculateTodayPlanQuietly(
+        overridePrefs: UserPreferences? = null
+    ): com.example.planner.DailyPlanBuildResult {
+        val prefs = overridePrefs ?: prefsRepo.getSnapshot()
+        val active = repo.getActiveTasksOnce()
+        val dateKey = JalaliCalendar.fromUtcMillis(System.currentTimeMillis(), prefs.timeZoneId).toKey()
+        val existingSlots = repo.getPlanForDateOnce(dateKey)
+        val completedTaskIds = existingSlots.filter { it.isCompleted && it.taskId != null }
+            .mapNotNull { it.taskId }
+            .toSet()
+
+        val result = plannerEngine.buildAdaptivePlan(active, prefs)
+        val mergedSlots = result.slots.map { slot ->
+            if (slot.taskId != null && slot.taskId in completedTaskIds) {
+                slot.copy(isCompleted = true)
+            } else {
+                slot
+            }
+        }
+        repo.replacePlanForDate(result.jalaliDateKey, mergedSlots)
+        return result.copy(slots = mergedSlots)
+    }
+
     fun togglePlanSlot(slot: DailyPlanSlotEntity) {
         viewModelScope.launch {
             val outcome = repo.togglePlanSlotCompleted(slot) ?: return@launch
             applyCompletionReminderChanges(outcome, prefsRepo.getSnapshot().reminderAlertMode)
+        }
+    }
+
+    fun shiftPlanSlotMinutes(slot: DailyPlanSlotEntity, deltaMinutes: Int) {
+        viewModelScope.launch {
+            val newStart = (slot.startMinuteOfDay + deltaMinutes).coerceIn(0, 23 * 60 + 45)
+            repo.updatePlanSlot(slot.copy(startMinuteOfDay = newStart, isAdaptiveRescheduled = true))
+            val tId = slot.taskId
+            if (tId != null) {
+                val task = repo.getTaskById(tId)
+                if (task != null) {
+                    val prefs = prefsRepo.getSnapshot()
+                    val hour = newStart / 60
+                    val minute = newStart % 60
+                    val newUtc = JalaliCalendar.combineDayOffsetAndTime(
+                        baseUtcMillis = System.currentTimeMillis(),
+                        dayOffset = 0,
+                        hour24 = hour,
+                        minute = minute,
+                        timeZoneId = prefs.timeZoneId
+                    )
+                    repo.updateTask(
+                        task.copy(
+                            scheduledAtUtc = newUtc,
+                            scheduledTimeZoneId = prefs.timeZoneId
+                        )
+                    )
+                    rescheduleTaskRemindersForNewTime(tId, newUtc, prefs)
+                }
+            }
+            val label = JalaliCalendar.toPersianDigits("%02d:%02d".format(newStart / 60, newStart % 60))
+            statusBanner.value = "زمان «${slot.title}» به ساعت $label جابه‌جا شد."
+        }
+    }
+
+    fun moveSlotTaskToTomorrow(slot: DailyPlanSlotEntity) {
+        val taskId = slot.taskId ?: return
+        viewModelScope.launch {
+            val task = repo.getTaskById(taskId) ?: return@launch
+            postponeTaskToTomorrow(task)
+            recalculateTodayPlanQuietly()
         }
     }
 
@@ -951,9 +1109,15 @@ class MainViewModel(
     }
 
     fun snoozeReminder15m(reminder: ReminderEntity) {
+        snoozeReminder(reminder.id, 15)
+    }
+
+    fun snoozeReminder(reminderId: Long, minutes: Int) {
         viewModelScope.launch {
+            val reminder = repo.getReminderById(reminderId) ?: return@launch
+            val safeMins = minutes.coerceIn(1, 240)
             val updated = reminder.copy(
-                triggerAtUtc = System.currentTimeMillis() + 15 * 60_000L,
+                triggerAtUtc = System.currentTimeMillis() + safeMins * 60_000L,
                 snoozeCount = reminder.snoozeCount + 1,
                 isActive = true,
                 isFired = false
@@ -962,8 +1126,47 @@ class MainViewModel(
             val mode = runCatching { ReminderAlertMode.valueOf(updated.alertMode) }
                 .getOrDefault(prefsRepo.getSnapshot().reminderAlertMode)
             reminderScheduler.scheduleReminder(updated, mode)
-            statusBanner.value = "یادآوری ۱۵ دقیقه به تعویق افتاد."
+            context.sendBroadcast(
+                Intent(context, ReminderReceiver::class.java).apply {
+                    action = ReminderConstants.ACTION_DISMISS
+                    putExtra(ReminderConstants.EXTRA_REMINDER_ID, reminderId)
+                }
+            )
+            ReminderAlarmBus.emitDismissed(reminderId)
+            statusBanner.value = "یادآوری ${JalaliCalendar.toPersianDigits(safeMins.toString())} دقیقه به تعویق افتاد."
         }
+    }
+
+    fun completeReminderById(reminderId: Long) {
+        viewModelScope.launch {
+            val reminder = repo.getReminderById(reminderId) ?: return@launch
+            repo.updateReminder(reminder.copy(isActive = false, isFired = true))
+            reminderScheduler.cancelReminder(reminderId)
+            reminder.taskId?.let { tId ->
+                val outcome = repo.completeTaskByIdDetailed(tId)
+                if (outcome != null) {
+                    applyCompletionReminderChanges(outcome, prefsRepo.getSnapshot().reminderAlertMode)
+                }
+            }
+            context.sendBroadcast(
+                Intent(context, ReminderReceiver::class.java).apply {
+                    action = ReminderConstants.ACTION_DISMISS
+                    putExtra(ReminderConstants.EXTRA_REMINDER_ID, reminderId)
+                }
+            )
+            ReminderAlarmBus.emitDismissed(reminderId)
+            statusBanner.value = "یادآوری و کار مرتبط با آن تکمیل شد."
+        }
+    }
+
+    fun dismissActiveAlarmReminder(reminderId: Long) {
+        context.sendBroadcast(
+            Intent(context, ReminderReceiver::class.java).apply {
+                action = ReminderConstants.ACTION_DISMISS
+                putExtra(ReminderConstants.EXTRA_REMINDER_ID, reminderId)
+            }
+        )
+        ReminderAlarmBus.emitDismissed(reminderId)
     }
 
     fun deleteReminder(reminderId: Long) {

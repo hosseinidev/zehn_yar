@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -20,6 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.rounded.Alarm
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudDownload
@@ -27,6 +29,7 @@ import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.FormatSize
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.RecordVoiceOver
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -61,12 +64,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.core.data.db.TaskPriority
 import com.example.core.data.prefs.AiProviderId
 import com.example.core.data.prefs.ReminderAlertMode
 import com.example.core.data.prefs.UserPreferences
 import com.example.core.time.JalaliCalendar
+import com.example.reminders.ReminderCapabilities
 import com.example.ui.theme.LiquidAmbientBackground
 import com.example.ui.theme.LiquidGlassCard
 import com.example.ui.theme.liquidGlassBorder
@@ -82,6 +87,7 @@ fun SettingsScreen(
     isSignedIn: Boolean,
     userEmail: String?,
     offlineModelState: OfflineModelDownloadState,
+    reminderCapabilities: ReminderCapabilities = ReminderCapabilities(true, true, true),
     onBack: () -> Unit,
     onSignOut: () -> Unit,
     onSetOfflineDictationImmediate: (Boolean) -> Unit,
@@ -89,6 +95,11 @@ fun SettingsScreen(
     onDownloadOfflineVoice: () -> Unit,
     onDeleteOfflineVoice: () -> Unit,
     onFetchModels: suspend (AiProviderId, String, String) -> Result<List<String>>,
+    onRequestNotificationPermission: () -> Unit = {},
+    onOpenNotificationSettings: () -> Unit = {},
+    onOpenExactAlarmSettings: () -> Unit = {},
+    onOpenFullScreenIntentSettings: () -> Unit = {},
+    onTestFullScreenAlarm: () -> Unit = {},
     onSavePersonalizationSettings: (
         fontScale: Float,
         heroGreetingTitle: String,
@@ -240,7 +251,9 @@ fun SettingsScreen(
                         Text(
                             "تنظیمات و شخصی‌سازی",
                             color = MaterialTheme.colorScheme.onSurface,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     },
                     navigationIcon = {
@@ -305,7 +318,7 @@ fun SettingsScreen(
                                 colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(48.dp)
+                                    .heightIn(min = 48.dp)
                                     .testTag("sign_out_button")
                             ) {
                                 Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = null)
@@ -351,7 +364,7 @@ fun SettingsScreen(
                                 enabled = !isSigningIn,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(48.dp)
+                                    .heightIn(min = 48.dp)
                                     .testTag("optional_google_sign_in_button")
                             ) {
                                 if (isSigningIn) {
@@ -470,7 +483,12 @@ fun SettingsScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("نمایش کارهای فوری در بالای فهرست", style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                "نمایش کارهای فوری در بالای فهرست",
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Spacer(Modifier.width(8.dp))
                             Switch(checked = prioritizeUrgentFirst, onCheckedChange = { prioritizeUrgentFirst = it })
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -517,7 +535,7 @@ fun SettingsScreen(
                             },
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(48.dp)
+                                .heightIn(min = 48.dp)
                                 .testTag("save_personalization_settings_button")
                         ) {
                             Text("ذخیره ظاهر و اندازه متن")
@@ -582,7 +600,7 @@ fun SettingsScreen(
                                     onClick = onDownloadOfflineVoice,
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(48.dp)
+                                        .heightIn(min = 48.dp)
                                         .testTag("settings_download_offline_voice_button")
                                 ) {
                                     Icon(Icons.Rounded.CloudDownload, contentDescription = null)
@@ -608,10 +626,11 @@ fun SettingsScreen(
                                 }
                             }
                             is OfflineModelDownloadState.Ready -> {
-                                Row(
+                                FlowRow(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    itemVerticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                         Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
@@ -621,14 +640,22 @@ fun SettingsScreen(
                                             color = MaterialTheme.colorScheme.onSurface
                                         )
                                     }
-                                    OutlinedButton(onClick = onDeleteOfflineVoice) {
+                                    OutlinedButton(
+                                        onClick = onDeleteOfflineVoice,
+                                        modifier = Modifier.heightIn(min = 48.dp)
+                                    ) {
                                         Text("حذف")
                                     }
                                 }
                             }
                             is OfflineModelDownloadState.Error -> {
                                 Text(offlineModelState.messageFa, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-                                OutlinedButton(onClick = onDownloadOfflineVoice, modifier = Modifier.fillMaxWidth()) {
+                                OutlinedButton(
+                                    onClick = onDownloadOfflineVoice,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                ) {
                                     Text("تلاش مجدد دانلود مدل فارسی")
                                 }
                             }
@@ -642,8 +669,10 @@ fun SettingsScreen(
                             Text(
                                 "خواندن خودکار پاسخ دستیار (صدای فارسی)",
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurface
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.weight(1f)
                             )
+                            Spacer(Modifier.width(8.dp))
                             Switch(checked = ttsEnabled, onCheckedChange = { ttsEnabled = it })
                         }
                     }
@@ -703,37 +732,35 @@ fun SettingsScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("حالت ساعات سکوت شبانه (بی‌صدا در خواب)", style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                "حالت ساعات سکوت شبانه (بی‌صدا در خواب)",
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Spacer(Modifier.width(8.dp))
                             Switch(checked = quietEnabled, onCheckedChange = { quietEnabled = it })
                         }
 
                         if (quietEnabled) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text("شروع سکوت:", style = MaterialTheme.typography.labelMedium)
-                                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        listOf(22, 23, 0).forEach { h ->
-                                            FilterChip(
-                                                selected = quietStart == h,
-                                                onClick = { quietStart = h },
-                                                label = { Text(JalaliCalendar.toPersianDigits("%02d:00".format(h))) }
-                                            )
-                                        }
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("شروع سکوت:", style = MaterialTheme.typography.labelMedium)
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    listOf(22, 23, 0).forEach { h ->
+                                        FilterChip(
+                                            selected = quietStart == h,
+                                            onClick = { quietStart = h },
+                                            label = { Text(JalaliCalendar.toPersianDigits("%02d:00".format(h))) }
+                                        )
                                     }
                                 }
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text("پایان سکوت:", style = MaterialTheme.typography.labelMedium)
-                                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        listOf(6, 7, 8).forEach { h ->
-                                            FilterChip(
-                                                selected = quietEnd == h,
-                                                onClick = { quietEnd = h },
-                                                label = { Text(JalaliCalendar.toPersianDigits("%02d:00".format(h))) }
-                                            )
-                                        }
+                                Text("پایان سکوت:", style = MaterialTheme.typography.labelMedium)
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    listOf(6, 7, 8).forEach { h ->
+                                        FilterChip(
+                                            selected = quietEnd == h,
+                                            onClick = { quietEnd = h },
+                                            label = { Text(JalaliCalendar.toPersianDigits("%02d:00".format(h))) }
+                                        )
                                     }
                                 }
                             }
@@ -747,6 +774,59 @@ fun SettingsScreen(
                             modifier = Modifier.fillMaxWidth()
                         )
 
+                        // Lock-screen & Alarm Readiness Diagnostics
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("lockscreen_diagnostics_card")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "وضعیت یادآور در صفحه قفل و آزمایش زنگ",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                CapabilityStatusRow(
+                                    title = "مجوز نمایش اعلان‌ها",
+                                    ready = reminderCapabilities.postNotificationsGranted,
+                                    actionLabel = "فعال‌سازی",
+                                    onFix = {
+                                        onRequestNotificationPermission()
+                                        onOpenNotificationSettings()
+                                    }
+                                )
+                                CapabilityStatusRow(
+                                    title = "مجوز آلارم دقیق در حالت خواب دستگاه",
+                                    ready = reminderCapabilities.exactAlarmsAllowed,
+                                    actionLabel = "باز کردن تنظیمات",
+                                    onFix = onOpenExactAlarmSettings
+                                )
+                                CapabilityStatusRow(
+                                    title = "نمایش تمام‌صفحه یادآور روی صفحه قفل",
+                                    ready = reminderCapabilities.fullScreenIntentAllowed,
+                                    actionLabel = "فعال‌سازی",
+                                    onFix = onOpenFullScreenIntentSettings
+                                )
+                                OutlinedButton(
+                                    onClick = onTestFullScreenAlarm,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .testTag("test_fullscreen_alarm_button")
+                                ) {
+                                    Icon(Icons.Rounded.Alarm, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("آزمایش یادآور تمام‌صفحه")
+                                }
+                            }
+                        }
+
                         Button(
                             onClick = {
                                 onSaveAlertSettings(
@@ -756,7 +836,7 @@ fun SettingsScreen(
                             },
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(48.dp)
+                                .heightIn(min = 48.dp)
                                 .testTag("save_alert_settings_button")
                         ) {
                             Text("ذخیره تنظیمات هشدار")
@@ -896,7 +976,13 @@ fun SettingsScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("نمایش اعداد فارسی (۰۱۲۳)", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
+                            Text(
+                                "نمایش اعداد فارسی (۰۱۲۳)",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Spacer(Modifier.width(8.dp))
                             Switch(checked = persianDigits, onCheckedChange = { persianDigits = it })
                         }
 
@@ -916,7 +1002,7 @@ fun SettingsScreen(
                             },
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(48.dp)
+                                .heightIn(min = 48.dp)
                                 .testTag("save_schedule_settings_button")
                         ) {
                             Text("ذخیره تنظیمات زمان‌بندی")
@@ -941,7 +1027,7 @@ fun SettingsScreen(
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(50.dp)
+                            .heightIn(min = 50.dp)
                             .testTag("save_all_settings_button")
                     ) {
                         Text("ذخیره تمام تنظیمات")
@@ -949,7 +1035,9 @@ fun SettingsScreen(
                     OutlinedButton(
                         onClick = onClearAllLogs,
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
                     ) {
                         Text("پاک‌سازی تاریخچه گفتگو و حافظه محلی")
                     }
@@ -957,6 +1045,53 @@ fun SettingsScreen(
                 }
             }
         }
+        }
+    }
+}
+
+@Composable
+private fun CapabilityStatusRow(
+    title: String,
+    ready: Boolean,
+    actionLabel: String,
+    onFix: () -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.weight(1f)
+        ) {
+            Icon(
+                imageVector = if (ready) Icons.Rounded.CheckCircle else Icons.Rounded.WarningAmber,
+                contentDescription = null,
+                tint = if (ready) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.error,
+                modifier = Modifier.size(18.dp)
+            )
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+        }
+        if (ready) {
+            Text(
+                text = "آماده",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.secondary,
+                fontWeight = FontWeight.SemiBold
+            )
+        } else {
+            TextButton(
+                onClick = onFix,
+                modifier = Modifier.heightIn(min = 48.dp)
+            ) {
+                Text(actionLabel)
+            }
         }
     }
 }

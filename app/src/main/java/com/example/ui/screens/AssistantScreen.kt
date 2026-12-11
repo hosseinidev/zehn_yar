@@ -78,6 +78,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.example.core.data.db.ChatMessageEntity
@@ -244,9 +245,10 @@ fun AssistantScreen(
                 }
 
                 // Voice Mode Toggle Chips (Universal Cloud Audio vs Offline Device Dictation)
-                Row(
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     FilterChip(
                         selected = !preferOfflineDictation,
@@ -582,6 +584,7 @@ fun AssistantScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun VoiceRecordingPanel(
     elapsedSeconds: Int,
@@ -598,14 +601,15 @@ private fun VoiceRecordingPanel(
         color = MaterialTheme.colorScheme.primaryContainer,
         modifier = Modifier.fillMaxWidth()
     ) {
-        Row(
+        FlowRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            itemVerticalAlignment = Alignment.CenterVertically
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
                     modifier = Modifier
                         .size(12.dp)
@@ -617,7 +621,9 @@ private fun VoiceRecordingPanel(
                     text = "در حال ضبط ($timerText)",
                     style = MaterialTheme.typography.titleSmall,
                     color = MaterialTheme.colorScheme.onPrimaryContainer,
-                    fontWeight = FontWeight.SemiBold
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
                 Spacer(Modifier.width(12.dp))
                 // Mini live amplitude bars
@@ -641,14 +647,18 @@ private fun VoiceRecordingPanel(
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 TextButton(
                     onClick = onCancel,
-                    modifier = Modifier.testTag("cancel_voice_button")
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("cancel_voice_button")
                 ) {
                     Text("لغو", color = MaterialTheme.colorScheme.error)
                 }
                 Button(
                     onClick = onStopAndSend,
                     shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.testTag("stop_and_send_voice_button")
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("stop_and_send_voice_button")
                 ) {
                     Icon(Icons.Rounded.Stop, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
@@ -730,16 +740,17 @@ private fun ChatBubble(
                 }
 
                 if (!isUser) {
-                    Row(
+                    FlowRow(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        itemVerticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
                             text = message.providerName,
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.widthIn(min = 80.dp)
                         )
                         Surface(
                             onClick = onSpeak,
@@ -806,6 +817,7 @@ private fun ChatBubble(
 }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun OfflinePersianModelInlineCard(
     modelState: OfflineModelDownloadState,
@@ -826,21 +838,23 @@ private fun OfflinePersianModelInlineCard(
         ) {
             when (modelState) {
                 OfflineModelDownloadState.NotDownloaded -> {
-                    Row(
+                    FlowRow(
                         modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        itemVerticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
                             text = "برای تشخیص گفتار فارسی کاملاً آفلاین، مدل Vosk را دانلود کن (~۴۵ مگابایت).",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSecondaryContainer,
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.widthIn(min = 160.dp)
                         )
-                        Spacer(Modifier.width(8.dp))
                         Button(
                             onClick = onDownload,
-                            modifier = Modifier.testTag("download_offline_voice_button")
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("download_offline_voice_button")
                         ) {
                             Icon(Icons.Rounded.CloudDownload, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
@@ -870,10 +884,11 @@ private fun OfflinePersianModelInlineCard(
                     }
                 }
                 is OfflineModelDownloadState.Ready -> {
-                    Row(
+                    FlowRow(
                         modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        itemVerticalAlignment = Alignment.CenterVertically
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             Icon(
@@ -888,7 +903,10 @@ private fun OfflinePersianModelInlineCard(
                                 color = MaterialTheme.colorScheme.onSecondaryContainer
                             )
                         }
-                        TextButton(onClick = onDelete) {
+                        TextButton(
+                            onClick = onDelete,
+                            modifier = Modifier.heightIn(min = 48.dp)
+                        ) {
                             Text("حذف مدل", color = MaterialTheme.colorScheme.onSecondaryContainer)
                         }
                     }
@@ -899,7 +917,10 @@ private fun OfflinePersianModelInlineCard(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error
                     )
-                    OutlinedButton(onClick = onDownload) {
+                    OutlinedButton(
+                        onClick = onDownload,
+                        modifier = Modifier.heightIn(min = 48.dp)
+                    ) {
                         Text("تلاش مجدد دانلود مدل فارسی")
                     }
                 }

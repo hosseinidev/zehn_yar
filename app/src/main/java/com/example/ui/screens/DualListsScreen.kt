@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -49,6 +50,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.core.data.db.CustomTaskListEntity
 import com.example.core.data.db.ReminderEntity
@@ -260,7 +262,8 @@ fun DualListsScreen(
                                 text = list.title,
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                maxLines = 1
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
@@ -277,7 +280,8 @@ fun DualListsScreen(
                             text = "یادآورها (${JalaliCalendar.toPersianDigits(remCount.toString())})",
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = if (isRemindersTab) FontWeight.Bold else FontWeight.Medium,
-                            maxLines = 1
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -373,7 +377,9 @@ fun DualListsScreen(
                             Button(
                                 onClick = { onOpenAddTask(activeList.listKey) },
                                 shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier.testTag("add_task_in_list_button")
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("add_task_in_list_button")
                             ) {
                                 Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(4.dp))
@@ -421,22 +427,25 @@ fun DualListsScreen(
             }
         } else {
             item(key = "reminders_header", contentType = "reminders_header") {
-                Row(
+                FlowRow(
                     modifier = Modifier
                         .fillMaxWidth()
                         .widthIn(max = 860.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
                         text = "یادآورهای زمان‌بندی‌شده (با اولویت و هشدار سفارشی)",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.widthIn(min = 180.dp)
                     )
                     Button(
                         onClick = onOpenAddReminder,
-                        modifier = Modifier.testTag("add_reminder_button")
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("add_reminder_button")
                     ) {
                         Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(4.dp))

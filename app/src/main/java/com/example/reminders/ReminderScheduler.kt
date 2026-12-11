@@ -1,27 +1,40 @@
 package com.example.reminders
 
+import android.Manifest
 import android.app.AlarmManager
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.media.AudioAttributes
 import android.media.RingtoneManager
+import android.net.Uri
 import android.os.Build
+import android.provider.Settings
+import androidx.core.content.ContextCompat
+import com.example.MainActivity
 import com.example.R
 import com.example.core.data.db.ReminderEntity
 import com.example.core.data.prefs.ReminderAlertMode
 
 object ReminderConstants {
-    const val CHANNEL_ID = "zehnyar_smart_reminders"
-    const val CHANNEL_VIBRATE = "zehnyar_alert_vibrate"
-    const val CHANNEL_SILENT = "zehnyar_alert_silent"
-    const val CHANNEL_URGENT = "zehnyar_alert_urgent"
+    // Versioned v2 channels ensure existing installs get VISIBILITY_PUBLIC + proper alarm sound importance
+    const val CHANNEL_ID = "zehnyar_smart_reminders_v2"
+    const val CHANNEL_VIBRATE = "zehnyar_alert_vibrate_v2"
+    const val CHANNEL_SILENT = "zehnyar_alert_silent_v2"
+    const val CHANNEL_URGENT = "zehnyar_alert_urgent_v2"
+
     const val ACTION_TRIGGER = "com.example.action.REMINDER_TRIGGER"
     const val ACTION_SNOOZE = "com.example.action.REMINDER_SNOOZE"
     const val ACTION_COMPLETE = "com.example.action.REMINDER_COMPLETE"
+    const val ACTION_DISMISS = "com.example.action.REMINDER_DISMISS"
+
     const val EXTRA_REMINDER_ID = "extra_reminder_id"
+    const val EXTRA_SNOOZE_MINUTES = "extra_snooze_minutes"
+    const val EXTRA_IS_PREVIEW = "extra_is_preview"
     const val EXTRA_OPEN_TASK_ID = "extra_open_task_id"
     const val EXTRA_OPEN_REMINDER_ID = "extra_open_reminder_id"
 
@@ -33,18 +46,86 @@ object ReminderConstants {
     }
 }
 
+data class ReminderCapabilities(
+    val postNotificationsGranted: Boolean,
+    val exactAlarmsAllowed: Boolean,
+    val fullScreenIntentAllowed: Boolean
+) {
+    val isFullyReadyForLockScreen: Boolean
+        get() = postNotificationsGranted && exactAlarmsAllowed && fullScreenIntentAllowed
+}
+
 class ReminderScheduler(private val context: Context) {
+
+    fun checkCapabilities(): ReminderCapabilities {
+        val postGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+        } else {
+            true
+        }
+
+        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val exactAllowed = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            alarmManager.canScheduleExactAlarms()
+        } else {
+            true
+        }
+
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val fullScreenAllowed = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            nm.canUseFullScreenIntent()
+        } else {
+            true
+        }
+
+        return ReminderCapabilities(
+            postNotificationsGranted = postGranted,
+            exactAlarmsAllowed = exactAllowed,
+            fullScreenIntentAllowed = fullScreenAllowed
+        )
+    }
+
+    fun openExactAlarmSettings() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val intent = Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
+                data = Uri.parse("package:${context.packageName}")
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK
+            }
+            runCatching { context.startActivity(intent) }
+        }
+    }
+
+    fun openFullScreenIntentSettings() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            val intent = Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT).apply {
+                data = Uri.parse("package:${context.packageName}")
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK
+            }
+            runCatching { context.startActivity(intent) }
+        }
+    }
+
+    fun openNotificationSettings() {
+        val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+            putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK
+        }
+        runCatching { context.startActivity(intent) }
+    }
 
     fun ensureNotificationChannel(mode: ReminderAlertMode = ReminderAlertMode.SOUND_AND_VIBRATE) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             val channelId = ReminderConstants.channelIdFor(mode)
             if (manager.getNotificationChannel(channelId) == null) {
-                val (importance, nameSuffix, vibrate, _) = when (mode) {
-                    ReminderAlertMode.SOUND_AND_VIBRATE -> Quad(NotificationManager.IMPORTANCE_HIGH, "کامل", true, false)
-                    ReminderAlertMode.VIBRATE_ONLY -> Quad(NotificationManager.IMPORTANCE_DEFAULT, "فقط لرزش", true, false)
-                    ReminderAlertMode.SILENT_BANNER -> Quad(NotificationManager.IMPORTANCE_LOW, "بی‌صدا", false, false)
-                    ReminderAlertMode.PERSISTENT_URGENT -> Quad(NotificationManager.IMPORTANCE_HIGH, "فوری و پیگیر", true, true)
+                val (importance, nameSuffix, vibrate, bypassDnd) = when (mode) {
+                    ReminderAlertMode.SOUND_AND_VIBRATE -> Quad(NotificationManager.IMPORTANCE_HIGH, "صدا و لرزش", true, false)
+                    ReminderAlertMode.VIBRATE_ONLY -> Quad(NotificationManager.IMPORTANCE_HIGH, "فقط لرزش", true, false)
+                    ReminderAlertMode.SILENT_BANNER -> Quad(NotificationManager.IMPORTANCE_DEFAULT, "بی‌صدا", false, false)
+                    ReminderAlertMode.PERSISTENT_URGENT -> Quad(NotificationManager.IMPORTANCE_HIGH, "آلارم فوری", true, true)
                 }
                 val channel = NotificationChannel(
                     channelId,
@@ -52,9 +133,19 @@ class ReminderScheduler(private val context: Context) {
                     importance
                 ).apply {
                     description = context.getString(R.string.reminder_channel_desc)
+                    lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                    enableLights(true)
                     enableVibration(vibrate)
-                    if (vibrate && mode == ReminderAlertMode.PERSISTENT_URGENT) {
-                        vibrationPattern = longArrayOf(0, 450, 220, 450, 220, 600)
+                    setShowBadge(true)
+                    if (bypassDnd) {
+                        setBypassDnd(true)
+                    }
+                    if (vibrate) {
+                        vibrationPattern = if (mode == ReminderAlertMode.PERSISTENT_URGENT) {
+                            longArrayOf(0, 500, 220, 500, 220, 700)
+                        } else {
+                            longArrayOf(0, 260, 140, 320)
+                        }
                     }
                     when (mode) {
                         ReminderAlertMode.VIBRATE_ONLY,
@@ -70,7 +161,17 @@ class ReminderScheduler(private val context: Context) {
                                     .build()
                             )
                         }
-                        ReminderAlertMode.SOUND_AND_VIBRATE -> Unit
+                        ReminderAlertMode.SOUND_AND_VIBRATE -> {
+                            val chimeUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+                                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+                            setSound(
+                                chimeUri,
+                                AudioAttributes.Builder()
+                                    .setUsage(AudioAttributes.USAGE_NOTIFICATION_EVENT)
+                                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                                    .build()
+                            )
+                        }
                     }
                 }
                 manager.createNotificationChannel(channel)
@@ -95,17 +196,37 @@ class ReminderScheduler(private val context: Context) {
 
         ensureNotificationChannel(resolvedMode)
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-        val pendingIntent = buildTriggerPendingIntent(reminder.id)
+        val triggerPendingIntent = buildTriggerPendingIntent(reminder.id)
         val triggerAt = reminder.triggerAtUtc.coerceAtLeast(now + 2_000L)
 
+        val useAlarmClock = resolvedMode == ReminderAlertMode.PERSISTENT_URGENT ||
+            resolvedMode == ReminderAlertMode.SOUND_AND_VIBRATE ||
+            reminder.isImportant
+
         try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && alarmManager.canScheduleExactAlarms()) {
-                alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pendingIntent)
+            val canExact = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || alarmManager.canScheduleExactAlarms()
+            if (canExact && useAlarmClock) {
+                // setAlarmClock wakes Doze aggressively on screen-off & displays system alarm indicator
+                val showIntent = PendingIntent.getActivity(
+                    context,
+                    (reminder.id * 10 + 9).toInt(),
+                    Intent(context, MainActivity::class.java).apply {
+                        flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                        putExtra(ReminderConstants.EXTRA_OPEN_REMINDER_ID, reminder.id)
+                    },
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                alarmManager.setAlarmClock(
+                    AlarmManager.AlarmClockInfo(triggerAt, showIntent),
+                    triggerPendingIntent
+                )
+            } else if (canExact) {
+                alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, triggerPendingIntent)
             } else {
-                alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pendingIntent)
+                alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, triggerPendingIntent)
             }
         } catch (_: SecurityException) {
-            alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pendingIntent)
+            alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, triggerPendingIntent)
         }
     }
 

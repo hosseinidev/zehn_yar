@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
@@ -35,6 +36,14 @@ class ReminderReceiver : BroadcastReceiver() {
 
         val pendingResult = goAsync()
         val appContext = context.applicationContext
+        val powerManager = appContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        val cpuWakeLock = runCatching {
+            powerManager?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "zehnyar:reminder_cpu")?.apply {
+                setReferenceCounted(false)
+                acquire(20_000L)
+            }
+        }.getOrNull()
+
         val db = AppDatabase.getInstance(appContext)
         val prefsRepo = UserPreferencesRepository(appContext)
         val repo = ZehnYarRepository(db, prefsRepo)
@@ -45,8 +54,15 @@ class ReminderReceiver : BroadcastReceiver() {
                 val reminder = repo.getReminderById(reminderId) ?: return@launch
                 val prefs = prefsRepo.getSnapshot()
                 when (intent.action) {
+                    ReminderConstants.ACTION_DISMISS -> {
+                        dismissNotification(appContext, reminderId.toInt())
+                        ReminderAlarmBus.emitDismissed(reminderId)
+                    }
+
                     ReminderConstants.ACTION_SNOOZE -> {
-                        val snoozedUtc = System.currentTimeMillis() + 15 * 60_000L
+                        val snoozeMins = intent.getIntExtra(ReminderConstants.EXTRA_SNOOZE_MINUTES, 15)
+                            .coerceIn(1, 240)
+                        val snoozedUtc = System.currentTimeMillis() + snoozeMins * 60_000L
                         val updated = reminder.copy(
                             triggerAtUtc = snoozedUtc,
                             snoozeCount = reminder.snoozeCount + 1,
@@ -56,6 +72,7 @@ class ReminderReceiver : BroadcastReceiver() {
                         repo.updateReminder(updated)
                         scheduler.scheduleReminder(updated, prefs.reminderAlertMode)
                         dismissNotification(appContext, reminderId.toInt())
+                        ReminderAlarmBus.emitDismissed(reminderId)
                     }
 
                     ReminderConstants.ACTION_COMPLETE -> {
@@ -71,6 +88,7 @@ class ReminderReceiver : BroadcastReceiver() {
                             }
                         }
                         dismissNotification(appContext, reminderId.toInt())
+                        ReminderAlarmBus.emitDismissed(reminderId)
                     }
 
                     ReminderConstants.ACTION_TRIGGER -> {
@@ -91,7 +109,14 @@ class ReminderReceiver : BroadcastReceiver() {
                             return@launch
                         }
 
+                        val mode = runCatching { ReminderAlertMode.valueOf(reminder.alertMode) }
+                            .getOrDefault(prefs.reminderAlertMode)
+                        if (mode != ReminderAlertMode.SILENT_BANNER) {
+                            wakeScreenBrieflyIfNeeded(powerManager)
+                        }
+
                         showNotification(appContext, reminder, prefs)
+                        ReminderAlarmBus.emitTriggered(reminder.id)
 
                         val repeatRule = runCatching { RecurrenceRule.valueOf(reminder.repeatRule) }
                             .getOrDefault(RecurrenceRule.NONE)
@@ -123,8 +148,25 @@ class ReminderReceiver : BroadcastReceiver() {
                     }
                 }
             } finally {
+                runCatching {
+                    if (cpuWakeLock?.isHeld == true) cpuWakeLock.release()
+                }
                 pendingResult.finish()
             }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun wakeScreenBrieflyIfNeeded(powerManager: PowerManager?) {
+        if (powerManager == null || powerManager.isInteractive) return
+        runCatching {
+            val screenLock = powerManager.newWakeLock(
+                PowerManager.SCREEN_BRIGHT_WAKE_LOCK or
+                    PowerManager.ACQUIRE_CAUSES_WAKEUP or
+                    PowerManager.ON_AFTER_RELEASE,
+                "zehnyar:reminder_screen"
+            )
+            screenLock.acquire(3_500L)
         }
     }
 
@@ -162,16 +204,21 @@ class ReminderReceiver : BroadcastReceiver() {
             reminder.taskId?.let { putExtra(ReminderConstants.EXTRA_OPEN_TASK_ID, it) }
         }
 
-        val openAppIntent = PendingIntent.getActivity(
+        val alarmScreenIntent = Intent(context, ReminderAlarmActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_USER_ACTION
+            putExtra(ReminderConstants.EXTRA_REMINDER_ID, reminder.id)
+        }
+
+        val alarmPendingIntent = PendingIntent.getActivity(
             context,
-            reminder.id.toInt(),
-            detailActivityIntent,
+            (reminder.id * 10 + 4).toInt(),
+            alarmScreenIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val detailsActionIntent = PendingIntent.getActivity(
+        val openAppIntent = PendingIntent.getActivity(
             context,
-            (reminder.id * 10 + 3).toInt(),
+            reminder.id.toInt(),
             detailActivityIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
@@ -182,6 +229,7 @@ class ReminderReceiver : BroadcastReceiver() {
             Intent(context, ReminderReceiver::class.java).apply {
                 action = ReminderConstants.ACTION_SNOOZE
                 putExtra(ReminderConstants.EXTRA_REMINDER_ID, reminder.id)
+                putExtra(ReminderConstants.EXTRA_SNOOZE_MINUTES, 15)
             },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
@@ -191,6 +239,16 @@ class ReminderReceiver : BroadcastReceiver() {
             (reminder.id * 10 + 2).toInt(),
             Intent(context, ReminderReceiver::class.java).apply {
                 action = ReminderConstants.ACTION_COMPLETE
+                putExtra(ReminderConstants.EXTRA_REMINDER_ID, reminder.id)
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val dismissIntent = PendingIntent.getBroadcast(
+            context,
+            (reminder.id * 10 + 5).toInt(),
+            Intent(context, ReminderReceiver::class.java).apply {
+                action = ReminderConstants.ACTION_DISMISS
                 putExtra(ReminderConstants.EXTRA_REMINDER_ID, reminder.id)
             },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
@@ -210,6 +268,7 @@ class ReminderReceiver : BroadcastReceiver() {
             .setContentTitle("$priorityPrefix${reminder.title}")
             .setContentText(bodyText)
             .setStyle(NotificationCompat.BigTextStyle().bigText(bodyText))
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setColor(
                 when (priorityEnum) {
                     TaskPriority.URGENT -> 0xFFDC2626.toInt()
@@ -219,21 +278,22 @@ class ReminderReceiver : BroadcastReceiver() {
             )
             .setPriority(
                 when {
-                    mode == ReminderAlertMode.SILENT_BANNER -> NotificationCompat.PRIORITY_LOW
-                    mode == ReminderAlertMode.VIBRATE_ONLY -> NotificationCompat.PRIORITY_DEFAULT
+                    mode == ReminderAlertMode.SILENT_BANNER -> NotificationCompat.PRIORITY_DEFAULT
+                    mode == ReminderAlertMode.VIBRATE_ONLY -> NotificationCompat.PRIORITY_HIGH
                     mode == ReminderAlertMode.PERSISTENT_URGENT || priorityEnum == TaskPriority.URGENT -> NotificationCompat.PRIORITY_MAX
                     else -> NotificationCompat.PRIORITY_HIGH
                 }
             )
             .setSilent(mode == ReminderAlertMode.SILENT_BANNER)
             .setAutoCancel(true)
-            .setContentIntent(openAppIntent)
+            .setContentIntent(if (mode != ReminderAlertMode.SILENT_BANNER) alarmPendingIntent else openAppIntent)
             .addAction(0, context.getString(R.string.action_snooze_15), snoozeIntent)
             .addAction(0, context.getString(R.string.action_mark_done), doneIntent)
-            .addAction(0, "جزئیات", detailsActionIntent)
+            .addAction(0, context.getString(R.string.action_dismiss), dismissIntent)
 
-        if (mode == ReminderAlertMode.PERSISTENT_URGENT || priorityEnum == TaskPriority.URGENT) {
+        if (mode != ReminderAlertMode.SILENT_BANNER) {
             builder.setCategory(NotificationCompat.CATEGORY_ALARM)
+            builder.setFullScreenIntent(alarmPendingIntent, true)
         } else {
             builder.setCategory(NotificationCompat.CATEGORY_REMINDER)
         }

@@ -8,6 +8,7 @@ import com.example.core.data.prefs.AiProviderId
 import com.example.core.data.prefs.UserPreferences
 import com.example.core.data.repo.ZehnYarRepository
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.first
 
 data class RoutedAiResponse(
     val result: AiProviderResult.Success,
@@ -70,6 +71,10 @@ class AiProviderRouter(
         val recentNotes = repo.searchNotes("")
         val memoryFacts = repo.getTopMemoryFacts()
         val recentChat = repo.getRecentChatMessages(6)
+        val activeReminders = repo.getPendingReminders()
+        val subStepsByTaskId = runCatching {
+            repo.allSubSteps.first().groupBy { it.taskId }
+        }.getOrDefault(emptyMap())
 
         val sysInstr = AssistantPromptBuilder.buildSystemInstruction(prefs)
         val contextPrompt = AssistantPromptBuilder.buildContextPrompt(
@@ -78,7 +83,9 @@ class AiProviderRouter(
             activeTasks = activeTasks,
             recentNotes = recentNotes,
             memoryFacts = memoryFacts,
-            recentChat = recentChat
+            recentChat = recentChat,
+            activeReminders = activeReminders,
+            subStepsByTaskId = subStepsByTaskId
         )
 
         val audioProviders = buildList {
@@ -170,12 +177,17 @@ class AiProviderRouter(
 
     suspend fun sendTurn(
         userMessage: String,
-        prefs: UserPreferences
+        prefs: UserPreferences,
+        agentObservations: String? = null
     ): RoutedAiResponse {
         val activeTasks = repo.getActiveTasksOnce()
         val recentNotes = repo.searchNotes("")
         val memoryFacts = repo.getTopMemoryFacts()
         val recentChat = repo.getRecentChatMessages(6)
+        val activeReminders = repo.getPendingReminders()
+        val subStepsByTaskId = runCatching {
+            repo.allSubSteps.first().groupBy { it.taskId }
+        }.getOrDefault(emptyMap())
 
         val sysInstr = AssistantPromptBuilder.buildSystemInstruction(prefs)
         val contextPrompt = AssistantPromptBuilder.buildContextPrompt(
@@ -184,7 +196,10 @@ class AiProviderRouter(
             activeTasks = activeTasks,
             recentNotes = recentNotes,
             memoryFacts = memoryFacts,
-            recentChat = recentChat
+            recentChat = recentChat,
+            activeReminders = activeReminders,
+            subStepsByTaskId = subStepsByTaskId,
+            agentObservations = agentObservations
         )
 
         val isOnline = isNetworkAvailable()

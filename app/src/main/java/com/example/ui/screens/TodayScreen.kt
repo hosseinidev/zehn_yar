@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -39,11 +40,13 @@ import androidx.compose.material.icons.rounded.PriorityHigh
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Upcoming
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -61,6 +64,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -96,9 +100,14 @@ fun TodayScreen(
     onSelectEnergy: (EnergyLevel) -> Unit,
     onRegeneratePlan: () -> Unit,
     onTogglePlanSlot: (DailyPlanSlotEntity) -> Unit,
+    onShiftPlanSlot: (DailyPlanSlotEntity, Int) -> Unit = { _, _ -> },
+    onMoveSlotToTomorrow: (DailyPlanSlotEntity) -> Unit = {},
     onToggleTaskDone: (TaskEntity) -> Unit,
     onPostponeOverdue: () -> Unit,
     onLogFocusMinutes: (String, Int) -> Unit,
+    onRequestNotificationPermission: () -> Unit = {},
+    onOpenExactAlarmSettings: () -> Unit = {},
+    onOpenFullScreenIntentSettings: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val prefs = uiState.prefs
@@ -137,6 +146,17 @@ fun TodayScreen(
     val nextSubSteps = nextActionTask?.let { uiState.subStepsByTask[it.id].orEmpty() }.orEmpty()
     val nextStepText = nextSubSteps.firstOrNull { !it.isDone }?.title
         ?: nextActionTask?.nextStepHint?.takeIf { it.isNotBlank() }
+    val tasksById = remember(uiState.tasks) { uiState.tasks.associateBy { it.id } }
+    val nowMinutesOfDay = remember(nowUtc, prefs.timeZoneId) {
+        val (h, m) = JalaliCalendar.getLocalTimeParts(nowUtc, prefs.timeZoneId)
+        h * 60 + m
+    }
+    val nonBreakSlots = remember(uiState.todayPlanSlots) {
+        uiState.todayPlanSlots.filter { it.slotType != "BREAK" }
+    }
+    val completedSlotsCount = remember(nonBreakSlots) {
+        nonBreakSlots.count { it.isCompleted }
+    }
 
     var focusTimerTaskTitle by remember { mutableStateOf<String?>(null) }
 
@@ -188,10 +208,11 @@ fun TodayScreen(
                     .padding(18.dp)
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    Row(
+                    FlowRow(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        itemVerticalAlignment = Alignment.CenterVertically
                     ) {
                         Surface(
                             color = Color.White.copy(alpha = 0.18f),
@@ -204,6 +225,8 @@ fun TodayScreen(
                                 style = MaterialTheme.typography.labelLarge,
                                 color = Color.White,
                                 fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                             )
                         }
@@ -259,6 +282,81 @@ fun TodayScreen(
                             value = prefs.currentEnergyLevel.labelFa,
                             modifier = Modifier.weight(1f)
                         )
+                    }
+                }
+            }
+        }
+
+        // 1.5 Lockscreen / Exact Alarm Readiness Banner
+        if (uiState.reminders.any { it.isActive } && !uiState.reminderCapabilities.isFullyReadyForLockScreen) {
+            val caps = uiState.reminderCapabilities
+            item(key = "lockscreen_capability_warning") {
+                LiquidGlassCard(
+                    accentColor = MaterialTheme.colorScheme.error,
+                    elevated = true,
+                    shape = RoundedCornerShape(20.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = 860.dp)
+                        .testTag("lockscreen_capability_warning_card")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                Icons.Rounded.WarningAmber,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error
+                            )
+                            Text(
+                                text = "برای زنگ خوردن یادآورها روی صفحه خاموش و قفل:",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            if (!caps.postNotificationsGranted) {
+                                OutlinedButton(
+                                    onClick = onRequestNotificationPermission,
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("fix_notification_permission_button")
+                                ) {
+                                    Text("فعال‌سازی مجوز اعلان")
+                                }
+                            }
+                            if (!caps.exactAlarmsAllowed) {
+                                OutlinedButton(
+                                    onClick = onOpenExactAlarmSettings,
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("fix_exact_alarm_button")
+                                ) {
+                                    Text("اجازه آلارم دقیق")
+                                }
+                            }
+                            if (!caps.fullScreenIntentAllowed) {
+                                OutlinedButton(
+                                    onClick = onOpenFullScreenIntentSettings,
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("fix_fullscreen_intent_button")
+                                ) {
+                                    Text("نمایش روی صفحه قفل")
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -408,27 +506,43 @@ fun TodayScreen(
                         }
                     }
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
                         Button(
                             onClick = onOpenQuickAddNote,
                             shape = RoundedCornerShape(14.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                             modifier = Modifier
                                 .weight(1f)
                                 .heightIn(min = 48.dp)
                                 .testTag("today_quick_add_note_button")
                         ) {
-                            Text("ثبت یادداشت")
+                            Text(
+                                "ثبت یادداشت",
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center
+                            )
                         }
                         OutlinedButton(
                             onClick = onOpenNotes,
                             shape = RoundedCornerShape(14.dp),
                             border = liquidGlassBorder(),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                             modifier = Modifier
                                 .weight(1f)
                                 .heightIn(min = 48.dp)
                                 .testTag("today_open_notes_button")
                         ) {
-                            Text("بخش یادداشت‌ها", color = MaterialTheme.colorScheme.onSurface)
+                            Text(
+                                "بخش یادداشت‌ها",
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center
+                            )
                         }
                     }
                 }
@@ -453,9 +567,10 @@ fun TodayScreen(
                         color = MaterialTheme.colorScheme.onSurface,
                         fontWeight = FontWeight.SemiBold
                     )
-                    Row(
+                    FlowRow(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         EnergyLevel.entries.forEach { level ->
                             val selected = prefs.currentEnergyLevel == level
@@ -464,15 +579,17 @@ fun TodayScreen(
                                 color = MaterialTheme.colorScheme.primary,
                                 onClick = { onSelectEnergy(level) },
                                 modifier = Modifier
-                                    .weight(1f)
+                                    .widthIn(min = 92.dp)
+                                    .heightIn(min = 48.dp)
                                     .testTag("energy_chip_${level.name}")
                             ) {
                                 Text(
                                     text = level.labelFa,
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                    maxLines = 1,
+                                    maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
+                                    textAlign = TextAlign.Center,
                                     modifier = Modifier.align(Alignment.Center)
                                 )
                             }
@@ -562,35 +679,51 @@ fun TodayScreen(
                             )
                         }
 
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
                             Button(
                                 onClick = { focusTimerTaskTitle = nextActionTask.title },
                                 shape = RoundedCornerShape(14.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = MaterialTheme.colorScheme.primary,
                                     contentColor = MaterialTheme.colorScheme.onPrimary
                                 ),
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(48.dp)
+                                    .heightIn(min = 48.dp)
                                     .testTag("start_focus_timer_button")
                             ) {
                                 Icon(Icons.Rounded.PlayArrow, contentDescription = null)
                                 Spacer(Modifier.width(6.dp))
-                                Text("شروع ۵ دقیقه‌ای")
+                                Text(
+                                    "شروع ۵ دقیقه‌ای",
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    textAlign = TextAlign.Center
+                                )
                             }
                             OutlinedButton(
                                 onClick = { onToggleTaskDone(nextActionTask) },
                                 shape = RoundedCornerShape(14.dp),
                                 border = liquidGlassBorder(),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(48.dp)
+                                    .heightIn(min = 48.dp)
                                     .testTag("complete_next_task_button")
                             ) {
                                 Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
                                 Spacer(Modifier.width(6.dp))
-                                Text("انجام شد", color = MaterialTheme.colorScheme.onSurface)
+                                Text(
+                                    "انجام شد",
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    textAlign = TextAlign.Center
+                                )
                             }
                         }
                     }
@@ -687,7 +820,8 @@ fun TodayScreen(
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.weight(1f)
                             ) {
                                 Icon(
                                     if (hasUrgentReminder) Icons.Rounded.PriorityHigh else Icons.Rounded.NotificationsActive,
@@ -698,14 +832,19 @@ fun TodayScreen(
                                     text = "یادآورهای پیش‌رو (${JalaliCalendar.toPersianDigits(upcomingReminders.size.toString())})",
                                     style = MaterialTheme.typography.titleSmall,
                                     color = MaterialTheme.colorScheme.onSurface,
-                                    fontWeight = FontWeight.Bold
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
+                            Spacer(Modifier.width(8.dp))
                             Text(
                                 text = "مدیریت یادآورها",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.primary,
-                                fontWeight = FontWeight.SemiBold
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                         sortedUpcoming.take(3).forEach { rem ->
@@ -734,7 +873,9 @@ fun TodayScreen(
                                             prefs.usePersianDigits
                                         ),
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = if (isUrg) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+                                        color = if (isUrg) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
                             }
@@ -744,7 +885,7 @@ fun TodayScreen(
             }
         }
 
-        // 7. Adaptive Daily Plan Header & Timeline
+        // 7. Adaptive Daily Plan Header & Dynamic Live Timeline
         item(key = "plan_header") {
             Row(
                 modifier = Modifier
@@ -758,7 +899,10 @@ fun TodayScreen(
                     text = "برنامه تطبیقی امروز",
                     style = MaterialTheme.typography.titleLarge,
                     color = MaterialTheme.colorScheme.onBackground,
-                    fontWeight = FontWeight.Bold
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
                 )
                 TextButton(
                     onClick = onRegeneratePlan,
@@ -807,11 +951,68 @@ fun TodayScreen(
                 }
             }
         } else {
+            item(key = "plan_progress_summary") {
+                val totalNonBreak = nonBreakSlots.size.coerceAtLeast(1)
+                val progressFraction = (completedSlotsCount.toFloat() / totalNonBreak.toFloat()).coerceIn(0f, 1f)
+                LiquidGlassCard(
+                    shape = RoundedCornerShape(18.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = 860.dp)
+                        .testTag("today_plan_progress_card")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "پیشرفت زنده امروز (${prefs.currentEnergyLevel.labelFa})",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                text = "${JalaliCalendar.toPersianDigits(completedSlotsCount.toString())} از ${JalaliCalendar.toPersianDigits(nonBreakSlots.size.toString())}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        LinearProgressIndicator(
+                            progress = { progressFraction },
+                            trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(8.dp)
+                                .clip(RoundedCornerShape(50))
+                        )
+                    }
+                }
+            }
+
             items(uiState.todayPlanSlots, key = { it.id }, contentType = { "plan_slot" }) { slot ->
+                val linkedTask = slot.taskId?.let { tasksById[it] }
+                val isBreak = slot.slotType == "BREAK"
+                val isNow = !isBreak && !slot.isCompleted &&
+                    nowMinutesOfDay in slot.startMinuteOfDay until (slot.startMinuteOfDay + slot.durationMinutes)
                 DailyPlanSlotCard(
                     slot = slot,
+                    isNow = isNow,
+                    hasLinkedTask = linkedTask != null,
                     usePersianDigits = prefs.usePersianDigits,
-                    onToggle = { onTogglePlanSlot(slot) }
+                    onToggle = { onTogglePlanSlot(slot) },
+                    onStartFocus = { focusTimerTaskTitle = slot.title },
+                    onShiftPlus30 = { onShiftPlanSlot(slot, 30) },
+                    onMoveToTomorrow = { onMoveSlotToTomorrow(slot) },
+                    onEditTask = { linkedTask?.let(onEditTask) }
                 )
             }
         }
@@ -866,22 +1067,33 @@ private fun HeroPillStat(
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
                 color = Color.White,
-                maxLines = 1
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelSmall,
-                color = Color.White.copy(alpha = 0.90f)
+                color = Color.White.copy(alpha = 0.90f),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center
             )
         }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun DailyPlanSlotCard(
     slot: DailyPlanSlotEntity,
+    isNow: Boolean,
+    hasLinkedTask: Boolean,
     usePersianDigits: Boolean,
-    onToggle: () -> Unit
+    onToggle: () -> Unit,
+    onStartFocus: () -> Unit,
+    onShiftPlus30: () -> Unit,
+    onMoveToTomorrow: () -> Unit,
+    onEditTask: () -> Unit
 ) {
     val isBreak = slot.slotType == "BREAK"
     val isFixed = slot.slotType == "FIXED_EVENT"
@@ -890,69 +1102,173 @@ private fun DailyPlanSlotCard(
 
     LiquidGlassCard(
         onClick = { if (!isBreak) onToggle() },
-        accentColor = if (slot.isCompleted) MaterialTheme.colorScheme.secondary else null,
+        elevated = isNow,
+        accentColor = when {
+            isNow -> MaterialTheme.colorScheme.primary
+            slot.isCompleted -> MaterialTheme.colorScheme.secondary
+            else -> null
+        },
         shape = RoundedCornerShape(20.dp),
         modifier = Modifier
             .fillMaxWidth()
             .widthIn(max = 860.dp)
+            .testTag("plan_slot_card_${slot.id}")
     ) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(14.dp),
-            verticalAlignment = Alignment.CenterVertically
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Surface(
-                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.60f),
-                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.width(68.dp)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier.padding(vertical = 8.dp, horizontal = 4.dp)
+                Surface(
+                    color = if (isNow) {
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)
+                    } else {
+                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.60f)
+                    },
+                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.widthIn(min = 68.dp)
                 ) {
-                    Text(
-                        text = timeLabel,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = "$durLabel د",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.padding(vertical = 8.dp, horizontal = 8.dp)
+                    ) {
+                        Text(
+                            text = timeLabel,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                        Text(
+                            text = "$durLabel د",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f),
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = slot.title,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            fontWeight = FontWeight.SemiBold,
+                            textDecoration = if (slot.isCompleted) TextDecoration.LineThrough else TextDecoration.None,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        if (isNow) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary,
+                                shape = RoundedCornerShape(50)
+                            ) {
+                                Text(
+                                    text = "هم‌اکنون",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                    }
+                    if (slot.reasonFa.isNotBlank()) {
+                        Text(
+                            text = slot.reasonFa,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                Spacer(Modifier.width(6.dp))
+                IconButton(
+                    onClick = { if (!isBreak) onToggle() },
+                    enabled = !isBreak,
+                    modifier = Modifier.size(48.dp)
+                ) {
+                    Icon(
+                        imageVector = when {
+                            isBreak -> Icons.Rounded.Coffee
+                            isFixed && !slot.isCompleted -> Icons.Rounded.Lock
+                            slot.isCompleted -> Icons.Rounded.CheckCircle
+                            else -> Icons.Rounded.Schedule
+                        },
+                        contentDescription = if (slot.isCompleted) "انجام‌شده" else "تغییر وضعیت",
+                        tint = when {
+                            slot.isCompleted -> MaterialTheme.colorScheme.secondary
+                            isNow -> MaterialTheme.colorScheme.primary
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                        }
                     )
                 }
             }
-            Spacer(Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = slot.title,
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    fontWeight = FontWeight.SemiBold,
-                    textDecoration = if (slot.isCompleted) TextDecoration.LineThrough else TextDecoration.None
-                )
-                if (slot.reasonFa.isNotBlank()) {
-                    Text(
-                        text = slot.reasonFa,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+
+            if (!isBreak && !slot.isCompleted) {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = onStartFocus,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                        modifier = Modifier
+                            .heightIn(min = 42.dp)
+                            .testTag("slot_focus_${slot.id}")
+                    ) {
+                        Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("تمرکز ۵د", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    if (!isFixed) {
+                        OutlinedButton(
+                            onClick = onShiftPlus30,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = Modifier
+                                .heightIn(min = 42.dp)
+                                .testTag("shift_slot_${slot.id}")
+                        ) {
+                            Icon(Icons.Rounded.Schedule, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("+۳۰ دقیقه", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        if (hasLinkedTask) {
+                            OutlinedButton(
+                                onClick = onMoveToTomorrow,
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                modifier = Modifier
+                                    .heightIn(min = 42.dp)
+                                    .testTag("postpone_slot_${slot.id}")
+                            ) {
+                                Icon(Icons.Rounded.Upcoming, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("فردا", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                    if (hasLinkedTask) {
+                        TextButton(
+                            onClick = onEditTask,
+                            modifier = Modifier.heightIn(min = 42.dp)
+                        ) {
+                            Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("ویرایش", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
                 }
             }
-            Spacer(Modifier.width(8.dp))
-            Icon(
-                imageVector = when {
-                    isBreak -> Icons.Rounded.Coffee
-                    isFixed -> Icons.Rounded.Lock
-                    slot.isCompleted -> Icons.Rounded.CheckCircle
-                    else -> Icons.Rounded.Schedule
-                },
-                contentDescription = null,
-                tint = if (slot.isCompleted) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant
-            )
         }
     }
 }

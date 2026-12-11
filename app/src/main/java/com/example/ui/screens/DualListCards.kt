@@ -10,9 +10,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -57,7 +59,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.core.data.db.CustomTaskListEntity
 import com.example.core.data.db.RecurrenceRule
@@ -268,7 +272,13 @@ fun TaskExpandableCard(
                                 FilterChip(
                                     selected = task.listType == l.listKey,
                                     onClick = { if (task.listType != l.listKey) onMoveToList(l.listKey) },
-                                    label = { Text(l.title.take(16)) }
+                                    label = {
+                                        Text(
+                                            text = l.title,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
                                 )
                             }
                         }
@@ -331,26 +341,56 @@ fun TaskExpandableCard(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        OutlinedButton(onClick = onBreakDownAi, modifier = Modifier.weight(1f)) {
+                        OutlinedButton(
+                            onClick = onBreakDownAi,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                        ) {
                             Icon(Icons.Rounded.AutoFixHigh, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("خرد کردن با AI", style = MaterialTheme.typography.labelMedium)
+                            Text(
+                                "خرد کردن با AI",
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center
+                            )
                         }
-                        OutlinedButton(onClick = onEditTask, modifier = Modifier.weight(1f)) {
+                        OutlinedButton(
+                            onClick = onEditTask,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                        ) {
                             Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("ویرایش کامل", style = MaterialTheme.typography.labelMedium)
+                            Text(
+                                "ویرایش کامل",
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center
+                            )
                         }
                     }
 
-                    Row(
+                    FlowRow(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        TextButton(onClick = onPostpone) { Text("انتقال به فردا") }
+                        TextButton(
+                            onClick = onPostpone,
+                            modifier = Modifier.heightIn(min = 48.dp)
+                        ) { Text("انتقال به فردا") }
                         TextButton(
                             onClick = onDelete,
-                            modifier = Modifier.testTag("delete_task_${task.id}")
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("delete_task_${task.id}")
                         ) {
                             Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
@@ -534,12 +574,16 @@ fun ReminderGlassCard(
                 }
             }
 
-            Row(
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                itemVerticalAlignment = Alignment.CenterVertically
             ) {
-                TextButton(onClick = onToggleActive) {
+                TextButton(
+                    onClick = onToggleActive,
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
                     Icon(
                         if (reminder.isActive) Icons.Rounded.Alarm else Icons.Rounded.NotificationsActive,
                         contentDescription = null,

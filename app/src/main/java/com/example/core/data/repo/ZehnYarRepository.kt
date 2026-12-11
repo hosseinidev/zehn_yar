@@ -213,6 +213,10 @@ class ZehnYarRepository(
         }
     }
 
+    suspend fun updatePlanSlot(slot: DailyPlanSlotEntity) {
+        planDao.updateSlot(slot)
+    }
+
     suspend fun togglePlanSlotCompleted(slot: DailyPlanSlotEntity): TaskCompletionOutcome? {
         val updated = slot.copy(isCompleted = !slot.isCompleted)
         planDao.updateSlot(updated)

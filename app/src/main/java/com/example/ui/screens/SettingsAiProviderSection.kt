@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -271,8 +272,10 @@ fun LazyListScope.settingsAiProvidersSection(
                         "OpenRouter (همه مدل‌ها + انتخاب دلخواه)",
                         style = MaterialTheme.typography.titleSmall,
                         color = MaterialTheme.colorScheme.onSurface,
-                        fontWeight = FontWeight.SemiBold
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f)
                     )
+                    Spacer(Modifier.width(8.dp))
                     Switch(checked = openRouterEnabled, onCheckedChange = onOpenRouterEnabledChange)
                 }
                 OutlinedTextField(
@@ -292,10 +295,11 @@ fun LazyListScope.settingsAiProvidersSection(
                         .fillMaxWidth()
                         .testTag("openrouter_custom_model_input")
                 )
-                Row(
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically
                 ) {
                     OutlinedButton(
                         onClick = {
@@ -314,7 +318,7 @@ fun LazyListScope.settingsAiProvidersSection(
                             }
                         },
                         modifier = Modifier
-                            .weight(1f)
+                            .heightIn(min = 48.dp)
                             .testTag("fetch_openrouter_models_button")
                     ) {
                         if (openRouterLoading) {
@@ -386,8 +390,10 @@ fun LazyListScope.settingsAiProvidersSection(
                         "NVIDIA NIM API",
                         style = MaterialTheme.typography.titleSmall,
                         color = MaterialTheme.colorScheme.onSurface,
-                        fontWeight = FontWeight.SemiBold
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f)
                     )
+                    Spacer(Modifier.width(8.dp))
                     Switch(checked = nvidiaEnabled, onCheckedChange = onNvidiaEnabledChange)
                 }
                 OutlinedTextField(
@@ -454,8 +460,10 @@ fun LazyListScope.settingsAiProvidersSection(
                         "سرور محلی (Ollama / llama.cpp)",
                         style = MaterialTheme.typography.titleSmall,
                         color = MaterialTheme.colorScheme.onSurface,
-                        fontWeight = FontWeight.SemiBold
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f)
                     )
+                    Spacer(Modifier.width(8.dp))
                     Switch(checked = ollamaEnabled, onCheckedChange = onOllamaEnabledChange)
                 }
                 OutlinedTextField(
@@ -521,8 +529,10 @@ fun LazyListScope.settingsAiProvidersSection(
                         "جمینای داخلی اپ (پشتیبان اختیاری)",
                         style = MaterialTheme.typography.titleSmall,
                         color = MaterialTheme.colorScheme.onSurface,
-                        fontWeight = FontWeight.SemiBold
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f)
                     )
+                    Spacer(Modifier.width(8.dp))
                     Switch(checked = firebaseEnabled, onCheckedChange = onFirebaseEnabledChange)
                 }
                 OutlinedTextField(
@@ -546,7 +556,7 @@ fun LazyListScope.settingsAiProvidersSection(
                     onClick = onSaveAiClick,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(48.dp)
+                        .heightIn(min = 48.dp)
                         .testTag("save_ai_settings_button")
                 ) {
                     Text("ذخیره تنظیمات هوش مصنوعی")

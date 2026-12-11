@@ -55,6 +55,7 @@ class FirebaseAiProvider : AiProvider {
                     "create_task",
                     "create_reminder",
                     "create_note",
+                    "expand_task",
                     "complete_task",
                     "update_task",
                     "delete_task",
@@ -67,14 +68,14 @@ class FirebaseAiProvider : AiProvider {
                 ),
                 description = "Tool identifier to execute"
             ),
-            "title" to Schema.string(description = "Short Persian title", nullable = true),
-            "description" to Schema.string(description = "Extra details", nullable = true),
+            "title" to Schema.string(description = "Concise 3-7 word Persian action title (never copy whole long sentence)", nullable = true),
+            "description" to Schema.string(description = "Full nuances, conditions, people, locations, and details from user prompt", nullable = true),
             "listType" to Schema.string(description = "PRIMARY_FOCUS or BACKLOG_LIFE", nullable = true),
             "priority" to Schema.string(description = "URGENT, HIGH, MEDIUM, or LOW", nullable = true),
             "dayOffset" to Schema.integer(description = "Days from today: 0=today, 1=tomorrow", nullable = true),
-            "hour24" to Schema.integer(description = "24-hour clock hour 0..23", nullable = true),
-            "minute" to Schema.integer(description = "Minute 0..59", nullable = true),
-            "estimatedMinutes" to Schema.integer(description = "Estimated duration in minutes if explicitly known", nullable = true),
+            "hour24" to Schema.integer(description = "24-hour clock hour 0..23 if explicitly stated", nullable = true),
+            "minute" to Schema.integer(description = "Minute 0..59 if explicitly stated", nullable = true),
+            "estimatedMinutes" to Schema.integer(description = "Estimated duration in minutes if explicitly stated", nullable = true),
             "isFixedEvent" to Schema.boolean(description = "True for fixed appointments/classes/meetings", nullable = true),
             "category" to Schema.string(description = "Persian category name", nullable = true),
             "nextStepHint" to Schema.string(description = "Tiny first actionable step in Persian", nullable = true),
@@ -83,12 +84,15 @@ class FirebaseAiProvider : AiProvider {
             "noteContent" to Schema.string(description = "Content for note", nullable = true),
             "memoryKey" to Schema.string(description = "Key for memory fact", nullable = true),
             "memoryValue" to Schema.string(description = "Value for memory fact", nullable = true),
-            "subSteps" to Schema.array(items = Schema.string(), description = "Optional micro-steps", nullable = true)
+            "subSteps" to Schema.array(items = Schema.string(), description = "2-4 practical micro-steps for complex tasks", nullable = true),
+            "recurrenceRule" to Schema.string(description = "NONE, DAILY, WEEKLY, MONTHLY, CUSTOM_HOURS, CUSTOM_DAYS, CUSTOM_WEEKS", nullable = true),
+            "recurrenceInterval" to Schema.integer(description = "Interval count for recurrence rule (>=1)", nullable = true)
         ),
         optionalProperties = listOf(
             "title", "description", "listType", "priority", "dayOffset", "hour24", "minute",
             "estimatedMinutes", "isFixedEvent", "category", "nextStepHint", "targetTaskId",
-            "searchQuery", "noteContent", "memoryKey", "memoryValue", "subSteps"
+            "searchQuery", "noteContent", "memoryKey", "memoryValue", "subSteps",
+            "recurrenceRule", "recurrenceInterval"
         )
     )
 
@@ -167,7 +171,7 @@ class FirebaseAiProvider : AiProvider {
         val primaryModel = if (chosenPrimary == "gemini-3.5-flash-lite") {
             buildModel("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL, request.systemInstruction)
         } else {
-            buildModel("gemini-4-hydrogen", ThinkingLevel.MINIMAL, request.systemInstruction)
+            buildModel("gemini-4-hydrogen", ThinkingLevel.LOW, request.systemInstruction)
         }
         val fallbackModel = buildModel("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL, request.systemInstruction)
 
@@ -266,7 +270,7 @@ class FirebaseAiProvider : AiProvider {
         val primaryModel = if (chosenPrimary == "gemini-3.5-flash-lite") {
             buildModel("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL, request.systemInstruction, voiceResponseSchema)
         } else {
-            buildModel("gemini-4-hydrogen", ThinkingLevel.MINIMAL, request.systemInstruction, voiceResponseSchema)
+            buildModel("gemini-4-hydrogen", ThinkingLevel.LOW, request.systemInstruction, voiceResponseSchema)
         }
         val fallbackModel = buildModel(
             "gemini-3.5-flash-lite",
@@ -457,7 +461,9 @@ object AiJsonParser {
                         noteContent = c.optNullableString("noteContent"),
                         memoryKey = c.optNullableString("memoryKey"),
                         memoryValue = c.optNullableString("memoryValue"),
-                        subSteps = subs
+                        subSteps = subs,
+                        recurrenceRule = c.optNullableString("recurrenceRule"),
+                        recurrenceInterval = c.optNullableInt("recurrenceInterval")
                     )
                 )
             }
@@ -474,8 +480,50 @@ object AiJsonParser {
         val trimmed = raw.trim()
         if (trimmed.startsWith("{") && trimmed.endsWith("}")) return trimmed
         val start = trimmed.indexOf('{')
+        if (start < 0) return trimmed
         val end = trimmed.lastIndexOf('}')
-        return if (start >= 0 && end > start) trimmed.substring(start, end + 1) else trimmed
+        if (end > start) {
+            val slice = trimmed.substring(start, end + 1)
+            val valid = runCatching { JSONObject(slice) }.isSuccess
+            if (valid) return slice
+        }
+        // Recover partial JSON when truncated mid-output (e.g. MAX_TOKENS)
+        return repairTruncatedJson(trimmed.substring(start))
+    }
+
+    private fun repairTruncatedJson(fragment: String): String {
+        val sb = StringBuilder(fragment.trimEnd())
+        var inString = false
+        var escaped = false
+        val stack = ArrayDeque<Char>()
+        for (ch in sb) {
+            if (escaped) {
+                escaped = false
+                continue
+            }
+            if (ch == '\\' && inString) {
+                escaped = true
+                continue
+            }
+            if (ch == '"') {
+                inString = !inString
+                continue
+            }
+            if (!inString) {
+                when (ch) {
+                    '{', '[' -> stack.addLast(ch)
+                    '}' -> if (stack.lastOrNull() == '{') stack.removeLast()
+                    ']' -> if (stack.lastOrNull() == '[') stack.removeLast()
+                }
+            }
+        }
+        if (inString) sb.append('"')
+        val cleanStr = sb.toString().trimEnd().trimEnd(',', ':')
+        val out = StringBuilder(cleanStr)
+        while (stack.isNotEmpty()) {
+            out.append(if (stack.removeLast() == '{') '}' else ']')
+        }
+        return out.toString()
     }
 
     private fun JSONObject.optNullableString(key: String): String? {
