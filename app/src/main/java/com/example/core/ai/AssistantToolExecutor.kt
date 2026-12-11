@@ -89,6 +89,7 @@ class AssistantToolExecutor(
                             isFixedEvent = call.isFixedEvent == true && scheduledUtc != null,
                             category = call.category?.ifBlank { "عمومی" } ?: "عمومی",
                             nextStepHint = call.nextStepHint.orEmpty(),
+                            scheduledTimeZoneId = if (scheduledUtc != null) prefs.timeZoneId else "",
                             energyRequired = if (priority == TaskPriority.LOW) EnergyLevel.LOW.name else EnergyLevel.MEDIUM.name
                         )
                     )
@@ -110,6 +111,10 @@ class AssistantToolExecutor(
                                 message = call.nextStepHint?.takeIf { it.isNotBlank() }
                                     ?: prefs.customReminderMessage.ifBlank { "زمان انجام «$title» رسیده است." },
                                 triggerAtUtc = reminderTriggerUtc,
+                                priority = priority.name,
+                                alertMode = prefs.reminderAlertMode.name,
+                                offsetMinutesBeforeTask = prefs.reminderLeadMinutes.coerceIn(0, 120),
+                                scheduledTimeZoneId = prefs.timeZoneId,
                                 isImportant = priority == TaskPriority.URGENT || priority == TaskPriority.HIGH
                             )
                         )
@@ -149,6 +154,7 @@ class AssistantToolExecutor(
                                     isFixedEvent = call.hour24 != null,
                                     category = call.category?.ifBlank { "یادآوری" } ?: "یادآوری",
                                     nextStepHint = call.nextStepHint.orEmpty(),
+                                    scheduledTimeZoneId = if (hasExplicitTimeOrDay) prefs.timeZoneId else "",
                                     energyRequired = EnergyLevel.MEDIUM.name
                                 )
                             )
@@ -164,6 +170,9 @@ class AssistantToolExecutor(
                             message = call.description?.takeIf { it.isNotBlank() }
                                 ?: prefs.customReminderMessage.ifBlank { "زمان انجام «$title» رسیده است." },
                             triggerAtUtc = triggerUtc,
+                            priority = TaskPriority.HIGH.name,
+                            alertMode = prefs.reminderAlertMode.name,
+                            scheduledTimeZoneId = prefs.timeZoneId,
                             isImportant = true
                         )
                     )
@@ -204,7 +213,14 @@ class AssistantToolExecutor(
                 "complete_task" -> {
                     val target = resolveTask(call, existingActive)
                     if (target != null) {
-                        repo.completeTaskById(target.id)
+                        val outcome = repo.completeTaskByIdDetailed(target.id)
+                        outcome?.canceledReminderIds?.forEach { reminderScheduler.cancelReminder(it) }
+                        outcome?.createdReminders?.forEach { nextRem ->
+                            val mode = runCatching {
+                                com.example.core.data.prefs.ReminderAlertMode.valueOf(nextRem.alertMode)
+                            }.getOrDefault(prefs.reminderAlertMode)
+                            reminderScheduler.scheduleReminder(nextRem, mode)
+                        }
                         executed.add("آفرین! تسک «${target.title}» تکمیل شد")
                     } else {
                         findings.add("تسک مورد نظر برای تکمیل پیدا نشد.")
@@ -224,10 +240,29 @@ class AssistantToolExecutor(
                         repo.updateTask(
                             target.copy(
                                 scheduledAtUtc = newSched,
+                                scheduledTimeZoneId = if (newSched != null) prefs.timeZoneId else target.scheduledTimeZoneId,
                                 priority = newPriority,
                                 listType = newList
                             )
                         )
+                        if (newSched != null && newSched != target.scheduledAtUtc) {
+                            repo.getRemindersForTask(target.id).forEach { rem ->
+                                val offsetMs = (rem.offsetMinutesBeforeTask ?: 0).coerceAtLeast(0) * 60_000L
+                                val nextTrigger = newSched - offsetMs
+                                val updatedRem = rem.copy(
+                                    triggerAtUtc = nextTrigger,
+                                    scheduledTimeZoneId = prefs.timeZoneId,
+                                    isActive = true,
+                                    isFired = false
+                                )
+                                repo.updateReminder(updatedRem)
+                                reminderScheduler.cancelReminder(updatedRem.id)
+                                val mode = runCatching {
+                                    com.example.core.data.prefs.ReminderAlertMode.valueOf(updatedRem.alertMode)
+                                }.getOrDefault(prefs.reminderAlertMode)
+                                reminderScheduler.scheduleReminder(updatedRem, mode)
+                            }
+                        }
                         executed.add("تسک «${target.title}» به‌روزرسانی شد")
                     }
                 }

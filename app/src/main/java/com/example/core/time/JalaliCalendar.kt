@@ -1,6 +1,7 @@
 package com.example.core.time
 
 import java.util.Calendar
+import java.util.Date
 import java.util.TimeZone
 import kotlin.math.abs
 
@@ -51,7 +52,11 @@ data class JalaliDate(
 
 object JalaliCalendar {
     private val PERSIAN_DIGITS = charArrayOf('۰', '۱', '۲', '۳', '۴', '۵', '۶', '۷', '۸', '۹')
-    private val ARABIC_DIGITS = charArrayOf('٠', '١', '٢', '٣', '٤', '٥', '٦', '٧', '٨', '٩')
+
+    fun deviceZoneId(): String = TimeZone.getDefault().id
+
+    fun resolveTimeZone(timeZoneId: String?): TimeZone =
+        if (timeZoneId.isNullOrBlank()) TimeZone.getDefault() else TimeZone.getTimeZone(timeZoneId)
 
     fun toPersianDigits(input: String): String {
         val sb = StringBuilder(input.length)
@@ -68,17 +73,17 @@ object JalaliCalendar {
     fun toEnglishDigits(input: String): String {
         val sb = StringBuilder(input.length)
         for (ch in input) {
-            when {
-                ch in '۰'..'۹' -> sb.append(('0' + (ch - '۰')))
-                ch in '٠'..'٩' -> sb.append(('0' + (ch - '٠')))
+            when (ch) {
+                in '۰'..'۹' -> sb.append(('0' + (ch - '۰')))
+                in '٠'..'٩' -> sb.append(('0' + (ch - '٠')))
                 else -> sb.append(ch)
             }
         }
         return sb.toString()
     }
 
-    fun fromUtcMillis(utcMillis: Long, timeZoneId: String = "Asia/Tehran"): JalaliDate {
-        val tz = TimeZone.getTimeZone(timeZoneId)
+    fun fromUtcMillis(utcMillis: Long, timeZoneId: String = deviceZoneId()): JalaliDate {
+        val tz = resolveTimeZone(timeZoneId)
         val cal = Calendar.getInstance(tz).apply { timeInMillis = utcMillis }
         val gy = cal.get(Calendar.YEAR)
         val gm = cal.get(Calendar.MONTH) + 1
@@ -88,8 +93,46 @@ object JalaliCalendar {
         return JalaliDate(jy, jm, jd, dow)
     }
 
-    fun startOfDayUtcMillis(utcMillis: Long, timeZoneId: String = "Asia/Tehran"): Long {
-        val tz = TimeZone.getTimeZone(timeZoneId)
+    fun getLocalTimeParts(utcMillis: Long, timeZoneId: String = deviceZoneId()): Pair<Int, Int> {
+        val tz = resolveTimeZone(timeZoneId)
+        val cal = Calendar.getInstance(tz).apply { timeInMillis = utcMillis }
+        return cal.get(Calendar.HOUR_OF_DAY) to cal.get(Calendar.MINUTE)
+    }
+
+    fun getJalaliMonthDays(jy: Int, jm: Int): Int {
+        if (jm <= 6) return 31
+        if (jm <= 11) return 30
+        val nextYearDayOne = jalaliToGregorian(jy + 1, 1, 1)
+        val esfand30 = jalaliToGregorian(jy, 12, 30)
+        return if (esfand30 == nextYearDayOne) 29 else 30
+    }
+
+    /**
+     * 0 = Saturday, 1 = Sunday, ..., 6 = Friday (for standard Iranian Jalali calendar grid).
+     */
+    fun jalaliDayOfWeekIndex(calendarDow: Int): Int = when (calendarDow) {
+        Calendar.SATURDAY -> 0
+        Calendar.SUNDAY -> 1
+        Calendar.MONDAY -> 2
+        Calendar.TUESDAY -> 3
+        Calendar.WEDNESDAY -> 4
+        Calendar.THURSDAY -> 5
+        Calendar.FRIDAY -> 6
+        else -> 0
+    }
+
+    fun getJalaliMonthFirstDayIndex(
+        jy: Int,
+        jm: Int,
+        timeZoneId: String = deviceZoneId()
+    ): Int {
+        val utc = jalaliDateToUtcMillis(jy, jm, 1, 12, 0, timeZoneId)
+        val cal = Calendar.getInstance(resolveTimeZone(timeZoneId)).apply { timeInMillis = utc }
+        return jalaliDayOfWeekIndex(cal.get(Calendar.DAY_OF_WEEK))
+    }
+
+    fun startOfDayUtcMillis(utcMillis: Long, timeZoneId: String = deviceZoneId()): Long {
+        val tz = resolveTimeZone(timeZoneId)
         val cal = Calendar.getInstance(tz).apply {
             timeInMillis = utcMillis
             set(Calendar.HOUR_OF_DAY, 0)
@@ -100,8 +143,8 @@ object JalaliCalendar {
         return cal.timeInMillis
     }
 
-    fun endOfDayUtcMillis(utcMillis: Long, timeZoneId: String = "Asia/Tehran"): Long {
-        val tz = TimeZone.getTimeZone(timeZoneId)
+    fun endOfDayUtcMillis(utcMillis: Long, timeZoneId: String = deviceZoneId()): Long {
+        val tz = resolveTimeZone(timeZoneId)
         val cal = Calendar.getInstance(tz).apply {
             timeInMillis = utcMillis
             set(Calendar.HOUR_OF_DAY, 23)
@@ -117,9 +160,9 @@ object JalaliCalendar {
         dayOffset: Int,
         hour24: Int,
         minute: Int,
-        timeZoneId: String = "Asia/Tehran"
+        timeZoneId: String = deviceZoneId()
     ): Long {
-        val tz = TimeZone.getTimeZone(timeZoneId)
+        val tz = resolveTimeZone(timeZoneId)
         val cal = Calendar.getInstance(tz).apply {
             timeInMillis = baseUtcMillis
             add(Calendar.DAY_OF_YEAR, dayOffset)
@@ -131,8 +174,105 @@ object JalaliCalendar {
         return cal.timeInMillis
     }
 
-    fun formatTime24h(utcMillis: Long, timeZoneId: String = "Asia/Tehran", usePersianDigits: Boolean = true): String {
-        val tz = TimeZone.getTimeZone(timeZoneId)
+    /**
+     * DST-safe and Jalali-month-aware recurrence advancement preserving local wall-clock time.
+     */
+    fun addRecurrenceUtc(
+        baseUtcMillis: Long,
+        ruleName: String,
+        interval: Int = 1,
+        timeZoneId: String = deviceZoneId()
+    ): Long {
+        val safeInterval = interval.coerceAtLeast(1)
+        val tz = resolveTimeZone(timeZoneId)
+        val cal = Calendar.getInstance(tz).apply { timeInMillis = baseUtcMillis }
+        val hour = cal.get(Calendar.HOUR_OF_DAY)
+        val minute = cal.get(Calendar.MINUTE)
+
+        return when (ruleName) {
+            "DAILY", "CUSTOM_DAYS" -> {
+                cal.add(Calendar.DAY_OF_YEAR, safeInterval)
+                cal.set(Calendar.HOUR_OF_DAY, hour)
+                cal.set(Calendar.MINUTE, minute)
+                cal.set(Calendar.SECOND, 0)
+                cal.set(Calendar.MILLISECOND, 0)
+                cal.timeInMillis
+            }
+            "WEEKLY", "CUSTOM_WEEKS" -> {
+                cal.add(Calendar.WEEK_OF_YEAR, safeInterval)
+                cal.set(Calendar.HOUR_OF_DAY, hour)
+                cal.set(Calendar.MINUTE, minute)
+                cal.set(Calendar.SECOND, 0)
+                cal.set(Calendar.MILLISECOND, 0)
+                cal.timeInMillis
+            }
+            "MONTHLY" -> {
+                val jDate = fromUtcMillis(baseUtcMillis, timeZoneId)
+                val totalMonths = (jDate.year * 12) + (jDate.month - 1) + safeInterval
+                val nextYear = totalMonths / 12
+                val nextMonth = (totalMonths % 12) + 1
+                val maxDay = getJalaliMonthDays(nextYear, nextMonth)
+                val nextDay = jDate.day.coerceAtMost(maxDay)
+                jalaliDateToUtcMillis(nextYear, nextMonth, nextDay, hour, minute, timeZoneId)
+            }
+            "CUSTOM_HOURS" -> {
+                cal.add(Calendar.HOUR_OF_DAY, safeInterval)
+                cal.set(Calendar.SECOND, 0)
+                cal.set(Calendar.MILLISECOND, 0)
+                cal.timeInMillis
+            }
+            else -> baseUtcMillis
+        }
+    }
+
+    /**
+     * Re-anchors an existing local wall-clock schedule when the device timezone changes so
+     * a 10:00 AM schedule in the old timezone becomes 10:00 AM local time in the new timezone.
+     */
+    fun remapWallClockTime(
+        utcMillis: Long,
+        fromZoneId: String,
+        toZoneId: String
+    ): Long {
+        if (fromZoneId.isBlank() || toZoneId.isBlank() || fromZoneId == toZoneId) return utcMillis
+        val fromCal = Calendar.getInstance(resolveTimeZone(fromZoneId)).apply {
+            timeInMillis = utcMillis
+        }
+        val toCal = Calendar.getInstance(resolveTimeZone(toZoneId)).apply {
+            set(Calendar.YEAR, fromCal.get(Calendar.YEAR))
+            set(Calendar.MONTH, fromCal.get(Calendar.MONTH))
+            set(Calendar.DAY_OF_MONTH, fromCal.get(Calendar.DAY_OF_MONTH))
+            set(Calendar.HOUR_OF_DAY, fromCal.get(Calendar.HOUR_OF_DAY))
+            set(Calendar.MINUTE, fromCal.get(Calendar.MINUTE))
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        return toCal.timeInMillis
+    }
+
+    fun formatZoneSummaryFa(
+        zoneId: String = deviceZoneId(),
+        utcMillis: Long = System.currentTimeMillis(),
+        usePersianDigits: Boolean = true
+    ): String {
+        val tz = resolveTimeZone(zoneId)
+        val offsetMillis = tz.getOffset(utcMillis)
+        val sign = if (offsetMillis >= 0) "+" else "-"
+        val totalMinutes = abs(offsetMillis) / 60_000
+        val hours = totalMinutes / 60
+        val mins = totalMinutes % 60
+        val offsetLabel = "UTC$sign%02d:%02d".format(hours, mins)
+        val dstTag = if (tz.inDaylightTime(Date(utcMillis))) " • ساعت تابستانی (DST)" else ""
+        val raw = "${tz.id} ($offsetLabel)$dstTag"
+        return if (usePersianDigits) toPersianDigits(raw) else raw
+    }
+
+    fun formatTime24h(
+        utcMillis: Long,
+        timeZoneId: String = deviceZoneId(),
+        usePersianDigits: Boolean = true
+    ): String {
+        val tz = resolveTimeZone(timeZoneId)
         val cal = Calendar.getInstance(tz).apply { timeInMillis = utcMillis }
         val h = cal.get(Calendar.HOUR_OF_DAY)
         val m = cal.get(Calendar.MINUTE)
@@ -143,7 +283,7 @@ object JalaliCalendar {
     fun formatRelativeDateTimeFa(
         utcMillis: Long,
         nowUtcMillis: Long = System.currentTimeMillis(),
-        timeZoneId: String = "Asia/Tehran",
+        timeZoneId: String = deviceZoneId(),
         usePersianDigits: Boolean = true
     ): String {
         val targetStart = startOfDayUtcMillis(utcMillis, timeZoneId)
@@ -224,10 +364,10 @@ object JalaliCalendar {
         jd: Int,
         hour24: Int = 9,
         minute: Int = 0,
-        timeZoneId: String = "Asia/Tehran"
+        timeZoneId: String = deviceZoneId()
     ): Long {
         val (gy, gm, gd) = jalaliToGregorian(jy, jm, jd)
-        val tz = TimeZone.getTimeZone(timeZoneId)
+        val tz = resolveTimeZone(timeZoneId)
         val cal = Calendar.getInstance(tz).apply {
             set(Calendar.YEAR, gy)
             set(Calendar.MONTH, gm - 1)
@@ -240,8 +380,12 @@ object JalaliCalendar {
         return cal.timeInMillis
     }
 
-    fun nextWeekdayOffset(targetCalendarDow: Int, nowUtcMillis: Long, timeZoneId: String = "Asia/Tehran"): Int {
-        val tz = TimeZone.getTimeZone(timeZoneId)
+    fun nextWeekdayOffset(
+        targetCalendarDow: Int,
+        nowUtcMillis: Long,
+        timeZoneId: String = deviceZoneId()
+    ): Int {
+        val tz = resolveTimeZone(timeZoneId)
         val cal = Calendar.getInstance(tz).apply { timeInMillis = nowUtcMillis }
         val currentDow = cal.get(Calendar.DAY_OF_WEEK)
         var diff = targetCalendarDow - currentDow

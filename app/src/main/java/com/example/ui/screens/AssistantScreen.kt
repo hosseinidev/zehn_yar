@@ -19,9 +19,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -29,10 +32,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudDownload
-import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Mic
@@ -40,7 +44,6 @@ import androidx.compose.material.icons.rounded.OfflineBolt
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.StopCircle
-import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -80,6 +83,7 @@ import androidx.core.content.ContextCompat
 import com.example.core.data.db.ChatMessageEntity
 import com.example.core.time.JalaliCalendar
 import com.example.ui.MainUiState
+import com.example.ui.theme.LiquidGlassCard
 import com.example.ui.theme.auroraCardBorder
 import com.example.voice.OfflineModelDownloadState
 import com.example.voice.TtsPlaybackState
@@ -169,7 +173,8 @@ fun AssistantScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+            .background(Color.Transparent)
+            .imePadding()
     ) {
         // Aurora Top Header
         Surface(
@@ -277,16 +282,18 @@ fun AssistantScreen(
             state = listState,
             modifier = Modifier
                 .weight(1f)
-                .fillMaxWidth(),
+                .fillMaxWidth()
+                .widthIn(max = 860.dp)
+                .align(Alignment.CenterHorizontally)
+                .testTag("assistant_chat_lazy_column"),
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             if (uiState.chatMessages.isEmpty()) {
                 item {
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        border = auroraCardBorder(),
-                        shape = MaterialTheme.shapes.large
+                    LiquidGlassCard(
+                        shape = MaterialTheme.shapes.large,
+                        modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(
                             modifier = Modifier.padding(18.dp),
@@ -408,13 +415,13 @@ fun AssistantScreen(
                             micPermissionError = null
                             onDismissTtsError()
                         },
-                        modifier = Modifier.size(28.dp)
+                        modifier = Modifier.size(48.dp)
                     ) {
                         Icon(
                             Icons.Rounded.Close,
                             contentDescription = "بستن خطا",
                             tint = MaterialTheme.colorScheme.onErrorContainer,
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(18.dp)
                         )
                     }
                 }
@@ -627,33 +634,42 @@ private fun ChatBubble(
     val isThisLoading = ttsState is TtsPlaybackState.Loading && ttsState.messageId == message.id
     val isThisSpeaking = ttsState is TtsPlaybackState.Speaking && ttsState.messageId == message.id
 
+    val bubbleShape = RoundedCornerShape(
+        topStart = 20.dp,
+        topEnd = 20.dp,
+        bottomStart = if (isUser) 20.dp else 6.dp,
+        bottomEnd = if (isUser) 6.dp else 20.dp
+    )
+
     Column(
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = if (isUser) Alignment.End else Alignment.Start
     ) {
-        Card(
-            colors = CardDefaults.cardColors(
-                containerColor = if (isUser) {
-                    MaterialTheme.colorScheme.primary
-                } else {
-                    MaterialTheme.colorScheme.surface
+        if (isUser) {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primary),
+                shape = bubbleShape,
+                modifier = Modifier.fillMaxWidth(0.90f)
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = message.text,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onPrimary
+                    )
                 }
-            ),
-            border = if (isUser) null else auroraCardBorder(),
-            shape = RoundedCornerShape(
-                topStart = 20.dp,
-                topEnd = 20.dp,
-                bottomStart = if (isUser) 20.dp else 6.dp,
-                bottomEnd = if (isUser) 6.dp else 20.dp
-            ),
-            modifier = Modifier.fillMaxWidth(0.90f)
-        ) {
-            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = message.text,
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = if (isUser) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
-                )
+            }
+        } else {
+            LiquidGlassCard(
+                shape = bubbleShape,
+                modifier = Modifier.fillMaxWidth(0.90f)
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = message.text,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
 
                 if (!isUser && message.actionSummary.isNotBlank()) {
                     Surface(
@@ -720,7 +736,7 @@ private fun ChatBubble(
                                     }
                                     else -> {
                                         Icon(
-                                            Icons.Rounded.VolumeUp,
+                                            Icons.AutoMirrored.Rounded.VolumeUp,
                                             contentDescription = "پخش صوتی پاسخ",
                                             modifier = Modifier.size(16.dp),
                                             tint = MaterialTheme.colorScheme.primary
@@ -739,6 +755,7 @@ private fun ChatBubble(
             }
         }
     }
+}
 }
 
 @Composable

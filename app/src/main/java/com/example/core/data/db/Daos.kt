@@ -8,6 +8,57 @@ import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
 
 @Dao
+interface CustomListDao {
+    @Query("SELECT * FROM custom_task_lists ORDER BY sortOrder ASC, id ASC")
+    fun observeAllLists(): Flow<List<CustomTaskListEntity>>
+
+    @Query("SELECT * FROM custom_task_lists ORDER BY sortOrder ASC, id ASC")
+    suspend fun getAllListsOnce(): List<CustomTaskListEntity>
+
+    @Query("SELECT * FROM custom_task_lists WHERE listKey = :listKey LIMIT 1")
+    suspend fun getListByKey(listKey: String): CustomTaskListEntity?
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertList(list: CustomTaskListEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertLists(lists: List<CustomTaskListEntity>)
+
+    @Update
+    suspend fun updateList(list: CustomTaskListEntity)
+
+    @Update
+    suspend fun updateLists(lists: List<CustomTaskListEntity>)
+
+    @Query("DELETE FROM custom_task_lists WHERE id = :id")
+    suspend fun deleteListById(id: Long)
+}
+
+@Dao
+interface TaskCategoryDao {
+    @Query("SELECT * FROM task_categories ORDER BY sortOrder ASC, id ASC")
+    fun observeAllCategories(): Flow<List<TaskCategoryEntity>>
+
+    @Query("SELECT * FROM task_categories ORDER BY sortOrder ASC, id ASC")
+    suspend fun getAllCategoriesOnce(): List<TaskCategoryEntity>
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertCategory(category: TaskCategoryEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertCategories(categories: List<TaskCategoryEntity>)
+
+    @Update
+    suspend fun updateCategory(category: TaskCategoryEntity)
+
+    @Update
+    suspend fun updateCategories(categories: List<TaskCategoryEntity>)
+
+    @Query("DELETE FROM task_categories WHERE id = :id")
+    suspend fun deleteCategoryById(id: Long)
+}
+
+@Dao
 interface TaskDao {
     @Query("SELECT * FROM tasks ORDER BY CASE WHEN status = 'DONE' THEN 1 ELSE 0 END ASC, CASE priority WHEN 'URGENT' THEN 4 WHEN 'HIGH' THEN 3 WHEN 'MEDIUM' THEN 2 ELSE 1 END DESC, COALESCE(scheduledAtUtc, deadlineUtc, 9999999999999) ASC")
     fun observeAllTasks(): Flow<List<TaskEntity>>
@@ -23,6 +74,12 @@ interface TaskDao {
 
     @Query("SELECT * FROM tasks WHERE status != 'DONE' AND ((scheduledAtUtc IS NOT NULL AND scheduledAtUtc < :nowUtc) OR (deadlineUtc IS NOT NULL AND deadlineUtc < :nowUtc))")
     suspend fun getOverdueTasks(nowUtc: Long): List<TaskEntity>
+
+    @Query("UPDATE tasks SET listType = :newListKey WHERE listType = :oldListKey")
+    suspend fun reassignTasksListKey(oldListKey: String, newListKey: String)
+
+    @Query("UPDATE tasks SET category = :newCategory WHERE category = :oldCategory")
+    suspend fun renameTasksCategory(oldCategory: String, newCategory: String)
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertTask(task: TaskEntity): Long
@@ -75,11 +132,14 @@ interface NoteDao {
 
 @Dao
 interface ReminderDao {
-    @Query("SELECT * FROM reminders ORDER BY isActive DESC, triggerAtUtc ASC")
+    @Query("SELECT * FROM reminders ORDER BY isActive DESC, isImportant DESC, CASE priority WHEN 'URGENT' THEN 4 WHEN 'HIGH' THEN 3 WHEN 'MEDIUM' THEN 2 ELSE 1 END DESC, triggerAtUtc ASC")
     fun observeAllReminders(): Flow<List<ReminderEntity>>
 
     @Query("SELECT * FROM reminders WHERE isActive = 1 AND isFired = 0 ORDER BY triggerAtUtc ASC")
     suspend fun getPendingActiveReminders(): List<ReminderEntity>
+
+    @Query("SELECT * FROM reminders WHERE taskId = :taskId ORDER BY triggerAtUtc ASC")
+    suspend fun getRemindersForTask(taskId: Long): List<ReminderEntity>
 
     @Query("SELECT * FROM reminders WHERE id = :id LIMIT 1")
     suspend fun getReminderById(id: Long): ReminderEntity?
@@ -92,6 +152,9 @@ interface ReminderDao {
 
     @Query("DELETE FROM reminders WHERE id = :id")
     suspend fun deleteReminderById(id: Long)
+
+    @Query("DELETE FROM reminders WHERE taskId = :taskId")
+    suspend fun deleteRemindersForTask(taskId: Long)
 }
 
 @Dao

@@ -10,9 +10,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -27,8 +29,6 @@ import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -66,7 +66,7 @@ import com.example.core.data.prefs.AiProviderId
 import com.example.core.data.prefs.ReminderAlertMode
 import com.example.core.data.prefs.UserPreferences
 import com.example.core.time.JalaliCalendar
-import com.example.ui.theme.auroraCardBorder
+import com.example.ui.theme.LiquidGlassCard
 import com.example.voice.OfflineModelDownloadState
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -131,7 +131,8 @@ fun SettingsScreen(
         maxFocusMin: Int,
         breakMin: Int,
         persianDigits: Boolean,
-        ttsEnabled: Boolean
+        ttsEnabled: Boolean,
+        autoSyncDeviceTimeZone: Boolean
     ) -> Unit,
     onClearAllLogs: () -> Unit
 ) {
@@ -179,6 +180,7 @@ fun SettingsScreen(
     var ollamaUrl by remember(prefs.localOllamaUrl) { mutableStateOf(prefs.localOllamaUrl) }
     var ollamaModel by remember(prefs.localOllamaModelId) { mutableStateOf(prefs.localOllamaModelId) }
 
+    var autoSyncTz by remember(prefs.autoSyncDeviceTimeZone) { mutableStateOf(prefs.autoSyncDeviceTimeZone) }
     var timeZoneId by remember(prefs.timeZoneId) { mutableStateOf(prefs.timeZoneId) }
     var maxFocusMin by remember(prefs.maxDailyFocusMinutes) { mutableIntStateOf(prefs.maxDailyFocusMinutes) }
     var persianDigits by remember(prefs.usePersianDigits) { mutableStateOf(prefs.usePersianDigits) }
@@ -210,8 +212,14 @@ fun SettingsScreen(
             ollamaEnabled, ollamaUrl, ollamaModel
         )
         onSaveScheduleSettings(
-            timeZoneId, prefs.workStartHour, prefs.workEndHour,
-            maxFocusMin, prefs.preferredBreakMinutes, persianDigits, ttsEnabled
+            if (autoSyncTz) JalaliCalendar.deviceZoneId() else timeZoneId,
+            prefs.workStartHour,
+            prefs.workEndHour,
+            maxFocusMin,
+            prefs.preferredBreakMinutes,
+            persianDigits,
+            ttsEnabled,
+            autoSyncTz
         )
         showLocalToast("تمام تنظیمات ذخیره و اعمال شد.")
     }
@@ -241,15 +249,18 @@ fun SettingsScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
+                .imePadding()
                 .testTag("settings_lazy_column"),
+            horizontalAlignment = Alignment.CenterHorizontally,
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             // 0. Optional Google Cloud Sync & Account Card
             item {
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = auroraCardBorder()
+                LiquidGlassCard(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = 860.dp)
                 ) {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         if (isSignedIn) {
@@ -336,9 +347,10 @@ fun SettingsScreen(
 
             // 1. Font Scale, Appearance & Custom Text Card
             item {
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = auroraCardBorder()
+                LiquidGlassCard(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = 860.dp)
                 ) {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -482,9 +494,10 @@ fun SettingsScreen(
 
             // 2. Offline Persian Voice Recognition (Vosk) & TTS Card
             item {
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = auroraCardBorder()
+                LiquidGlassCard(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = 860.dp)
                 ) {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -586,9 +599,10 @@ fun SettingsScreen(
 
             // 3. Alerts, Lead Time & Quiet Hours Card
             item {
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = auroraCardBorder()
+                LiquidGlassCard(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = 860.dp)
                 ) {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -745,22 +759,56 @@ fun SettingsScreen(
                 }
             )
 
-            // 5. Jalali, TimeZone & ADHD Capacity
+            // 5. Jalali, TimeZone (Auto DST) & ADHD Capacity
             item {
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = auroraCardBorder()
+                LiquidGlassCard(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = 860.dp)
                 ) {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text("تقویم شمسی، منطقه زمانی و ظرفیت روزانه", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
 
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            listOf("Asia/Tehran" to "تهران", "Europe/Berlin" to "اروپا", "UTC" to "UTC").forEach { (tz, label) ->
-                                FilterChip(
-                                    selected = timeZoneId == tz,
-                                    onClick = { timeZoneId = tz },
-                                    label = { Text(label) }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("هماهنگی خودکار با منطقه زمانی دستگاه (DST)", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                                val effectiveTz = if (autoSyncTz) JalaliCalendar.deviceZoneId() else timeZoneId
+                                Text(
+                                    text = JalaliCalendar.formatZoneSummaryFa(effectiveTz, usePersianDigits = persianDigits),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.primary
                                 )
+                            }
+                            Switch(
+                                checked = autoSyncTz,
+                                onCheckedChange = { checked ->
+                                    autoSyncTz = checked
+                                    if (checked) {
+                                        timeZoneId = JalaliCalendar.deviceZoneId()
+                                    }
+                                },
+                                modifier = Modifier.testTag("settings_auto_timezone_switch")
+                            )
+                        }
+
+                        if (!autoSyncTz) {
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                listOf(
+                                    "Asia/Tehran" to "تهران",
+                                    "Europe/Berlin" to "برلین / اروپا",
+                                    "America/New_York" to "نیویورک",
+                                    "UTC" to "UTC"
+                                ).forEach { (tz, label) ->
+                                    FilterChip(
+                                        selected = timeZoneId == tz,
+                                        onClick = { timeZoneId = tz },
+                                        label = { Text(label) }
+                                    )
+                                }
                             }
                         }
 
@@ -787,8 +835,14 @@ fun SettingsScreen(
                         Button(
                             onClick = {
                                 onSaveScheduleSettings(
-                                    timeZoneId, prefs.workStartHour, prefs.workEndHour,
-                                    maxFocusMin, prefs.preferredBreakMinutes, persianDigits, ttsEnabled
+                                    if (autoSyncTz) JalaliCalendar.deviceZoneId() else timeZoneId,
+                                    prefs.workStartHour,
+                                    prefs.workEndHour,
+                                    maxFocusMin,
+                                    prefs.preferredBreakMinutes,
+                                    persianDigits,
+                                    ttsEnabled,
+                                    autoSyncTz
                                 )
                                 showLocalToast("تنظیمات زمان‌بندی ذخیره شد.")
                             },
@@ -805,7 +859,12 @@ fun SettingsScreen(
 
             // 6. Save All + Clear Logs
             item {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = 860.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
                     Button(
                         onClick = { saveAllSections() },
                         colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.secondary),

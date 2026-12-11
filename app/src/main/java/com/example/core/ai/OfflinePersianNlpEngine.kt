@@ -15,7 +15,10 @@ class OfflinePersianNlpEngine : AiProvider {
 
     override suspend fun generateStructuredReply(request: AiTurnRequest): AiProviderResult {
         val start = System.currentTimeMillis()
-        val reply = parseUtterance(request.userMessage)
+        val reply = parseUtterance(
+            rawInput = request.userMessage,
+            timeZoneId = request.timeZoneId
+        )
         return AiProviderResult.Success(
             structured = reply,
             providerId = AiProviderId.OFFLINE_NLP,
@@ -25,7 +28,11 @@ class OfflinePersianNlpEngine : AiProvider {
         )
     }
 
-    fun parseUtterance(rawInput: String, nowUtc: Long = System.currentTimeMillis()): AiStructuredReply {
+    fun parseUtterance(
+        rawInput: String,
+        nowUtc: Long = System.currentTimeMillis(),
+        timeZoneId: String = JalaliCalendar.deviceZoneId()
+    ): AiStructuredReply {
         val normalized = JalaliCalendar.toEnglishDigits(rawInput).trim()
         if (normalized.isBlank()) {
             return AiStructuredReply("پیامت خالی بود؛ هر وقت آماده بودی بگو چه کاری در ذهنت هست.")
@@ -65,7 +72,7 @@ class OfflinePersianNlpEngine : AiProvider {
 
         for (clause in clauses) {
             if (clause.length < 3) continue
-            val dayOffset = detectDayOffset(clause, nowUtc)
+            val dayOffset = detectDayOffset(clause, nowUtc, timeZoneId)
             val (hour24, minute) = detectTime24h(clause)
             val isReminder = containsAny(clause, listOf("یادم بنداز", "یادآوری", "فراموش نکنم", "یادم نره"))
             val isNote = containsAny(clause, listOf("یادداشت کن", "یادداشت", "ایده دارم", "ایده:", "بنویس"))
@@ -176,21 +183,21 @@ class OfflinePersianNlpEngine : AiProvider {
         return preSplit.split("|").map { it.trim() }.filter { it.isNotBlank() }
     }
 
-    private fun detectDayOffset(clause: String, nowUtc: Long): Int? {
+    private fun detectDayOffset(clause: String, nowUtc: Long, timeZoneId: String): Int? {
         return when {
             "پس‌فردا" in clause || "پس فردا" in clause -> 2
             "فردا" in clause -> 1
             "امروز" in clause || "امشب" in clause -> 0
             "شنبه" in clause && "یکشنبه" !in clause && "دوشنبه" !in clause && "سه‌شنبه" !in clause &&
                 "چهارشنبه" !in clause && "پنج‌شنبه" !in clause ->
-                JalaliCalendar.nextWeekdayOffset(Calendar.SATURDAY, nowUtc)
+                JalaliCalendar.nextWeekdayOffset(Calendar.SATURDAY, nowUtc, timeZoneId)
             "یکشنبه" in clause || "یک‌شنبه" in clause ->
-                JalaliCalendar.nextWeekdayOffset(Calendar.SUNDAY, nowUtc)
-            "دوشنبه" in clause -> JalaliCalendar.nextWeekdayOffset(Calendar.MONDAY, nowUtc)
-            "سه‌شنبه" in clause || "سه شنبه" in clause -> JalaliCalendar.nextWeekdayOffset(Calendar.TUESDAY, nowUtc)
-            "چهارشنبه" in clause -> JalaliCalendar.nextWeekdayOffset(Calendar.WEDNESDAY, nowUtc)
-            "پنج‌شنبه" in clause || "پنجشنبه" in clause -> JalaliCalendar.nextWeekdayOffset(Calendar.THURSDAY, nowUtc)
-            "جمعه" in clause -> JalaliCalendar.nextWeekdayOffset(Calendar.FRIDAY, nowUtc)
+                JalaliCalendar.nextWeekdayOffset(Calendar.SUNDAY, nowUtc, timeZoneId)
+            "دوشنبه" in clause -> JalaliCalendar.nextWeekdayOffset(Calendar.MONDAY, nowUtc, timeZoneId)
+            "سه‌شنبه" in clause || "سه شنبه" in clause -> JalaliCalendar.nextWeekdayOffset(Calendar.TUESDAY, nowUtc, timeZoneId)
+            "چهارشنبه" in clause -> JalaliCalendar.nextWeekdayOffset(Calendar.WEDNESDAY, nowUtc, timeZoneId)
+            "پنج‌شنبه" in clause || "پنجشنبه" in clause -> JalaliCalendar.nextWeekdayOffset(Calendar.THURSDAY, nowUtc, timeZoneId)
+            "جمعه" in clause -> JalaliCalendar.nextWeekdayOffset(Calendar.FRIDAY, nowUtc, timeZoneId)
             else -> null
         }
     }

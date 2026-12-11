@@ -31,7 +31,7 @@ service cloud.firestore {
       return data.userId is string &&
              data.userId == userId &&
              data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
-             data.listType in ['PRIMARY_FOCUS', 'BACKLOG_LIFE'] &&
+             data.listType is string && data.listType.size() >= 1 && data.listType.size() <= 64 &&
              data.priority in ['URGENT', 'HIGH', 'MEDIUM', 'LOW'] &&
              data.status in ['TODO', 'IN_PROGRESS', 'DONE', 'POSTPONED'] &&
              (!('description' in data) || (data.description is string && data.description.size() <= 2000)) &&
@@ -39,6 +39,10 @@ service cloud.firestore {
              (!('fixedEvent' in data) || data.fixedEvent is bool) &&
              (!('estimatedMinutes' in data) || (data.estimatedMinutes is int && data.estimatedMinutes >= 1 && data.estimatedMinutes <= 600)) &&
              (!('scheduledAtUtc' in data) || data.scheduledAtUtc is int) &&
+             (!('recurrenceRule' in data) || data.recurrenceRule in ['NONE', 'DAILY', 'WEEKLY', 'MONTHLY', 'CUSTOM_HOURS', 'CUSTOM_DAYS', 'CUSTOM_WEEKS']) &&
+             (!('recurrenceInterval' in data) || (data.recurrenceInterval is int && data.recurrenceInterval >= 1 && data.recurrenceInterval <= 365)) &&
+             (!('scheduledTimeZoneId' in data) || (data.scheduledTimeZoneId is string && data.scheduledTimeZoneId.size() <= 64)) &&
+             (!('nextStepHint' in data) || (data.nextStepHint is string && data.nextStepHint.size() <= 500)) &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
@@ -61,7 +65,7 @@ service cloud.firestore {
       allow create: if isOwner(userId) &&
                        isValidId(taskId) &&
                        incoming().keys().hasAll(['userId', 'title', 'listType', 'priority', 'status', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['userId', 'title', 'description', 'listType', 'priority', 'status', 'category', 'fixedEvent', 'estimatedMinutes', 'scheduledAtUtc', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'title', 'description', 'listType', 'priority', 'status', 'category', 'fixedEvent', 'estimatedMinutes', 'scheduledAtUtc', 'recurrenceRule', 'recurrenceInterval', 'scheduledTimeZoneId', 'nextStepHint', 'createdAt', 'updatedAt']) &&
                        isValidTask(incoming(), userId);
 
       allow update: if isOwner(userId) &&
@@ -69,7 +73,7 @@ service cloud.firestore {
                        incoming().userId == existing().userId &&
                        incoming().createdAt == existing().createdAt &&
                        isValidTask(incoming(), userId) &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'listType', 'priority', 'status', 'category', 'fixedEvent', 'estimatedMinutes', 'scheduledAtUtc', 'updatedAt']);
+                       incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'listType', 'priority', 'status', 'category', 'fixedEvent', 'estimatedMinutes', 'scheduledAtUtc', 'recurrenceRule', 'recurrenceInterval', 'scheduledTimeZoneId', 'nextStepHint', 'updatedAt']);
 
       allow delete: if isOwner(userId) && isValidId(taskId);
     }

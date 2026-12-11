@@ -8,7 +8,6 @@ import com.example.core.data.db.TaskStatus
 import com.example.core.data.prefs.UserPreferences
 import com.example.core.time.JalaliCalendar
 import java.util.Calendar
-import java.util.TimeZone
 
 data class DailyPlanBuildResult(
     val jalaliDateKey: String,
@@ -31,7 +30,7 @@ class AdaptivePlannerEngine {
         prefs: UserPreferences,
         nowUtc: Long = System.currentTimeMillis()
     ): DailyPlanBuildResult {
-        val tz = TimeZone.getTimeZone(prefs.timeZoneId)
+        val tz = JalaliCalendar.resolveTimeZone(prefs.timeZoneId)
         val dateKey = JalaliCalendar.fromUtcMillis(nowUtc, prefs.timeZoneId).toKey()
         val todayStart = JalaliCalendar.startOfDayUtcMillis(nowUtc, prefs.timeZoneId)
         val todayEnd = JalaliCalendar.endOfDayUtcMillis(nowUtc, prefs.timeZoneId)
@@ -76,8 +75,9 @@ class AdaptivePlannerEngine {
         }
 
         // 2. Flexible tasks: overdue + today + prioritized backlog
+        val fixedIds = fixedToday.map { it.id }.toSet()
         val flexCandidates = activeTasks
-            .filter { t -> t.id !in fixedToday.map { it.id } }
+            .filter { t -> t.id !in fixedIds }
             .sortedWith(
                 compareByDescending<TaskEntity> { isOverdueOrToday(it, todayEnd) }
                     .thenByDescending { energyAffinityScore(it, prefs.currentEnergyLevel) }
@@ -143,6 +143,12 @@ class AdaptivePlannerEngine {
             } else {
                 cursor = freeStart + taskDur
             }
+        }
+
+        if (cursorStartMin >= workEndMin && overflowCount > 0) {
+            warnings.add("ساعت کاری امروز به پایان رسیده؛ کارهای باقی‌مانده با آرامش برای فردا آماده هستند.")
+        } else if (overflowCount > 0 && findNextFreeSlot(cursorStartMin, 15, workEndMin, occupiedRanges) == null) {
+            warnings.add("ظرفیت ساعات کاری امروز تکمیل است؛ کارهای باقی‌مانده با آرامش برای فردا آماده هستند.")
         }
 
         return DailyPlanBuildResult(

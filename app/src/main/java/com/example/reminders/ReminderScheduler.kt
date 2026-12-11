@@ -22,6 +22,8 @@ object ReminderConstants {
     const val ACTION_SNOOZE = "com.example.action.REMINDER_SNOOZE"
     const val ACTION_COMPLETE = "com.example.action.REMINDER_COMPLETE"
     const val EXTRA_REMINDER_ID = "extra_reminder_id"
+    const val EXTRA_OPEN_TASK_ID = "extra_open_task_id"
+    const val EXTRA_OPEN_REMINDER_ID = "extra_open_reminder_id"
 
     fun channelIdFor(mode: ReminderAlertMode): String = when (mode) {
         ReminderAlertMode.SOUND_AND_VIBRATE -> CHANNEL_ID
@@ -38,7 +40,7 @@ class ReminderScheduler(private val context: Context) {
             val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             val channelId = ReminderConstants.channelIdFor(mode)
             if (manager.getNotificationChannel(channelId) == null) {
-                val (importance, nameSuffix, vibrate, useAlarmSound) = when (mode) {
+                val (importance, nameSuffix, vibrate, _) = when (mode) {
                     ReminderAlertMode.SOUND_AND_VIBRATE -> Quad(NotificationManager.IMPORTANCE_HIGH, "کامل", true, false)
                     ReminderAlertMode.VIBRATE_ONLY -> Quad(NotificationManager.IMPORTANCE_DEFAULT, "فقط لرزش", true, false)
                     ReminderAlertMode.SILENT_BANNER -> Quad(NotificationManager.IMPORTANCE_LOW, "بی‌صدا", false, false)
@@ -80,15 +82,21 @@ class ReminderScheduler(private val context: Context) {
 
     fun scheduleReminder(
         reminder: ReminderEntity,
-        alertMode: ReminderAlertMode = ReminderAlertMode.SOUND_AND_VIBRATE
+        defaultAlertMode: ReminderAlertMode = ReminderAlertMode.SOUND_AND_VIBRATE,
+        allowMissedCatchUp: Boolean = false
     ) {
         if (!reminder.isActive) return
         val now = System.currentTimeMillis()
-        if (reminder.triggerAtUtc <= now - 30_000L) return
-        ensureNotificationChannel(alertMode)
+        if (!allowMissedCatchUp && reminder.triggerAtUtc <= now - 30_000L) return
+
+        val resolvedMode = runCatching {
+            ReminderAlertMode.valueOf(reminder.alertMode)
+        }.getOrDefault(defaultAlertMode)
+
+        ensureNotificationChannel(resolvedMode)
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         val pendingIntent = buildTriggerPendingIntent(reminder.id)
-        val triggerAt = reminder.triggerAtUtc.coerceAtLeast(now + 5_000L)
+        val triggerAt = reminder.triggerAtUtc.coerceAtLeast(now + 2_000L)
 
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && alarmManager.canScheduleExactAlarms()) {
@@ -98,6 +106,17 @@ class ReminderScheduler(private val context: Context) {
             }
         } catch (_: SecurityException) {
             alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pendingIntent)
+        }
+    }
+
+    fun rescheduleAllPending(
+        reminders: List<ReminderEntity>,
+        defaultAlertMode: ReminderAlertMode = ReminderAlertMode.SOUND_AND_VIBRATE,
+        allowMissedCatchUp: Boolean = false
+    ) {
+        reminders.forEach { reminder ->
+            cancelReminder(reminder.id)
+            scheduleReminder(reminder, defaultAlertMode, allowMissedCatchUp)
         }
     }
 

@@ -37,6 +37,10 @@ data class FirestoreTaskRecord(
     val fixedEvent: Boolean = false,
     val estimatedMinutes: Int? = null,
     val scheduledAtUtc: Long? = null,
+    val recurrenceRule: String = "NONE",
+    val recurrenceInterval: Int = 1,
+    val scheduledTimeZoneId: String = "",
+    val nextStepHint: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     val updatedAt: Timestamp? = null
 )
@@ -69,6 +73,20 @@ class FirestoreSyncRepository(context: Context) {
 
     private fun notesCollection(uid: String) =
         firestore.collection("users").document(uid).collection("notes")
+
+    private suspend inline fun executeOp(
+        operation: OperationType,
+        path: String,
+        crossinline block: suspend () -> Unit
+    ): Result<Unit> = runCatching {
+        try {
+            block()
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            handleFirestoreError(e, operation, path)
+            throw e
+        }
+    }
 
     fun observeUserTasks(uid: String): Flow<List<FirestoreTaskRecord>> {
         val path = "users/$uid/tasks"
@@ -108,102 +126,74 @@ class FirestoreSyncRepository(context: Context) {
             }
     }
 
-    suspend fun createTask(task: TaskEntity): Result<Unit> = runCatching {
-        val uid = requireUserId()
+    suspend fun createTask(task: TaskEntity): Result<Unit> {
+        val uid = runCatching { requireUserId() }.getOrElse { return Result.failure(it) }
         val docId = docIdForTask(task.id)
         val path = "users/$uid/tasks/$docId"
-        try {
+        return executeOp(OperationType.CREATE, path) {
             tasksCollection(uid).document(docId).set(buildTaskCreateMap(uid, task)).await()
-        } catch (e: Exception) {
-            if (e is CancellationException) throw e
-            handleFirestoreError(e, OperationType.CREATE, path)
-            throw e
         }
-        Unit
     }
 
-    suspend fun updateTask(task: TaskEntity): Result<Unit> = runCatching {
-        val uid = requireUserId()
+    suspend fun updateTask(task: TaskEntity): Result<Unit> {
+        val uid = runCatching { requireUserId() }.getOrElse { return Result.failure(it) }
         val docId = docIdForTask(task.id)
         val path = "users/$uid/tasks/$docId"
-        try {
-            tasksCollection(uid).document(docId).update(buildTaskUpdateMap(task)).await()
-        } catch (e: FirebaseFirestoreException) {
-            if (e.code == FirebaseFirestoreException.Code.NOT_FOUND) {
-                tasksCollection(uid).document(docId).set(buildTaskCreateMap(uid, task)).await()
-            } else {
-                handleFirestoreError(e, OperationType.UPDATE, path)
-                throw e
+        return executeOp(OperationType.UPDATE, path) {
+            try {
+                tasksCollection(uid).document(docId).update(buildTaskUpdateMap(task)).await()
+            } catch (e: FirebaseFirestoreException) {
+                if (e.code == FirebaseFirestoreException.Code.NOT_FOUND) {
+                    tasksCollection(uid).document(docId).set(buildTaskCreateMap(uid, task)).await()
+                } else {
+                    throw e
+                }
             }
-        } catch (e: Exception) {
-            if (e is CancellationException) throw e
-            handleFirestoreError(e, OperationType.UPDATE, path)
-            throw e
         }
-        Unit
     }
 
-    suspend fun deleteTask(taskId: Long): Result<Unit> = runCatching {
-        val uid = requireUserId()
+    suspend fun deleteTask(taskId: Long): Result<Unit> {
+        val uid = runCatching { requireUserId() }.getOrElse { return Result.failure(it) }
         val docId = docIdForTask(taskId)
         val path = "users/$uid/tasks/$docId"
-        try {
+        return executeOp(OperationType.DELETE, path) {
             tasksCollection(uid).document(docId).delete().await()
-        } catch (e: Exception) {
-            if (e is CancellationException) throw e
-            handleFirestoreError(e, OperationType.DELETE, path)
-            throw e
         }
-        Unit
     }
 
-    suspend fun createNote(note: NoteEntity): Result<Unit> = runCatching {
-        val uid = requireUserId()
+    suspend fun createNote(note: NoteEntity): Result<Unit> {
+        val uid = runCatching { requireUserId() }.getOrElse { return Result.failure(it) }
         val docId = docIdForNote(note.id)
         val path = "users/$uid/notes/$docId"
-        try {
+        return executeOp(OperationType.CREATE, path) {
             notesCollection(uid).document(docId).set(buildNoteCreateMap(uid, note)).await()
-        } catch (e: Exception) {
-            if (e is CancellationException) throw e
-            handleFirestoreError(e, OperationType.CREATE, path)
-            throw e
         }
-        Unit
     }
 
-    suspend fun updateNote(note: NoteEntity): Result<Unit> = runCatching {
-        val uid = requireUserId()
+    suspend fun updateNote(note: NoteEntity): Result<Unit> {
+        val uid = runCatching { requireUserId() }.getOrElse { return Result.failure(it) }
         val docId = docIdForNote(note.id)
         val path = "users/$uid/notes/$docId"
-        try {
-            notesCollection(uid).document(docId).update(buildNoteUpdateMap(note)).await()
-        } catch (e: FirebaseFirestoreException) {
-            if (e.code == FirebaseFirestoreException.Code.NOT_FOUND) {
-                notesCollection(uid).document(docId).set(buildNoteCreateMap(uid, note)).await()
-            } else {
-                handleFirestoreError(e, OperationType.UPDATE, path)
-                throw e
+        return executeOp(OperationType.UPDATE, path) {
+            try {
+                notesCollection(uid).document(docId).update(buildNoteUpdateMap(note)).await()
+            } catch (e: FirebaseFirestoreException) {
+                if (e.code == FirebaseFirestoreException.Code.NOT_FOUND) {
+                    notesCollection(uid).document(docId).set(buildNoteCreateMap(uid, note)).await()
+                } else {
+                    throw e
+                }
             }
-        } catch (e: Exception) {
-            if (e is CancellationException) throw e
-            handleFirestoreError(e, OperationType.UPDATE, path)
-            throw e
         }
-        Unit
     }
 
-    suspend fun deleteNote(noteId: Long): Result<Unit> = runCatching {
-        val uid = requireUserId()
+    suspend fun deleteNote(noteId: Long): Result<Unit> {
+        val uid = runCatching { requireUserId() }.getOrElse { return Result.failure(it) }
         val docId = docIdForNote(noteId)
         val path = "users/$uid/notes/$docId"
-        try {
+        return executeOp(OperationType.DELETE, path) {
             notesCollection(uid).document(docId).delete().await()
-        } catch (e: Exception) {
-            if (e is CancellationException) throw e
-            handleFirestoreError(e, OperationType.DELETE, path)
-            throw e
         }
-        Unit
     }
 
     private fun docIdForTask(localId: Long): String = "task_$localId"
@@ -220,6 +210,10 @@ class FirestoreSyncRepository(context: Context) {
         put("fixedEvent", task.isFixedEvent)
         put("estimatedMinutes", task.estimatedMinutes?.coerceIn(1, 600))
         put("scheduledAtUtc", task.scheduledAtUtc)
+        put("recurrenceRule", sanitizeRecurrenceRule(task.recurrenceRule))
+        put("recurrenceInterval", task.recurrenceInterval.coerceIn(1, 365))
+        put("scheduledTimeZoneId", task.scheduledTimeZoneId.take(64))
+        put("nextStepHint", task.nextStepHint.take(500))
         put("createdAt", FieldValue.serverTimestamp())
         put("updatedAt", FieldValue.serverTimestamp())
     }.filterValues { it != null }.mapValues { it.value!! }
@@ -234,6 +228,10 @@ class FirestoreSyncRepository(context: Context) {
         put("fixedEvent", task.isFixedEvent)
         put("estimatedMinutes", task.estimatedMinutes?.coerceIn(1, 600))
         put("scheduledAtUtc", task.scheduledAtUtc)
+        put("recurrenceRule", sanitizeRecurrenceRule(task.recurrenceRule))
+        put("recurrenceInterval", task.recurrenceInterval.coerceIn(1, 365))
+        put("scheduledTimeZoneId", task.scheduledTimeZoneId.take(64))
+        put("nextStepHint", task.nextStepHint.take(500))
         put("updatedAt", FieldValue.serverTimestamp())
     }.filterValues { it != null }.mapValues { it.value!! }
 
@@ -260,13 +258,20 @@ class FirestoreSyncRepository(context: Context) {
     }.filterValues { it != null }.mapValues { it.value!! }
 
     private fun sanitizeListType(value: String): String =
-        if (value in listOf("PRIMARY_FOCUS", "BACKLOG_LIFE")) value else "PRIMARY_FOCUS"
+        value.trim().take(64).ifBlank { "PRIMARY_FOCUS" }
 
     private fun sanitizePriority(value: String): String =
         if (value in listOf("URGENT", "HIGH", "MEDIUM", "LOW")) value else "MEDIUM"
 
     private fun sanitizeStatus(value: String): String =
         if (value in listOf("TODO", "IN_PROGRESS", "DONE", "POSTPONED")) value else "TODO"
+
+    private fun sanitizeRecurrenceRule(value: String): String =
+        if (value in listOf("NONE", "DAILY", "WEEKLY", "MONTHLY", "CUSTOM_HOURS", "CUSTOM_DAYS", "CUSTOM_WEEKS")) {
+            value
+        } else {
+            "NONE"
+        }
 
     companion object {
         fun parseLocalIdFromDocId(docId: String, prefix: String): Long? =

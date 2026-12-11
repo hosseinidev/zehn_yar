@@ -114,7 +114,8 @@ class AiProviderRouter(
                 userMessage = "",
                 systemInstruction = sysInstr,
                 promptWithContext = contextPrompt,
-                preferredModelId = modelId
+                preferredModelId = modelId,
+                timeZoneId = prefs.timeZoneId
             )
             val outcome = try {
                 when (providerId) {
@@ -189,7 +190,7 @@ class AiProviderRouter(
         val isOnline = isNetworkAvailable()
         if (!isOnline || prefs.activeProvider == AiProviderId.OFFLINE_NLP) {
             val offlineResult = offlineProvider.generateStructuredReply(
-                AiTurnRequest(userMessage, sysInstr, contextPrompt, "persian-offline-parser-v1")
+                AiTurnRequest(userMessage, sysInstr, contextPrompt, "persian-offline-parser-v1", prefs.timeZoneId)
             ) as AiProviderResult.Success
             logUsage(userMessage.length, offlineResult)
             val note = if (!isOnline) "حالت آفلاین: پردازش هوشمند محلی فعال است." else null
@@ -205,7 +206,8 @@ class AiProviderRouter(
                 userMessage = userMessage,
                 systemInstruction = sysInstr,
                 promptWithContext = contextPrompt,
-                preferredModelId = modelId
+                preferredModelId = modelId,
+                timeZoneId = prefs.timeZoneId
             )
 
             val outcome = try {
@@ -252,7 +254,7 @@ class AiProviderRouter(
 
         // Graceful continuity fallback to Offline Persian NLP so app never blocks user
         val fallback = offlineProvider.generateStructuredReply(
-            AiTurnRequest(userMessage, sysInstr, contextPrompt, "persian-offline-parser-v1")
+            AiTurnRequest(userMessage, sysInstr, contextPrompt, "persian-offline-parser-v1", prefs.timeZoneId)
         ) as AiProviderResult.Success
         logUsage(userMessage.length, fallback)
 

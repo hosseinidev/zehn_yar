@@ -4,6 +4,7 @@ import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
+import com.example.core.time.JalaliCalendar
 
 enum class TaskListType {
     PRIMARY_FOCUS, // فهرست اول: کارهای اصلی و قابل اقدام
@@ -28,7 +29,24 @@ enum class RecurrenceRule(val labelFa: String) {
     NONE("بدون تکرار"),
     DAILY("روزانه"),
     WEEKLY("هفتگی"),
-    MONTHLY("ماهانه")
+    MONTHLY("ماهانه"),
+    CUSTOM_HOURS("ساعتی سفارشی"),
+    CUSTOM_DAYS("روزانه سفارشی"),
+    CUSTOM_WEEKS("هفتگی سفارشی");
+
+    fun formatFa(interval: Int = 1, usePersianDigits: Boolean = true): String {
+        val safe = interval.coerceAtLeast(1)
+        val raw = when (this) {
+            NONE -> "بدون تکرار"
+            DAILY -> if (safe == 1) "روزانه" else "هر $safe روز"
+            WEEKLY -> if (safe == 1) "هفتگی" else "هر $safe هفته"
+            MONTHLY -> if (safe == 1) "ماهانه" else "هر $safe ماه"
+            CUSTOM_HOURS -> "هر $safe ساعت"
+            CUSTOM_DAYS -> "هر $safe روز"
+            CUSTOM_WEEKS -> "هر $safe هفته"
+        }
+        return if (usePersianDigits) JalaliCalendar.toPersianDigits(raw) else raw
+    }
 }
 
 enum class EnergyLevel(val labelFa: String) {
@@ -36,6 +54,31 @@ enum class EnergyLevel(val labelFa: String) {
     MEDIUM("متعادل"),
     HIGH("پرانرژی")
 }
+
+@Entity(
+    tableName = "custom_task_lists",
+    indices = [Index(value = ["listKey"], unique = true)]
+)
+data class CustomTaskListEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val listKey: String,
+    val title: String,
+    val subtitle: String = "",
+    val colorHex: Long = 0xFF2563EBL,
+    val sortOrder: Int = 0,
+    val isDefault: Boolean = false
+)
+
+@Entity(
+    tableName = "task_categories",
+    indices = [Index(value = ["name"], unique = true)]
+)
+data class TaskCategoryEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val colorHex: Long = 0xFF2563EBL,
+    val sortOrder: Int = 0
+)
 
 @Entity(tableName = "tasks")
 data class TaskEntity(
@@ -54,6 +97,8 @@ data class TaskEntity(
     val parentTaskId: Long? = null,
     val dependsOnTaskId: Long? = null,
     val recurrenceRule: String = RecurrenceRule.NONE.name,
+    val recurrenceInterval: Int = 1,
+    val scheduledTimeZoneId: String = "",
     val nextStepHint: String = "",
     val energyRequired: String = EnergyLevel.MEDIUM.name,
     val createdAtUtc: Long = System.currentTimeMillis(),
@@ -103,6 +148,11 @@ data class ReminderEntity(
     val message: String = "",
     val triggerAtUtc: Long,
     val repeatRule: String = RecurrenceRule.NONE.name,
+    val repeatInterval: Int = 1,
+    val priority: String = TaskPriority.HIGH.name,
+    val alertMode: String = "SOUND_AND_VIBRATE",
+    val offsetMinutesBeforeTask: Int? = null,
+    val scheduledTimeZoneId: String = "",
     val isImportant: Boolean = false,
     val snoozeCount: Int = 0,
     val isActive: Boolean = true,

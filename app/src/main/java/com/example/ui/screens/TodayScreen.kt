@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -64,6 +65,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import com.example.core.data.db.DailyPlanSlotEntity
 import com.example.core.data.db.EnergyLevel
+import com.example.core.data.db.ReminderEntity
 import com.example.core.data.db.TaskEntity
 import com.example.core.data.db.TaskPriority
 import com.example.core.data.db.TaskStatus
@@ -71,7 +73,9 @@ import com.example.core.time.JalaliCalendar
 import com.example.ui.MainUiState
 import com.example.ui.components.AdhdFocusTimerDialog
 import com.example.ui.components.CalmEmptyState
-import com.example.ui.theme.auroraCardBorder
+import com.example.ui.theme.LiquidGlassCard
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.PriorityHigh
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -81,10 +85,13 @@ fun TodayScreen(
     onOpenAssistant: () -> Unit,
     onOpenNotes: () -> Unit = {},
     onOpenLists: () -> Unit = {},
+    onOpenReminders: () -> Unit = onOpenLists,
     onOpenQuickAddNote: () -> Unit = {},
     onOpenInsights: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenQuickAddTask: () -> Unit,
+    onEditTask: (TaskEntity) -> Unit = {},
+    onEditReminder: (ReminderEntity) -> Unit = {},
     onSelectEnergy: (EnergyLevel) -> Unit,
     onRegeneratePlan: () -> Unit,
     onTogglePlanSlot: (DailyPlanSlotEntity) -> Unit,
@@ -94,8 +101,10 @@ fun TodayScreen(
     modifier: Modifier = Modifier
 ) {
     val prefs = uiState.prefs
-    val nowUtc = remember { System.currentTimeMillis() }
-    val jalaliToday = remember(prefs.timeZoneId) {
+    val nowUtc = remember(uiState.tasks, uiState.reminders, prefs.timeZoneId) {
+        System.currentTimeMillis()
+    }
+    val jalaliToday = remember(prefs.timeZoneId, nowUtc) {
         JalaliCalendar.fromUtcMillis(nowUtc, prefs.timeZoneId)
     }
 
@@ -112,16 +121,15 @@ fun TodayScreen(
     val doneTodayCount = remember(uiState.tasks) {
         uiState.tasks.count { it.status == TaskStatus.DONE.name }
     }
-    val overdueTasks = remember(activeTasks) {
+    val overdueTasks = remember(activeTasks, nowUtc) {
         activeTasks.filter {
             (it.scheduledAtUtc != null && it.scheduledAtUtc < nowUtc) ||
                 (it.deadlineUtc != null && it.deadlineUtc < nowUtc)
         }
     }
-    val upcomingReminders = remember(uiState.reminders) {
-        val current = System.currentTimeMillis()
+    val upcomingReminders = remember(uiState.reminders, nowUtc) {
         uiState.reminders
-            .filter { it.isActive && !it.isFired && it.triggerAtUtc > current }
+            .filter { it.isActive && !it.isFired && it.triggerAtUtc > nowUtc }
             .sortedBy { it.triggerAtUtc }
     }
     val nextActionTask = activeTasks.firstOrNull()
@@ -144,14 +152,17 @@ fun TodayScreen(
             .fillMaxSize()
             .testTag("today_lazy_column"),
         contentPadding = PaddingValues(16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         // 1. Aurora Gradient Hero Card with Jalali Date, Insights & Settings buttons
-        item {
+        item(key = "hero_card") {
             Card(
                 shape = MaterialTheme.shapes.large,
                 colors = CardDefaults.cardColors(containerColor = Color.Transparent),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 860.dp)
             ) {
                 Box(
                     modifier = Modifier
@@ -187,7 +198,7 @@ fun TodayScreen(
                                 IconButton(
                                     onClick = onOpenSettings,
                                     modifier = Modifier
-                                        .size(44.dp)
+                                        .size(48.dp)
                                         .clip(CircleShape)
                                         .background(Color.White.copy(alpha = 0.18f))
                                         .testTag("cloud_sync_status_button")
@@ -201,7 +212,7 @@ fun TodayScreen(
                                 IconButton(
                                     onClick = onOpenInsights,
                                     modifier = Modifier
-                                        .size(44.dp)
+                                        .size(48.dp)
                                         .clip(CircleShape)
                                         .background(Color.White.copy(alpha = 0.18f))
                                         .testTag("open_insights_button")
@@ -215,7 +226,7 @@ fun TodayScreen(
                                 IconButton(
                                     onClick = onOpenSettings,
                                     modifier = Modifier
-                                        .size(44.dp)
+                                        .size(48.dp)
                                         .clip(CircleShape)
                                         .background(Color.White.copy(alpha = 0.18f))
                                         .testTag("open_settings_button")
@@ -266,14 +277,14 @@ fun TodayScreen(
         }
 
         // 2. Quick Talk-to-Assistant Launch Card
-        item {
-            Card(
+        item(key = "talk_card") {
+            LiquidGlassCard(
                 onClick = onOpenAssistant,
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = auroraCardBorder(),
+                elevated = true,
                 shape = MaterialTheme.shapes.large,
                 modifier = Modifier
                     .fillMaxWidth()
+                    .widthIn(max = 860.dp)
                     .testTag("today_talk_assistant_card")
             ) {
                 Row(
@@ -328,14 +339,13 @@ fun TodayScreen(
         }
 
         // 2.5 Quick Notes & Brain-Dump Card
-        item {
+        item(key = "notes_card") {
             val latestNote = uiState.notes.firstOrNull()
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = auroraCardBorder(),
+            LiquidGlassCard(
                 shape = MaterialTheme.shapes.large,
                 modifier = Modifier
                     .fillMaxWidth()
+                    .widthIn(max = 860.dp)
                     .testTag("today_notes_card")
             ) {
                 Column(
@@ -423,11 +433,12 @@ fun TodayScreen(
         }
 
         // 3. Energy Check-in
-        item {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = auroraCardBorder(),
-                shape = MaterialTheme.shapes.medium
+        item(key = "energy_card") {
+            LiquidGlassCard(
+                shape = MaterialTheme.shapes.medium,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 860.dp)
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
                     Text(
@@ -456,15 +467,15 @@ fun TodayScreen(
         }
 
         // 4. Single Next Right Action Card
-        item {
+        item(key = "next_action_card") {
             if (nextActionTask != null) {
-                Card(
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surface
-                    ),
-                    border = auroraCardBorder(),
+                LiquidGlassCard(
+                    elevated = true,
+                    accentColor = MaterialTheme.colorScheme.primary,
                     shape = MaterialTheme.shapes.large,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = 860.dp)
                 ) {
                     Column(
                         modifier = Modifier.padding(18.dp),
@@ -486,17 +497,25 @@ fun TodayScreen(
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                                 )
                             }
-                            nextActionTask.estimatedMinutes?.let { mins ->
-                                Surface(
-                                    color = MaterialTheme.colorScheme.surfaceVariant,
-                                    shape = RoundedCornerShape(50)
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                nextActionTask.estimatedMinutes?.let { mins ->
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.surfaceVariant,
+                                        shape = RoundedCornerShape(50)
+                                    ) {
+                                        Text(
+                                            text = "${JalaliCalendar.toPersianDigits(mins.toString())} دقیقه",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                }
+                                IconButton(
+                                    onClick = { onEditTask(nextActionTask) },
+                                    modifier = Modifier.size(48.dp)
                                 ) {
-                                    Text(
-                                        text = "${JalaliCalendar.toPersianDigits(mins.toString())} دقیقه",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                                    )
+                                    Icon(Icons.Rounded.Edit, contentDescription = "ویرایش کار", modifier = Modifier.size(20.dp))
                                 }
                             }
                         }
@@ -559,10 +578,14 @@ fun TodayScreen(
 
         // 5. Gentle Overdue Notice
         if (overdueTasks.isNotEmpty()) {
-            item {
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer),
-                    shape = MaterialTheme.shapes.medium
+            item(key = "overdue_card") {
+                LiquidGlassCard(
+                    accentColor = MaterialTheme.colorScheme.tertiary,
+                    elevated = true,
+                    shape = MaterialTheme.shapes.medium,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = 860.dp)
                 ) {
                     Row(
                         modifier = Modifier
@@ -575,19 +598,20 @@ fun TodayScreen(
                             Icon(
                                 Icons.Rounded.WarningAmber,
                                 contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onTertiaryContainer
+                                tint = MaterialTheme.colorScheme.tertiary
                             )
                             Spacer(Modifier.width(10.dp))
                             Column {
                                 Text(
                                     text = "${JalaliCalendar.toPersianDigits(overdueTasks.size.toString())} کار از زمان قبلی مانده",
                                     style = MaterialTheme.typography.titleSmall,
-                                    color = MaterialTheme.colorScheme.onTertiaryContainer
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
                                 )
                                 Text(
                                     text = "بدون استرس می‌توانی به فردا منتقلشان کنی.",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.85f)
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }
@@ -602,16 +626,25 @@ fun TodayScreen(
             }
         }
 
-        // 5.5 Upcoming Reminders Preview
+        // 5.5 Upcoming Reminders Preview (highlighting Urgent & Important)
         if (upcomingReminders.isNotEmpty()) {
-            item {
-                Card(
-                    onClick = onOpenLists,
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = auroraCardBorder(),
-                    shape = MaterialTheme.shapes.medium,
+            item(key = "upcoming_reminders_card") {
+                val hasUrgentReminder = upcomingReminders.any {
+                    it.isImportant || it.priority == TaskPriority.URGENT.name || it.priority == TaskPriority.HIGH.name
+                }
+                val sortedUpcoming = upcomingReminders.sortedWith(
+                    compareByDescending<ReminderEntity> {
+                        it.isImportant || it.priority == TaskPriority.URGENT.name || it.priority == TaskPriority.HIGH.name
+                    }.thenBy { it.triggerAtUtc }
+                )
+                LiquidGlassCard(
+                    onClick = onOpenReminders,
+                    accentColor = if (hasUrgentReminder) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                    elevated = hasUrgentReminder,
+                    shape = MaterialTheme.shapes.large,
                     modifier = Modifier
                         .fillMaxWidth()
+                        .widthIn(max = 860.dp)
                         .testTag("today_upcoming_reminders_card")
                 ) {
                     Column(
@@ -628,46 +661,50 @@ fun TodayScreen(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Icon(
-                                    Icons.Rounded.NotificationsActive,
+                                    if (hasUrgentReminder) Icons.Rounded.PriorityHigh else Icons.Rounded.NotificationsActive,
                                     contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary
+                                    tint = if (hasUrgentReminder) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
                                 )
                                 Text(
                                     text = "یادآورهای پیش‌رو (${JalaliCalendar.toPersianDigits(upcomingReminders.size.toString())})",
                                     style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold
+                                    fontWeight = FontWeight.Bold
                                 )
                             }
                             Text(
-                                text = "مشاهده در کارها",
+                                text = "مدیریت یادآورها",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.primary
                             )
                         }
-                        upcomingReminders.take(2).forEach { rem ->
+                        sortedUpcoming.take(3).forEach { rem ->
+                            val isUrg = rem.isImportant || rem.priority == TaskPriority.URGENT.name
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = "• ${rem.title.removePrefix("یادآوری: ").trim()}",
+                                    text = "${if (isUrg) "★ " else "• "}${rem.title.removePrefix("یادآوری: ").trim()}",
                                     style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurface,
+                                    fontWeight = if (isUrg) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = if (isUrg) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
                                     modifier = Modifier.weight(1f),
                                     maxLines = 1
                                 )
                                 Spacer(Modifier.width(8.dp))
-                                Text(
-                                    text = JalaliCalendar.formatRelativeDateTimeFa(
-                                        rem.triggerAtUtc,
-                                        System.currentTimeMillis(),
-                                        prefs.timeZoneId,
-                                        prefs.usePersianDigits
-                                    ),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
+                                TextButton(onClick = { onEditReminder(rem) }) {
+                                    Text(
+                                        text = JalaliCalendar.formatRelativeDateTimeFa(
+                                            rem.triggerAtUtc,
+                                            nowUtc,
+                                            prefs.timeZoneId,
+                                            prefs.usePersianDigits
+                                        ),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (isUrg) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+                                    )
+                                }
                             }
                         }
                     }
@@ -676,9 +713,11 @@ fun TodayScreen(
         }
 
         // 6. Adaptive Daily Plan Header
-        item {
+        item(key = "plan_header") {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 860.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -699,11 +738,12 @@ fun TodayScreen(
         }
 
         if (uiState.todayPlanSlots.isEmpty()) {
-            item {
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = auroraCardBorder(),
-                    shape = MaterialTheme.shapes.medium
+            item(key = "empty_plan") {
+                LiquidGlassCard(
+                    shape = MaterialTheme.shapes.medium,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = 860.dp)
                 ) {
                     Column(
                         modifier = Modifier
@@ -724,7 +764,7 @@ fun TodayScreen(
                 }
             }
         } else {
-            items(uiState.todayPlanSlots, key = { it.id }) { slot ->
+            items(uiState.todayPlanSlots, key = { it.id }, contentType = { "plan_slot" }) { slot ->
                 DailyPlanSlotCard(
                     slot = slot,
                     usePersianDigits = prefs.usePersianDigits,
@@ -733,7 +773,7 @@ fun TodayScreen(
             }
         }
 
-        item { Spacer(Modifier.height(76.dp)) }
+        item(key = "today_bottom_spacer") { Spacer(Modifier.height(76.dp)) }
     }
 }
 
@@ -779,17 +819,13 @@ private fun DailyPlanSlotCard(
     val timeLabel = JalaliCalendar.formatMinutesOfDay(slot.startMinuteOfDay, usePersianDigits)
     val durLabel = JalaliCalendar.toPersianDigits(slot.durationMinutes.toString())
 
-    Card(
+    LiquidGlassCard(
         onClick = { if (!isBreak) onToggle() },
-        colors = CardDefaults.cardColors(
-            containerColor = when {
-                isBreak -> MaterialTheme.colorScheme.surfaceVariant
-                slot.isCompleted -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f)
-                else -> MaterialTheme.colorScheme.surface
-            }
-        ),
-        border = auroraCardBorder(),
-        shape = MaterialTheme.shapes.medium
+        accentColor = if (slot.isCompleted) MaterialTheme.colorScheme.secondary else null,
+        shape = MaterialTheme.shapes.medium,
+        modifier = Modifier
+            .fillMaxWidth()
+            .widthIn(max = 860.dp)
     ) {
         Row(
             modifier = Modifier

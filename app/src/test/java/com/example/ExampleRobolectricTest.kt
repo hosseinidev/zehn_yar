@@ -292,4 +292,203 @@ class ExampleRobolectricTest {
         assertFalse(mapped.contains("MAX_TOKENS", ignoreCase = true))
         assertFalse(mapped.contains("Content generation", ignoreCase = true))
     }
+
+    @Test
+    fun `room migration 1 to 2 preserves existing tasks and reminders and adds v2 columns`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dbName = "migration_test_${System.currentTimeMillis()}.db"
+        val sqliteHelper = object : android.database.sqlite.SQLiteOpenHelper(context, dbName, null, 1) {
+            override fun onCreate(db: android.database.sqlite.SQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `tasks` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `description` TEXT NOT NULL,
+                        `listType` TEXT NOT NULL,
+                        `priority` TEXT NOT NULL,
+                        `status` TEXT NOT NULL,
+                        `scheduledAtUtc` INTEGER,
+                        `deadlineUtc` INTEGER,
+                        `estimatedMinutes` INTEGER,
+                        `isFixedEvent` INTEGER NOT NULL,
+                        `category` TEXT NOT NULL,
+                        `tagsCsv` TEXT NOT NULL,
+                        `parentTaskId` INTEGER,
+                        `dependsOnTaskId` INTEGER,
+                        `recurrenceRule` TEXT NOT NULL,
+                        `nextStepHint` TEXT NOT NULL,
+                        `energyRequired` TEXT NOT NULL,
+                        `createdAtUtc` INTEGER NOT NULL,
+                        `updatedAtUtc` INTEGER NOT NULL,
+                        `completedAtUtc` INTEGER
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `reminders` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `taskId` INTEGER,
+                        `title` TEXT NOT NULL,
+                        `message` TEXT NOT NULL,
+                        `triggerAtUtc` INTEGER NOT NULL,
+                        `repeatRule` TEXT NOT NULL,
+                        `isImportant` INTEGER NOT NULL,
+                        `snoozeCount` INTEGER NOT NULL,
+                        `isActive` INTEGER NOT NULL,
+                        `isFired` INTEGER NOT NULL,
+                        `createdAtUtc` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `sub_steps` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `taskId` INTEGER NOT NULL, `title` TEXT NOT NULL, `isDone` INTEGER NOT NULL, `orderIndex` INTEGER NOT NULL, FOREIGN KEY(`taskId`) REFERENCES `tasks`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )"
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_sub_steps_taskId` ON `sub_steps` (`taskId`)")
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `notes` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `title` TEXT NOT NULL, `content` TEXT NOT NULL, `category` TEXT NOT NULL, `tagsCsv` TEXT NOT NULL, `linkedTaskId` INTEGER, `summary` TEXT NOT NULL, `isPinned` INTEGER NOT NULL, `createdAtUtc` INTEGER NOT NULL, `updatedAtUtc` INTEGER NOT NULL)
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `daily_plan_slots` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `jalaliDateKey` TEXT NOT NULL, `taskId` INTEGER, `title` TEXT NOT NULL, `startMinuteOfDay` INTEGER NOT NULL, `durationMinutes` INTEGER NOT NULL, `slotType` TEXT NOT NULL, `isCompleted` INTEGER NOT NULL, `isAdaptiveRescheduled` INTEGER NOT NULL, `reasonFa` TEXT NOT NULL)
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `memory_facts` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `factKey` TEXT NOT NULL, `content` TEXT NOT NULL, `sourceType` TEXT NOT NULL, `linkedEntityId` INTEGER, `createdAtUtc` INTEGER NOT NULL, `lastAccessedUtc` INTEGER NOT NULL)
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `chat_messages` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `role` TEXT NOT NULL, `text` TEXT NOT NULL, `actionSummary` TEXT NOT NULL, `providerName` TEXT NOT NULL, `isOfflineFallback` INTEGER NOT NULL, `timestampUtc` INTEGER NOT NULL)
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `activity_logs` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `actionType` TEXT NOT NULL, `title` TEXT NOT NULL, `entityId` INTEGER, `durationMinutes` INTEGER NOT NULL, `jalaliDateKey` TEXT NOT NULL, `timestampUtc` INTEGER NOT NULL)
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `ai_usage_logs` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `providerId` TEXT NOT NULL, `modelId` TEXT NOT NULL, `inputChars` INTEGER NOT NULL, `outputChars` INTEGER NOT NULL, `latencyMs` INTEGER NOT NULL, `success` INTEGER NOT NULL, `errorSummary` TEXT NOT NULL, `timestampUtc` INTEGER NOT NULL)
+                    """.trimIndent()
+                )
+                db.execSQL("INSERT INTO tasks (title, description, listType, priority, status, isFixedEvent, category, tagsCsv, recurrenceRule, nextStepHint, energyRequired, createdAtUtc, updatedAtUtc) VALUES ('تسک قدیمی', '', 'PRIMARY_FOCUS', 'HIGH', 'TODO', 0, 'عمومی', '', 'NONE', '', 'MEDIUM', 1000, 1000)")
+                db.execSQL("INSERT INTO reminders (title, message, triggerAtUtc, repeatRule, isImportant, snoozeCount, isActive, isFired, createdAtUtc) VALUES ('یادآور قدیمی', '', 5000000, 'NONE', 1, 0, 1, 0, 1000)")
+            }
+            override fun onUpgrade(db: android.database.sqlite.SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+        }
+        sqliteHelper.writableDatabase.close()
+
+        val upgradedDb = androidx.room.Room.databaseBuilder(context, AppDatabase::class.java, dbName)
+            .addMigrations(AppDatabase.MIGRATION_1_2)
+            .allowMainThreadQueries()
+            .build()
+        val tasks = upgradedDb.taskDao().getActiveTasksOnce()
+        val rems = upgradedDb.reminderDao().getPendingActiveReminders()
+        assertEquals(1, tasks.size)
+        assertEquals("تسک قدیمی", tasks.first().title)
+        assertEquals(1, tasks.first().recurrenceInterval)
+        assertEquals(1, rems.size)
+        assertEquals("HIGH", rems.first().priority)
+        upgradedDb.close()
+    }
+
+    @Test
+    fun `dst spring forward and timezone remap preserve local wall clock time`() {
+        val berlinTz = TimeZone.getTimeZone("Europe/Berlin")
+        val beforeDst = Calendar.getInstance(berlinTz).apply {
+            set(2026, Calendar.MARCH, 28, 10, 30, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+
+        val afterDst = JalaliCalendar.addRecurrenceUtc(
+            baseUtcMillis = beforeDst,
+            ruleName = "DAILY",
+            interval = 1,
+            timeZoneId = "Europe/Berlin"
+        )
+        val (h, m) = JalaliCalendar.getLocalTimeParts(afterDst, "Europe/Berlin")
+        assertEquals(10, h)
+        assertEquals(30, m)
+
+        // Custom 3-day recurrence & 6-hour recurrence
+        val plus3Days = JalaliCalendar.addRecurrenceUtc(beforeDst, "CUSTOM_DAYS", 3, "Europe/Berlin")
+        val (h3, m3) = JalaliCalendar.getLocalTimeParts(plus3Days, "Europe/Berlin")
+        assertEquals(10, h3)
+        assertEquals(30, m3)
+
+        val plus6Hours = JalaliCalendar.addRecurrenceUtc(beforeDst, "CUSTOM_HOURS", 6, "Asia/Tehran")
+        assertEquals(beforeDst + 6 * 3600_000L, plus6Hours)
+
+        // Remap wall clock time from Asia/Tehran 14:15 to Europe/Berlin 14:15
+        val tehran1415 = JalaliCalendar.combineDayOffsetAndTime(beforeDst, 0, 14, 15, "Asia/Tehran")
+        val remappedBerlin = JalaliCalendar.remapWallClockTime(tehran1415, "Asia/Tehran", "Europe/Berlin")
+        val (rbH, rbM) = JalaliCalendar.getLocalTimeParts(remappedBerlin, "Europe/Berlin")
+        assertEquals(14, rbH)
+        assertEquals(15, rbM)
+    }
+
+    @Test
+    fun `custom lists and categories support create edit reorder delete with safe cascade`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = AppDatabase.getInstance(context)
+        val prefsRepo = UserPreferencesRepository(context)
+        val repo = ZehnYarRepository(db, prefsRepo)
+        repo.ensureDefaultListsAndCategoriesSeeded(UserPreferences())
+
+        val listId = repo.createCustomList("پروژه جدید", "توضیح پروژه", 0xFF8B5CF6L)
+        val lists = repo.getAllListsOnce()
+        val created = lists.first { it.id == listId }
+
+        val catId = repo.createCategory("دانشگاه", 0xFF10B981L)
+        val cats = repo.getAllCategoriesOnce()
+        val createdCat = cats.first { it.id == catId }
+
+        val taskId = repo.createTask(
+            com.example.core.data.db.TaskEntity(
+                title = "تمرین الگوریتم",
+                listType = created.listKey,
+                category = createdCat.name
+            )
+        )
+
+        repo.updateCategory(createdCat, "پژوهش", 0xFF06B6D4L)
+        val afterRename = repo.getTaskById(taskId)
+        assertEquals("پژوهش", afterRename?.category)
+
+        repo.deleteCustomList(created)
+        val afterListDelete = repo.getTaskById(taskId)
+        assertEquals(com.example.core.data.db.TaskListType.PRIMARY_FOCUS.name, afterListDelete?.listType)
+    }
+
+    @Test
+    fun `task editor sheet opens jalali date picker and time picker cleanly`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val vm = MainViewModel(context, userId = "", enableCloudSync = false)
+        composeRule.setContent {
+            ZehnYarTheme(isRtl = true) {
+                ZehnYarAppShell(viewModel = vm, isSignedIn = false, userEmail = null)
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("main_fab_quick_add").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("task_editor_title_input").assertIsDisplayed()
+        composeRule.onNodeWithTag("task_editor_pick_date_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("jalali_date_picker_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("confirm_jalali_date_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("task_editor_pick_time_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("liquid_time_picker_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("confirm_time_picker_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("task_editor_add_reminder_button").performScrollTo().assertIsDisplayed()
+    }
 }

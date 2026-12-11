@@ -1,0 +1,660 @@
+package com.example.ui.components
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.Repeat
+import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.example.core.data.db.CustomTaskListEntity
+import com.example.core.data.db.RecurrenceRule
+import com.example.core.data.db.ReminderEntity
+import com.example.core.data.db.TaskCategoryEntity
+import com.example.core.data.db.TaskEntity
+import com.example.core.data.db.TaskPriority
+import com.example.core.data.prefs.ReminderAlertMode
+import com.example.core.data.prefs.UserPreferences
+import com.example.core.time.JalaliCalendar
+import com.example.ui.theme.LiquidGlassCard
+
+data class ReminderDraft(
+    val id: Long = 0L,
+    val title: String = "",
+    val message: String = "",
+    val triggerAtUtc: Long = System.currentTimeMillis() + 30 * 60_000L,
+    val priority: TaskPriority = TaskPriority.HIGH,
+    val alertMode: ReminderAlertMode = ReminderAlertMode.SOUND_AND_VIBRATE,
+    val repeatRule: RecurrenceRule = RecurrenceRule.NONE,
+    val repeatInterval: Int = 1,
+    val isImportant: Boolean = false,
+    val offsetMinutesBeforeTask: Int? = null
+)
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun TaskEditorSheet(
+    prefs: UserPreferences,
+    existingTask: TaskEntity? = null,
+    existingReminders: List<ReminderEntity> = emptyList(),
+    defaultListKey: String,
+    customLists: List<CustomTaskListEntity>,
+    categories: List<TaskCategoryEntity>,
+    onOpenListsManager: () -> Unit,
+    onDismiss: () -> Unit,
+    onSave: (
+        title: String,
+        description: String,
+        listKey: String,
+        category: String,
+        priority: TaskPriority,
+        estimatedMinutes: Int?,
+        scheduledAtUtc: Long?,
+        isFixedEvent: Boolean,
+        recurrenceRule: RecurrenceRule,
+        recurrenceInterval: Int,
+        nextStepHint: String,
+        reminders: List<ReminderDraft>
+    ) -> Unit
+) {
+    val tzId = prefs.timeZoneId
+    val now = remember { System.currentTimeMillis() }
+    val initialUtc = existingTask?.scheduledAtUtc
+    val initialJalali = remember(initialUtc, tzId) {
+        initialUtc?.let { JalaliCalendar.fromUtcMillis(it, tzId) }
+    }
+    val initialTimeParts = remember(initialUtc, tzId) {
+        initialUtc?.let { JalaliCalendar.getLocalTimeParts(it, tzId) }
+    }
+
+    var title by remember { mutableStateOf(existingTask?.title.orEmpty()) }
+    var description by remember { mutableStateOf(existingTask?.description.orEmpty()) }
+    var nextStepHint by remember { mutableStateOf(existingTask?.nextStepHint.orEmpty()) }
+    var selectedListKey by remember {
+        mutableStateOf(
+            existingTask?.listType
+                ?: customLists.firstOrNull { it.listKey == defaultListKey }?.listKey
+                ?: customLists.firstOrNull()?.listKey
+                ?: defaultListKey
+        )
+    }
+    var selectedCategory by remember {
+        mutableStateOf(existingTask?.category?.ifBlank { "عمومی" } ?: "عمومی")
+    }
+    var priority by remember {
+        mutableStateOf(
+            existingTask?.let { runCatching { TaskPriority.valueOf(it.priority) }.getOrNull() }
+                ?: prefs.defaultTaskPriority
+        )
+    }
+    var isFixedEvent by remember { mutableStateOf(existingTask?.isFixedEvent ?: false) }
+
+    var pickedJalaliTriple by remember {
+        mutableStateOf(initialJalali?.let { Triple(it.year, it.month, it.day) })
+    }
+    var pickedHour by remember { mutableStateOf(initialTimeParts?.first) }
+    var pickedMinute by remember { mutableStateOf(initialTimeParts?.second) }
+
+    var estimatedMinutes by remember { mutableStateOf(existingTask?.estimatedMinutes) }
+    var recurrenceRule by remember {
+        mutableStateOf(
+            existingTask?.let { runCatching { RecurrenceRule.valueOf(it.recurrenceRule) }.getOrNull() }
+                ?: RecurrenceRule.NONE
+        )
+    }
+    var recurrenceInterval by remember {
+        mutableIntStateOf((existingTask?.recurrenceInterval ?: 1).coerceAtLeast(1))
+    }
+
+    val reminderDrafts = remember {
+        mutableStateListOf<ReminderDraft>().apply {
+            existingReminders.forEach { r ->
+                add(
+                    ReminderDraft(
+                        id = r.id,
+                        title = r.title.removePrefix("یادآوری: ").trim(),
+                        message = r.message,
+                        triggerAtUtc = r.triggerAtUtc,
+                        priority = runCatching { TaskPriority.valueOf(r.priority) }.getOrDefault(TaskPriority.HIGH),
+                        alertMode = runCatching { ReminderAlertMode.valueOf(r.alertMode) }
+                            .getOrDefault(prefs.reminderAlertMode),
+                        repeatRule = runCatching { RecurrenceRule.valueOf(r.repeatRule) }.getOrDefault(RecurrenceRule.NONE),
+                        repeatInterval = r.repeatInterval.coerceAtLeast(1),
+                        isImportant = r.isImportant,
+                        offsetMinutesBeforeTask = r.offsetMinutesBeforeTask
+                    )
+                )
+            }
+        }
+    }
+
+    var showDatePicker by remember { mutableStateOf(false) }
+    var showTimePicker by remember { mutableStateOf(false) }
+    var editingReminderIdx by remember { mutableIntStateOf(-1) }
+    var showNestedReminderDialog by remember { mutableStateOf(false) }
+
+    fun computeScheduledUtc(): Long? {
+        if (pickedJalaliTriple == null && pickedHour == null) return null
+        val today = JalaliCalendar.fromUtcMillis(now, tzId)
+        val (jy, jm, jd) = pickedJalaliTriple ?: Triple(today.year, today.month, today.day)
+        val h = pickedHour ?: 9
+        val m = pickedMinute ?: 0
+        return JalaliCalendar.jalaliDateToUtcMillis(jy, jm, jd, h, m, tzId)
+    }
+
+    if (showDatePicker) {
+        val seedUtc = computeScheduledUtc() ?: now
+        LiquidJalaliDatePickerDialog(
+            initialUtcMillis = seedUtc,
+            timeZoneId = tzId,
+            usePersianDigits = prefs.usePersianDigits,
+            onDismiss = { showDatePicker = false },
+            onDateSelected = { y, m, d -> pickedJalaliTriple = Triple(y, m, d) },
+            onClearDate = {
+                pickedJalaliTriple = null
+                pickedHour = null
+                pickedMinute = null
+            }
+        )
+    }
+
+    if (showTimePicker) {
+        LiquidTimePickerDialog(
+            initialHour24 = pickedHour ?: 10,
+            initialMinute = pickedMinute ?: 0,
+            usePersianDigits = prefs.usePersianDigits,
+            onDismiss = { showTimePicker = false },
+            onTimeSelected = { h, min ->
+                pickedHour = h
+                pickedMinute = min
+                if (pickedJalaliTriple == null) {
+                    val today = JalaliCalendar.fromUtcMillis(now, tzId)
+                    pickedJalaliTriple = Triple(today.year, today.month, today.day)
+                }
+            },
+            onClearTime = {
+                pickedHour = null
+                pickedMinute = null
+            }
+        )
+    }
+
+    // Use a Dialog instead of stacking a second ModalBottomSheet over an active ModalBottomSheet
+    if (showNestedReminderDialog) {
+        val currentDraft = reminderDrafts.getOrNull(editingReminderIdx) ?: ReminderDraft(
+            title = title.ifBlank { "یادآوری کار" },
+            message = prefs.customReminderMessage,
+            triggerAtUtc = (computeScheduledUtc() ?: (now + 30 * 60_000L)),
+            priority = priority,
+            alertMode = prefs.reminderAlertMode,
+            isImportant = priority == TaskPriority.URGENT || priority == TaskPriority.HIGH
+        )
+        ReminderEditorDialog(
+            prefs = prefs,
+            initialDraft = currentDraft,
+            tasks = emptyList(),
+            selectedTaskId = existingTask?.id,
+            taskScheduledUtc = computeScheduledUtc(),
+            onDismiss = {
+                showNestedReminderDialog = false
+                editingReminderIdx = -1
+            },
+            onSave = { savedDraft, _ ->
+                if (editingReminderIdx in reminderDrafts.indices) {
+                    reminderDrafts[editingReminderIdx] = savedDraft
+                } else {
+                    reminderDrafts.add(savedDraft)
+                }
+                showNestedReminderDialog = false
+                editingReminderIdx = -1
+            }
+        )
+    }
+
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val scrollState = rememberScrollState()
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        contentWindowInsets = { WindowInsets(0) }
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .imePadding()
+        ) {
+            // Sticky Header
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (existingTask == null) "ایجاد وظیفه و زمان‌بندی دقیق" else "ویرایش وظیفه",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.weight(1f)
+                )
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.testTag("close_task_editor_button")
+                ) {
+                    Icon(Icons.Rounded.Close, contentDescription = "بستن فرم")
+                }
+            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+
+            // Bounded Scrollable Form Body (never locks scroll; IME and footer stay cleanly separated)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
+                    .verticalScroll(scrollState)
+                    .padding(horizontal = 20.dp, vertical = 12.dp)
+                    .testTag("task_editor_scroll_container"),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                OutlinedTextField(
+                    value = title,
+                    onValueChange = { title = it },
+                    label = { Text("عنوان وظیفه") },
+                    placeholder = { Text("مثلاً: ارسال گزارش مالی ماهانه") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("task_editor_title_input")
+                )
+
+                OutlinedTextField(
+                    value = description,
+                    onValueChange = { description = it },
+                    label = { Text("توضیحات (اختیاری)") },
+                    minLines = 2,
+                    maxLines = 4,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                OutlinedTextField(
+                    value = nextStepHint,
+                    onValueChange = { nextStepHint = it },
+                    label = { Text("کوچک‌ترین قدم شروع (اختیاری)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                // List & Category Selection
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("فهرست مقصد", style = MaterialTheme.typography.labelLarge)
+                    TextButton(onClick = onOpenListsManager) {
+                        Text("مدیریت فهرست و دسته‌ها")
+                    }
+                }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    customLists.forEach { list ->
+                        FilterChip(
+                            selected = selectedListKey == list.listKey,
+                            onClick = { selectedListKey = list.listKey },
+                            leadingIcon = {
+                                Box(
+                                    modifier = Modifier
+                                        .size(10.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(list.colorHex))
+                                )
+                            },
+                            label = { Text(list.title) }
+                        )
+                    }
+                }
+
+                Text("دسته‌بندی", style = MaterialTheme.typography.labelLarge)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    categories.forEach { cat ->
+                        FilterChip(
+                            selected = selectedCategory == cat.name,
+                            onClick = { selectedCategory = cat.name },
+                            leadingIcon = {
+                                Box(
+                                    modifier = Modifier
+                                        .size(10.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(cat.colorHex))
+                                )
+                            },
+                            label = { Text(cat.name) }
+                        )
+                    }
+                }
+
+                // Date & Time Pickers
+                Text(
+                    text = "تاریخ و ساعت دقیق (${JalaliCalendar.formatZoneSummaryFa(tzId, now, prefs.usePersianDigits)})",
+                    style = MaterialTheme.typography.labelLarge
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                    val dateText = pickedJalaliTriple?.let { (y, m, d) ->
+                        JalaliCalendar.fromUtcMillis(
+                            JalaliCalendar.jalaliDateToUtcMillis(y, m, d, 12, 0, tzId),
+                            tzId
+                        ).formatFa(prefs.usePersianDigits, includeDayOfWeek = false)
+                    } ?: "انتخاب تاریخ"
+                    OutlinedButton(
+                        onClick = { showDatePicker = true },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("task_editor_pick_date_button")
+                    ) {
+                        Icon(Icons.Rounded.CalendarMonth, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(dateText, maxLines = 1)
+                    }
+
+                    val timeText = if (pickedHour != null) {
+                        val raw = "%02d:%02d".format(pickedHour, pickedMinute ?: 0)
+                        if (prefs.usePersianDigits) JalaliCalendar.toPersianDigits(raw) else raw
+                    } else {
+                        "انتخاب ساعت"
+                    }
+                    OutlinedButton(
+                        onClick = { showTimePicker = true },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("task_editor_pick_time_button")
+                    ) {
+                        Icon(Icons.Rounded.Schedule, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(timeText, maxLines = 1)
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "قرار قطعی (زمان ثابت و بدون جابه‌جایی)",
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Switch(checked = isFixedEvent, onCheckedChange = { isFixedEvent = it })
+                }
+
+                // Duration Selection
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Icon(Icons.Rounded.Timer, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                    Text("مدت‌زمان انجام کار", style = MaterialTheme.typography.labelLarge)
+                }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(null to "نامشخص", 15 to "۱۵د", 30 to "۳۰د", 45 to "۴۵د", 60 to "۶۰د", 90 to "۹۰د").forEach { (m, label) ->
+                        FilterChip(
+                            selected = estimatedMinutes == m,
+                            onClick = { estimatedMinutes = m },
+                            label = { Text(label) }
+                        )
+                    }
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text("مدت سفارشی:", style = MaterialTheme.typography.bodySmall)
+                    IconButton(onClick = {
+                        val cur = estimatedMinutes ?: 25
+                        estimatedMinutes = (cur - 5).coerceAtLeast(5)
+                    }) {
+                        Icon(Icons.Rounded.Remove, contentDescription = "کاهش مدت")
+                    }
+                    val estLabel = estimatedMinutes?.let {
+                        val v = "$it دقیقه"
+                        if (prefs.usePersianDigits) JalaliCalendar.toPersianDigits(v) else v
+                    } ?: "تعیین نشده"
+                    Text(estLabel, fontWeight = FontWeight.SemiBold)
+                    IconButton(onClick = {
+                        val cur = estimatedMinutes ?: 20
+                        estimatedMinutes = (cur + 5).coerceAtMost(480)
+                    }) {
+                        Icon(Icons.Rounded.Add, contentDescription = "افزایش مدت")
+                    }
+                }
+
+                // Priority
+                Text("اولویت", style = MaterialTheme.typography.labelLarge)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TaskPriority.entries.forEach { p ->
+                        FilterChip(
+                            selected = priority == p,
+                            onClick = { priority = p },
+                            label = { Text(prefs.priorityLabel(p)) }
+                        )
+                    }
+                }
+
+                // Recurrence
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Icon(Icons.Rounded.Repeat, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                    Text("الگوی تکرار", style = MaterialTheme.typography.labelLarge)
+                }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(
+                        RecurrenceRule.NONE,
+                        RecurrenceRule.DAILY,
+                        RecurrenceRule.WEEKLY,
+                        RecurrenceRule.MONTHLY,
+                        RecurrenceRule.CUSTOM_HOURS,
+                        RecurrenceRule.CUSTOM_DAYS,
+                        RecurrenceRule.CUSTOM_WEEKS
+                    ).forEach { r ->
+                        FilterChip(
+                            selected = recurrenceRule == r,
+                            onClick = { recurrenceRule = r },
+                            label = { Text(r.labelFa) },
+                            modifier = Modifier.testTag("recurrence_chip_${r.name}")
+                        )
+                    }
+                }
+                if (recurrenceRule != RecurrenceRule.NONE) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text("بازه تکرار:", style = MaterialTheme.typography.bodySmall)
+                        IconButton(onClick = { recurrenceInterval = (recurrenceInterval - 1).coerceAtLeast(1) }) {
+                            Icon(Icons.Rounded.Remove, contentDescription = "کاهش بازه")
+                        }
+                        Text(
+                            text = recurrenceRule.formatFa(recurrenceInterval, prefs.usePersianDigits),
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        IconButton(onClick = { recurrenceInterval = (recurrenceInterval + 1).coerceAtMost(90) }) {
+                            Icon(Icons.Rounded.Add, contentDescription = "افزایش بازه")
+                        }
+                    }
+                }
+
+                HorizontalDivider()
+
+                // Multiple Independent Reminders per Task
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Icon(Icons.Rounded.NotificationsActive, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Text(
+                            text = "یادآورهای این کار (${JalaliCalendar.toPersianDigits(reminderDrafts.size.toString())})",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            editingReminderIdx = -1
+                            showNestedReminderDialog = true
+                        },
+                        modifier = Modifier.testTag("task_editor_add_reminder_button")
+                    ) {
+                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("افزودن یادآور")
+                    }
+                }
+
+                reminderDrafts.forEachIndexed { idx, draft ->
+                    LiquidGlassCard(shape = RoundedCornerShape(16.dp)) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = draft.title.ifBlank { title.ifBlank { "یادآور" } },
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                val whenText = if (draft.offsetMinutesBeforeTask != null) {
+                                    "${JalaliCalendar.toPersianDigits(draft.offsetMinutesBeforeTask.toString())} دقیقه قبل از کار"
+                                } else {
+                                    JalaliCalendar.formatRelativeDateTimeFa(draft.triggerAtUtc, now, tzId, prefs.usePersianDigits)
+                                }
+                                Text(
+                                    text = "$whenText • ${prefs.priorityLabel(draft.priority)} • ${draft.alertMode.labelFa}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            IconButton(onClick = {
+                                editingReminderIdx = idx
+                                showNestedReminderDialog = true
+                            }) {
+                                Icon(Icons.Rounded.Edit, contentDescription = "ویرایش یادآور")
+                            }
+                            IconButton(onClick = { reminderDrafts.removeAt(idx) }) {
+                                Icon(Icons.Rounded.DeleteOutline, contentDescription = "حذف یادآور")
+                            }
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(4.dp))
+            }
+
+            // Sticky Action Footer (always visible & clickable, never trapped off-screen)
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 12.dp)
+            ) {
+                Button(
+                    onClick = {
+                        val scheduledUtc = computeScheduledUtc()
+                        val normalizedDrafts = reminderDrafts.map { d ->
+                            val resolvedTrigger = if (d.offsetMinutesBeforeTask != null && scheduledUtc != null) {
+                                (scheduledUtc - d.offsetMinutesBeforeTask * 60_000L).coerceAtLeast(now + 10_000L)
+                            } else {
+                                d.triggerAtUtc
+                            }
+                            d.copy(
+                                title = d.title.ifBlank { title.trim() },
+                                triggerAtUtc = resolvedTrigger
+                            )
+                        }
+                        onSave(
+                            title.trim(),
+                            description.trim(),
+                            selectedListKey,
+                            selectedCategory,
+                            priority,
+                            estimatedMinutes,
+                            scheduledUtc,
+                            isFixedEvent && scheduledUtc != null,
+                            recurrenceRule,
+                            recurrenceInterval,
+                            nextStepHint.trim(),
+                            normalizedDrafts
+                        )
+                        onDismiss()
+                    },
+                    enabled = title.isNotBlank(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(50.dp)
+                        .testTag("save_task_editor_button")
+                ) {
+                    Icon(Icons.Rounded.Check, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text(if (existingTask == null) "ثبت وظیفه" else "ذخیره تغییرات")
+                }
+            }
+        }
+    }
+}

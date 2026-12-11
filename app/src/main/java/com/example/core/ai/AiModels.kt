@@ -139,7 +139,8 @@ data class AiTurnRequest(
     val userMessage: String,
     val systemInstruction: String,
     val promptWithContext: String,
-    val preferredModelId: String
+    val preferredModelId: String,
+    val timeZoneId: String = JalaliCalendar.deviceZoneId()
 )
 
 sealed interface AiProviderResult {

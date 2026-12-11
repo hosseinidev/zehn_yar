@@ -19,8 +19,7 @@
         },
         "listType": {
           "type": "string",
-          "enum": ["PRIMARY_FOCUS", "BACKLOG_LIFE"],
-          "description": "Dual list destination"
+          "description": "Custom or built-in list key (PRIMARY_FOCUS, BACKLOG_LIFE, or CUSTOM_*)"
         },
         "priority": {
           "type": "string",
@@ -47,6 +46,23 @@
         "scheduledAtUtc": {
           "type": "integer",
           "description": "Optional scheduled epoch millis in UTC"
+        },
+        "recurrenceRule": {
+          "type": "string",
+          "enum": ["NONE", "DAILY", "WEEKLY", "MONTHLY", "CUSTOM_HOURS", "CUSTOM_DAYS", "CUSTOM_WEEKS"],
+          "description": "Optional recurrence rule"
+        },
+        "recurrenceInterval": {
+          "type": "integer",
+          "description": "Recurrence interval (>= 1)"
+        },
+        "scheduledTimeZoneId": {
+          "type": "string",
+          "description": "IANA timezone ID used to schedule this task"
+        },
+        "nextStepHint": {
+          "type": "string",
+          "description": "Optional gentle first micro-step hint"
         },
         "createdAt": {
           "type": "string",

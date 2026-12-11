@@ -2,37 +2,45 @@ package com.example.ui.components
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AddTask
-import androidx.compose.material.icons.rounded.AlarmAdd
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -50,11 +58,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.R
-import com.example.core.data.db.RecurrenceRule
-import com.example.core.data.db.TaskListType
-import com.example.core.data.db.TaskPriority
-import com.example.core.data.prefs.UserPreferences
 import com.example.core.time.JalaliCalendar
+import com.example.ui.theme.LiquidGlassCard
 import kotlinx.coroutines.delay
 
 @Composable
@@ -65,12 +70,10 @@ fun CalmEmptyState(
     onAction: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
-    Card(
-        modifier = modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surface
-        ),
-        border = com.example.ui.theme.auroraCardBorder(),
+    LiquidGlassCard(
+        modifier = modifier
+            .fillMaxWidth()
+            .widthIn(max = 640.dp),
         shape = MaterialTheme.shapes.large
     ) {
         Column(
@@ -106,153 +109,12 @@ fun CalmEmptyState(
                 Spacer(modifier = Modifier.height(16.dp))
                 Button(
                     onClick = onAction,
-                    modifier = Modifier.testTag("empty_state_action_button")
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("empty_state_action_button")
                 ) {
                     Text(actionLabel)
                 }
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
-@Composable
-fun QuickAddTaskSheet(
-    prefs: UserPreferences,
-    defaultListType: TaskListType,
-    onDismiss: () -> Unit,
-    onSave: (
-        title: String,
-        listType: TaskListType,
-        priority: TaskPriority,
-        estimatedMinutes: Int?,
-        dayOffset: Int?,
-        hour24: Int?,
-        minute: Int?,
-        isFixedEvent: Boolean,
-        category: String,
-        recurrence: RecurrenceRule
-    ) -> Unit
-) {
-    var title by remember { mutableStateOf("") }
-    var listType by remember { mutableStateOf(defaultListType) }
-    var priority by remember(prefs.defaultTaskPriority) { mutableStateOf(prefs.defaultTaskPriority) }
-    var selectedDayOffset by remember { mutableStateOf<Int?>(0) }
-    var selectedHour by remember { mutableStateOf<Int?>(null) }
-    var selectedEst by remember { mutableStateOf<Int?>(null) }
-    var isFixed by remember { mutableStateOf(false) }
-    var recurrence by remember { mutableStateOf(RecurrenceRule.NONE) }
-    var category by remember { mutableStateOf("عمومی") }
-
-    ModalBottomSheet(onDismissRequest = onDismiss) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Rounded.AddTask, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                Spacer(Modifier.width(8.dp))
-                Text("ثبت سریع کار", style = MaterialTheme.typography.titleLarge)
-            }
-
-            OutlinedTextField(
-                value = title,
-                onValueChange = { title = it },
-                label = { Text("چه کاری در ذهنت هست؟") },
-                placeholder = { Text("مثلاً: تماس با دکتر یا ارسال فایل پروژه") },
-                singleLine = true,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("quick_task_title_input")
-            )
-
-            Text("فهرست مقصد", style = MaterialTheme.typography.labelLarge)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(
-                    selected = listType == TaskListType.PRIMARY_FOCUS,
-                    onClick = { listType = TaskListType.PRIMARY_FOCUS },
-                    label = { Text(prefs.listOneTitle.take(20)) }
-                )
-                FilterChip(
-                    selected = listType == TaskListType.BACKLOG_LIFE,
-                    onClick = { listType = TaskListType.BACKLOG_LIFE },
-                    label = { Text(prefs.listTwoTitle.take(20)) }
-                )
-            }
-
-            Text("زمان و ساعت (اختیاری)", style = MaterialTheme.typography.labelLarge)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(null to "بدون زمان", 0 to "امروز", 1 to "فردا", 2 to "پس‌فردا").forEach { (offset, label) ->
-                    FilterChip(
-                        selected = selectedDayOffset == offset,
-                        onClick = { selectedDayOffset = offset },
-                        label = { Text(label) }
-                    )
-                }
-            }
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(null to "ساعت آزاد", 9 to "۰۹:۰۰", 11 to "۱۱:۰۰", 15 to "۱۵:۰۰", 18 to "۱۸:۰۰", 20 to "۲۰:۰۰")
-                    .forEach { (h, label) ->
-                        FilterChip(
-                            selected = selectedHour == h,
-                            onClick = { selectedHour = h },
-                            label = { Text(label) }
-                        )
-                    }
-            }
-
-            Text("اولویت و مدت تخمینی", style = MaterialTheme.typography.labelLarge)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TaskPriority.entries.forEach { p ->
-                    FilterChip(
-                        selected = priority == p,
-                        onClick = { priority = p },
-                        label = { Text(prefs.priorityLabel(p)) }
-                    )
-                }
-            }
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(null to "نامشخص", 15 to "۱۵ دقیقه", 30 to "۳۰ دقیقه", 60 to "۶۰ دقیقه").forEach { (m, label) ->
-                    FilterChip(
-                        selected = selectedEst == m,
-                        onClick = { selectedEst = m },
-                        label = { Text(label) }
-                    )
-                }
-            }
-
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(
-                    selected = isFixed,
-                    onClick = { isFixed = !isFixed },
-                    label = { Text("قرار قطعی (جابه‌جا نشود)") }
-                )
-                FilterChip(
-                    selected = recurrence == RecurrenceRule.DAILY,
-                    onClick = {
-                        recurrence = if (recurrence == RecurrenceRule.DAILY) RecurrenceRule.NONE else RecurrenceRule.DAILY
-                    },
-                    label = { Text("تکرار روزانه") }
-                )
-            }
-
-            Button(
-                onClick = {
-                    onSave(title, listType, priority, selectedEst, selectedDayOffset, selectedHour, 0, isFixed, category, recurrence)
-                    onDismiss()
-                },
-                enabled = title.isNotBlank(),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-                    .testTag("save_quick_task_button")
-            ) {
-                Icon(Icons.Rounded.Check, contentDescription = null)
-                Spacer(Modifier.width(8.dp))
-                Text("ثبت کار")
             }
         }
     }
@@ -271,119 +133,111 @@ fun QuickAddNoteSheet(
     var title by remember(initialTitle) { mutableStateOf(initialTitle) }
     var content by remember(initialContent) { mutableStateOf(initialContent) }
     var category by remember(initialCategory) { mutableStateOf(initialCategory.ifBlank { "ایده" }) }
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val scrollState = rememberScrollState()
 
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        contentWindowInsets = { WindowInsets(0) }
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .navigationBarsPadding()
+                .imePadding()
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Rounded.EditNote, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = if (isEditing) "ویرایش یادداشت" else "ثبت سریع فکر یا یادداشت",
-                    style = MaterialTheme.typography.titleLarge
-                )
-            }
-            OutlinedTextField(
-                value = title,
-                onValueChange = { title = it },
-                label = { Text("عنوان کوتاه (اختیاری)") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
-            OutlinedTextField(
-                value = content,
-                onValueChange = { content = it },
-                label = { Text("متن یادداشت یا ایده...") },
-                minLines = 3,
-                maxLines = 6,
+            // Sticky Header
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .testTag("quick_note_content_input")
-            )
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("ایده", "کار", "شخصی", "خرید", "یادگیری").forEach { cat ->
-                    FilterChip(
-                        selected = category == cat,
-                        onClick = { category = cat },
-                        label = { Text(cat) }
+                    .padding(horizontal = 20.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Rounded.EditNote, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = if (isEditing) "ویرایش یادداشت" else "ثبت سریع فکر یا یادداشت",
+                        style = MaterialTheme.typography.titleLarge
                     )
                 }
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("close_quick_note_button")
+                ) {
+                    Icon(Icons.Rounded.Close, contentDescription = "بستن")
+                }
             }
-            Button(
-                onClick = {
-                    onSave(title, content, category)
-                    onDismiss()
-                },
-                enabled = content.isNotBlank() || title.isNotBlank(),
+
+            // Scrollable Body
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(48.dp)
-                    .testTag("save_quick_note_button")
+                    .weight(1f, fill = false)
+                    .verticalScroll(scrollState)
+                    .padding(horizontal = 20.dp, vertical = 8.dp)
+                    .testTag("quick_note_scroll_container"),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Text(if (isEditing) "ثبت تغییرات" else "ذخیره یادداشت")
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
-@Composable
-fun QuickAddReminderSheet(
-    onDismiss: () -> Unit,
-    onSave: (title: String, minutesFromNow: Int) -> Unit
-) {
-    var title by remember { mutableStateOf("") }
-    var delayMin by remember { mutableIntStateOf(30) }
-
-    ModalBottomSheet(onDismissRequest = onDismiss) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Rounded.AlarmAdd, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                Spacer(Modifier.width(8.dp))
-                Text("تنظیم یادآوری سریع", style = MaterialTheme.typography.titleLarge)
-            }
-            OutlinedTextField(
-                value = title,
-                onValueChange = { title = it },
-                label = { Text("چه چیزی را یادآوری کنم؟") },
-                singleLine = true,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("quick_reminder_title_input")
-            )
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(5 to "۵ دقیقه دیگر", 15 to "۱۵ دقیقه دیگر", 30 to "۳۰ دقیقه دیگر", 60 to "۱ ساعت دیگر", 180 to "۳ ساعت دیگر")
-                    .forEach { (m, label) ->
+                OutlinedTextField(
+                    value = title,
+                    onValueChange = { title = it },
+                    label = { Text("عنوان کوتاه (اختیاری)") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("quick_note_title_input")
+                )
+                OutlinedTextField(
+                    value = content,
+                    onValueChange = { content = it },
+                    label = { Text("متن یادداشت یا ایده...") },
+                    minLines = 3,
+                    maxLines = 6,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("quick_note_content_input")
+                )
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("ایده", "کار", "شخصی", "خرید", "یادگیری").forEach { cat ->
                         FilterChip(
-                            selected = delayMin == m,
-                            onClick = { delayMin = m },
-                            label = { Text(label) }
+                            selected = category == cat,
+                            onClick = { category = cat },
+                            label = { Text(cat) },
+                            modifier = Modifier.heightIn(min = 40.dp)
                         )
                     }
+                }
+                Spacer(Modifier.height(4.dp))
             }
-            Button(
-                onClick = {
-                    onSave(title, delayMin)
-                    onDismiss()
-                },
-                enabled = title.isNotBlank(),
+
+            // Sticky Footer
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(48.dp)
-                    .testTag("save_quick_reminder_button")
+                    .padding(horizontal = 20.dp, vertical = 12.dp)
             ) {
-                Text("فعال‌سازی یادآوری")
+                Button(
+                    onClick = {
+                        onSave(title, content, category)
+                        onDismiss()
+                    },
+                    enabled = content.isNotBlank() || title.isNotBlank(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 50.dp)
+                        .testTag("save_quick_note_button")
+                ) {
+                    Text(if (isEditing) "ثبت تغییرات" else "ذخیره یادداشت")
+                }
             }
         }
     }

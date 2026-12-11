@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -18,8 +19,6 @@ import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -43,7 +42,7 @@ import androidx.compose.ui.unit.dp
 import com.example.core.ai.AiModelCatalog
 import com.example.core.ai.toFriendlyAiErrorFa
 import com.example.core.data.prefs.AiProviderId
-import com.example.ui.theme.auroraCardBorder
+import com.example.ui.theme.LiquidGlassCard
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -85,9 +84,10 @@ fun LazyListScope.settingsAiProvidersSection(
 ) {
     // 4a. Primary Provider Selector & Security Banner
     item(key = "ai_primary_selector") {
-        Card(
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            border = auroraCardBorder()
+        LiquidGlassCard(
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 860.dp)
         ) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
@@ -152,9 +152,10 @@ fun LazyListScope.settingsAiProvidersSection(
         var geminiLoading by remember { mutableStateOf(false) }
         var geminiStatus by remember { mutableStateOf<String?>(null) }
 
-        Card(
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            border = auroraCardBorder()
+        LiquidGlassCard(
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 860.dp)
         ) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(
@@ -236,9 +237,10 @@ fun LazyListScope.settingsAiProvidersSection(
         var openRouterLoading by remember { mutableStateOf(false) }
         var openRouterStatus by remember { mutableStateOf<String?>(null) }
 
-        Card(
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            border = auroraCardBorder()
+        LiquidGlassCard(
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 860.dp)
         ) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(
@@ -344,9 +346,10 @@ fun LazyListScope.settingsAiProvidersSection(
         var ollamaLoading by remember { mutableStateOf(false) }
         var ollamaStatus by remember { mutableStateOf<String?>(null) }
 
-        Card(
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            border = auroraCardBorder()
+        LiquidGlassCard(
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 860.dp)
         ) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 // NVIDIA NIM

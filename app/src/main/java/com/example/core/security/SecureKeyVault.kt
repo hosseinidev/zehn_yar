@@ -25,9 +25,11 @@ private const val GCM_TAG_BITS = 128
 class SecureKeyVault(context: Context) {
 
     private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private val memoryCache = java.util.concurrent.ConcurrentHashMap<String, String>()
 
     fun saveSecret(keyName: String, plainValue: String) {
         val cleaned = plainValue.trim()
+        memoryCache[keyName] = cleaned
         if (cleaned.isEmpty()) {
             prefs.edit().remove(keyName).apply()
             return
@@ -37,9 +39,11 @@ class SecureKeyVault(context: Context) {
     }
 
     fun getSecret(keyName: String): String {
+        memoryCache[keyName]?.let { return it }
         val stored = prefs.getString(keyName, null).orEmpty()
-        if (stored.isBlank()) return ""
-        return decryptFromBase64(stored)
+        val decrypted = if (stored.isBlank()) "" else decryptFromBase64(stored)
+        memoryCache[keyName] = decrypted
+        return decrypted
     }
 
     private fun getOrCreateKey(): SecretKey? {

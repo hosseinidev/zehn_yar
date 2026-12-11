@@ -12,8 +12,11 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.example.core.data.db.EnergyLevel
 import com.example.core.data.db.TaskPriority
 import com.example.core.security.SecureKeyVault
+import com.example.core.time.JalaliCalendar
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "zehnyar_prefs")
@@ -36,7 +39,8 @@ enum class ReminderAlertMode(val labelFa: String, val descFa: String) {
 
 data class UserPreferences(
     val language: String = "fa",
-    val timeZoneId: String = "Asia/Tehran",
+    val autoSyncDeviceTimeZone: Boolean = true,
+    val timeZoneId: String = JalaliCalendar.deviceZoneId(),
     val usePersianDigits: Boolean = true,
     val fontScale: Float = 1.0f,
     val listOneTitle: String = "فهرست امروز و تمرکز",
@@ -97,7 +101,9 @@ class UserPreferencesRepository(private val context: Context) {
 
     private object Keys {
         val LANGUAGE = stringPreferencesKey("language")
+        val AUTO_SYNC_TIMEZONE = booleanPreferencesKey("auto_sync_timezone")
         val TIMEZONE = stringPreferencesKey("timezone")
+        val LAST_SYNCED_TIMEZONE = stringPreferencesKey("last_synced_timezone")
         val PERSIAN_DIGITS = booleanPreferencesKey("persian_digits")
         val FONT_SCALE = floatPreferencesKey("font_scale")
         val LIST_ONE_TITLE = stringPreferencesKey("list_one_title")
@@ -157,9 +163,17 @@ class UserPreferencesRepository(private val context: Context) {
         }
         val geminiDirectKey = vault.getSecret(SecureKeyVault.KEY_GEMINI_DIRECT)
 
+        val autoSyncTz = p[Keys.AUTO_SYNC_TIMEZONE] ?: true
+        val resolvedTimeZone = if (autoSyncTz) {
+            JalaliCalendar.deviceZoneId()
+        } else {
+            p[Keys.TIMEZONE]?.takeIf { it.isNotBlank() } ?: JalaliCalendar.deviceZoneId()
+        }
+
         UserPreferences(
             language = p[Keys.LANGUAGE] ?: "fa",
-            timeZoneId = p[Keys.TIMEZONE] ?: "Asia/Tehran",
+            autoSyncDeviceTimeZone = autoSyncTz,
+            timeZoneId = resolvedTimeZone,
             usePersianDigits = p[Keys.PERSIAN_DIGITS] ?: true,
             fontScale = (p[Keys.FONT_SCALE] ?: 1.0f).coerceIn(0.85f, 1.45f),
             listOneTitle = p[Keys.LIST_ONE_TITLE] ?: "فهرست امروز و تمرکز",
@@ -213,7 +227,7 @@ class UserPreferencesRepository(private val context: Context) {
             localOllamaUrl = p[Keys.OLLAMA_URL] ?: "http://10.0.2.2:11434",
             localOllamaModelId = p[Keys.OLLAMA_MODEL] ?: "qwen2.5:7b"
         )
-    }
+    }.flowOn(Dispatchers.IO)
 
     suspend fun getSnapshot(): UserPreferences = preferencesFlow.first()
 
@@ -300,16 +314,41 @@ class UserPreferencesRepository(private val context: Context) {
         maxDailyFocusMinutes: Int,
         preferredBreakMinutes: Int,
         usePersianDigits: Boolean,
-        ttsEnabled: Boolean
+        ttsEnabled: Boolean,
+        autoSyncDeviceTimeZone: Boolean = true
     ) {
         context.dataStore.edit {
-            it[Keys.TIMEZONE] = timeZoneId.ifBlank { "Asia/Tehran" }
+            it[Keys.AUTO_SYNC_TIMEZONE] = autoSyncDeviceTimeZone
+            val targetZone = if (autoSyncDeviceTimeZone) {
+                JalaliCalendar.deviceZoneId()
+            } else {
+                timeZoneId.ifBlank { JalaliCalendar.deviceZoneId() }
+            }
+            it[Keys.TIMEZONE] = targetZone
+            it[Keys.LAST_SYNCED_TIMEZONE] = targetZone
             it[Keys.WORK_START_HOUR] = workStartHour.coerceIn(5, 14)
             it[Keys.WORK_END_HOUR] = workEndHour.coerceIn(15, 23)
             it[Keys.MAX_FOCUS_MIN] = maxDailyFocusMinutes.coerceIn(60, 600)
             it[Keys.BREAK_MIN] = preferredBreakMinutes.coerceIn(5, 60)
             it[Keys.PERSIAN_DIGITS] = usePersianDigits
             it[Keys.TTS_ENABLED] = ttsEnabled
+        }
+    }
+
+    suspend fun getLastSyncedTimeZone(): String {
+        val p = context.dataStore.data.first()
+        return p[Keys.LAST_SYNCED_TIMEZONE]?.takeIf { it.isNotBlank() }
+            ?: p[Keys.TIMEZONE]?.takeIf { it.isNotBlank() }
+            ?: ""
+    }
+
+    suspend fun syncStoredTimeZoneIfAuto(zoneId: String) {
+        context.dataStore.edit {
+            val auto = it[Keys.AUTO_SYNC_TIMEZONE] ?: true
+            if (auto) {
+                it[Keys.TIMEZONE] = zoneId
+                it[Keys.LAST_SYNCED_TIMEZONE] = zoneId
+            }
         }
     }
 
