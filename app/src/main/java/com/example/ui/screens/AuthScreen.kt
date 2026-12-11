@@ -60,6 +60,8 @@ import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.credentials.exceptions.GetCredentialException
 import androidx.credentials.exceptions.NoCredentialException
 import com.example.R
+import com.example.ui.theme.LiquidAmbientBackground
+import com.example.ui.theme.LiquidGlassCard
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
@@ -167,99 +169,89 @@ fun AuthScreen(
         }
     }
 
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(
-                        MaterialTheme.colorScheme.background,
-                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f),
-                        MaterialTheme.colorScheme.background
-                    )
-                )
-            )
-            .windowInsetsPadding(WindowInsets.safeDrawing)
-            .padding(horizontal = 20.dp, vertical = 16.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Column(
+    LiquidAmbientBackground(modifier = modifier) {
+        Box(
             modifier = Modifier
-                .widthIn(max = 460.dp)
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState()),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+                .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+                .padding(horizontal = 20.dp, vertical = 16.dp),
+            contentAlignment = Alignment.Center
         ) {
-            Box(
-                modifier = Modifier
-                    .size(64.dp)
-                    .clip(CircleShape)
-                    .background(
-                        Brush.linearGradient(
-                            colors = listOf(
-                                MaterialTheme.colorScheme.primary,
-                                MaterialTheme.colorScheme.secondary
-                            )
-                        )
-                    ),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.AutoAwesome,
-                    contentDescription = "لوگوی ذهن‌یار",
-                    tint = MaterialTheme.colorScheme.onPrimary,
-                    modifier = Modifier.size(40.dp)
-                )
-            }
-
             Column(
+                modifier = Modifier
+                    .widthIn(max = 460.dp)
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                Text(
-                    text = "به ذهن‌یار خوش آمدی",
-                    style = MaterialTheme.typography.headlineMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onBackground,
-                    textAlign = TextAlign.Center
-                )
-                Text(
-                    text = "دستیار هوشمند و آرام مدیریت کارها و افکار روزانه با درک فارسی محاوره‌ای",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center
-                )
-            }
-
-            Surface(
-                color = MaterialTheme.colorScheme.surface,
-                shape = RoundedCornerShape(24.dp),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
-                tonalElevation = 1.dp,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                Box(
+                    modifier = Modifier
+                        .size(64.dp)
+                        .clip(CircleShape)
+                        .background(
+                            Brush.linearGradient(
+                                colors = listOf(
+                                    MaterialTheme.colorScheme.primary,
+                                    MaterialTheme.colorScheme.secondary
+                                )
+                            )
+                        ),
+                    contentAlignment = Alignment.Center
                 ) {
-                    AuthFeatureRow(
-                        icon = Icons.Rounded.Mic,
-                        title = "صحبت به فارسی طبیعی",
-                        subtitle = "به جای پر کردن فرم، فقط با دستیار حرف بزن تا کارها و یادآورهایت ثبت شوند."
-                    )
-                    AuthFeatureRow(
-                        icon = Icons.Rounded.CloudSync,
-                        title = "پشتیبان‌گیری و همگام‌سازی ابری",
-                        subtitle = "کارها و یادداشت‌هایت با حساب گوگل همیشه امن و در دسترس می‌مانند."
-                    )
-                    AuthFeatureRow(
-                        icon = Icons.Rounded.Lock,
-                        title = "حریم خصوصی اختصاصی",
-                        subtitle = "داده‌های هر کاربر کاملاً ایزوله و فقط با دسترسی حساب خودت محافظت می‌شود."
+                    Icon(
+                        imageVector = Icons.Rounded.AutoAwesome,
+                        contentDescription = "لوگوی ذهن‌یار",
+                        tint = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier.size(40.dp)
                     )
                 }
-            }
+
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "به ذهن‌یار خوش آمدی",
+                        style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        textAlign = TextAlign.Center
+                    )
+                    Text(
+                        text = "دستیار هوشمند و آرام مدیریت کارها و افکار روزانه با درک فارسی محاوره‌ای",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
+                    )
+                }
+
+                LiquidGlassCard(
+                    elevated = true,
+                    shape = RoundedCornerShape(24.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        AuthFeatureRow(
+                            icon = Icons.Rounded.Mic,
+                            title = "صحبت به فارسی طبیعی",
+                            subtitle = "به جای پر کردن فرم، فقط با دستیار حرف بزن تا کارها و یادآورهایت ثبت شوند."
+                        )
+                        AuthFeatureRow(
+                            icon = Icons.Rounded.CloudSync,
+                            title = "پشتیبان‌گیری و همگام‌سازی ابری",
+                            subtitle = "کارها و یادداشت‌هایت با حساب گوگل همیشه امن و در دسترس می‌مانند."
+                        )
+                        AuthFeatureRow(
+                            icon = Icons.Rounded.Lock,
+                            title = "حریم خصوصی اختصاصی",
+                            subtitle = "داده‌های هر کاربر کاملاً ایزوله و فقط با دسترسی حساب خودت محافظت می‌شود."
+                        )
+                    }
+                }
 
             if (errorMessage != null) {
                 Surface(
@@ -316,6 +308,7 @@ fun AuthScreen(
                     )
                 }
             }
+        }
         }
     }
 }

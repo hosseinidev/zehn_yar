@@ -43,6 +43,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimeInput
 import androidx.compose.material3.TimePicker
+import androidx.compose.material3.TimePickerDefaults
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -127,7 +128,12 @@ fun LiquidJalaliDatePickerDialog(
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Icon(Icons.Rounded.CalendarMonth, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                         Column {
-                            Text("انتخاب تاریخ شمسی", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            Text(
+                                "انتخاب تاریخ شمسی",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                fontWeight = FontWeight.Bold
+                            )
                             val selectedLabel = JalaliDate(selectedYear, selectedMonth, selectedDay, Calendar.SATURDAY)
                                 .formatFa(usePersianDigits, includeDayOfWeek = false)
                             Text(
@@ -190,6 +196,7 @@ fun LiquidJalaliDatePickerDialog(
                     Text(
                         text = "$monthName $yearStr",
                         style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
                         fontWeight = FontWeight.SemiBold
                     )
                     IconButton(
@@ -354,7 +361,12 @@ fun LiquidTimePickerDialog(
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Icon(Icons.Rounded.Schedule, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                            Text("انتخاب ساعت دقیق (۲۴ ساعته)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            Text(
+                                "انتخاب ساعت دقیق (۲۴ ساعته)",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                fontWeight = FontWeight.Bold
+                            )
                         }
                         IconButton(
                             onClick = {
@@ -368,7 +380,8 @@ fun LiquidTimePickerDialog(
                         ) {
                             Icon(
                                 imageVector = if (useKeyboardInput) Icons.Rounded.Schedule else Icons.Rounded.Keyboard,
-                                contentDescription = "تغییر حالت ورودی ساعت"
+                                contentDescription = "تغییر حالت ورودی ساعت",
+                                tint = MaterialTheme.colorScheme.onSurface
                             )
                         }
                     }
@@ -392,10 +405,23 @@ fun LiquidTimePickerDialog(
                         }
                     }
 
+                    val pickerColors = TimePickerDefaults.colors(
+                        clockDialColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
+                        clockDialSelectedContentColor = MaterialTheme.colorScheme.onPrimary,
+                        clockDialUnselectedContentColor = MaterialTheme.colorScheme.onSurface,
+                        selectorColor = MaterialTheme.colorScheme.primary,
+                        containerColor = Color.Transparent,
+                        periodSelectorBorderColor = MaterialTheme.colorScheme.outline,
+                        timeSelectorSelectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                        timeSelectorSelectedContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        timeSelectorUnselectedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        timeSelectorUnselectedContentColor = MaterialTheme.colorScheme.onSurface
+                    )
+
                     if (useKeyboardInput) {
-                        TimeInput(state = state)
+                        TimeInput(state = state, colors = pickerColors)
                     } else {
-                        TimePicker(state = state)
+                        TimePicker(state = state, colors = pickerColors)
                     }
 
                     Row(

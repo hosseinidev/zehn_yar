@@ -60,6 +60,7 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.core.time.JalaliCalendar
 import com.example.ui.theme.LiquidGlassCard
+import com.example.ui.theme.liquidGlassSheetContainerColor
 import kotlinx.coroutines.delay
 
 @Composable
@@ -95,6 +96,7 @@ fun CalmEmptyState(
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
                 fontWeight = FontWeight.SemiBold,
                 textAlign = TextAlign.Center
             )
@@ -139,6 +141,8 @@ fun QuickAddNoteSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        containerColor = liquidGlassSheetContainerColor(),
+        contentColor = MaterialTheme.colorScheme.onSurface,
         contentWindowInsets = { WindowInsets(0) }
     ) {
         Column(
@@ -163,7 +167,8 @@ fun QuickAddNoteSheet(
                     Spacer(Modifier.width(8.dp))
                     Text(
                         text = if (isEditing) "ویرایش یادداشت" else "ثبت سریع فکر یا یادداشت",
-                        style = MaterialTheme.typography.titleLarge
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                 }
                 IconButton(
@@ -172,7 +177,7 @@ fun QuickAddNoteSheet(
                         .size(48.dp)
                         .testTag("close_quick_note_button")
                 ) {
-                    Icon(Icons.Rounded.Close, contentDescription = "بستن")
+                    Icon(Icons.Rounded.Close, contentDescription = "بستن", tint = MaterialTheme.colorScheme.onSurface)
                 }
             }
 

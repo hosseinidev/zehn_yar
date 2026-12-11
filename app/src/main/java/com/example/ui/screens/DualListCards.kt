@@ -71,6 +71,7 @@ import com.example.core.data.prefs.ReminderAlertMode
 import com.example.core.data.prefs.UserPreferences
 import com.example.core.time.JalaliCalendar
 import com.example.ui.theme.LiquidGlassCard
+import com.example.ui.theme.readableAccentColor
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -104,17 +105,18 @@ fun TaskExpandableCard(
     val categoryColor = remember(categories, task.category) {
         categories.firstOrNull { it.name == task.category }?.colorHex ?: 0xFF2563EBL
     }
-    val accent = when {
+    val rawAccent = when {
         prioEnum == TaskPriority.URGENT -> MaterialTheme.colorScheme.error
         isOverdue -> MaterialTheme.colorScheme.error
         prioEnum == TaskPriority.HIGH -> MaterialTheme.colorScheme.tertiary
         else -> Color(categoryColor)
     }
+    val accent = readableAccentColor(rawAccent)
 
     LiquidGlassCard(
-        accentColor = accent,
+        accentColor = rawAccent,
         elevated = prioEnum == TaskPriority.URGENT || isOverdue,
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(22.dp),
         modifier = Modifier
             .fillMaxWidth()
             .widthIn(max = 860.dp)
@@ -134,10 +136,11 @@ fun TaskExpandableCard(
                         tint = if (isDone) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                Column(modifier = Modifier.weight(1f)) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Text(
                         text = task.title,
                         style = MaterialTheme.typography.titleMedium,
+                        color = if (isDone) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
                         textDecoration = if (isDone) TextDecoration.LineThrough else TextDecoration.None,
                         fontWeight = FontWeight.SemiBold
                     )
@@ -200,13 +203,14 @@ fun TaskExpandableCard(
                         }
                         if (isOverdue) {
                             Surface(
-                                color = MaterialTheme.colorScheme.error.copy(alpha = 0.14f),
+                                color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.78f),
+                                contentColor = MaterialTheme.colorScheme.onErrorContainer,
                                 shape = RoundedCornerShape(50)
                             ) {
                                 Text(
                                     text = "عقب‌افتاده",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.error,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
                                     fontWeight = FontWeight.Bold,
                                     modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                                 )
@@ -230,7 +234,7 @@ fun TaskExpandableCard(
                         .size(48.dp)
                         .testTag("edit_task_${task.id}")
                 ) {
-                    Icon(Icons.Rounded.Edit, contentDescription = "ویرایش وظیفه")
+                    Icon(Icons.Rounded.Edit, contentDescription = "ویرایش وظیفه", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 IconButton(
                     onClick = { expanded = !expanded },
@@ -240,7 +244,8 @@ fun TaskExpandableCard(
                 ) {
                     Icon(
                         if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                        contentDescription = "جزئیات وظیفه"
+                        contentDescription = "جزئیات وظیفه",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
@@ -376,17 +381,18 @@ fun ReminderGlassCard(
     val repeatRule = runCatching { RecurrenceRule.valueOf(reminder.repeatRule) }.getOrDefault(RecurrenceRule.NONE)
     val isUrgentOrImportant = reminder.isImportant || prio == TaskPriority.URGENT || prio == TaskPriority.HIGH
     val isOverdueReminder = reminder.isActive && reminder.triggerAtUtc < nowUtc
-    val accent = when {
+    val rawAccent = when {
         prio == TaskPriority.URGENT || alertMode == ReminderAlertMode.PERSISTENT_URGENT -> MaterialTheme.colorScheme.error
         isOverdueReminder -> MaterialTheme.colorScheme.error
         isUrgentOrImportant -> MaterialTheme.colorScheme.tertiary
         else -> MaterialTheme.colorScheme.primary
     }
+    val accent = readableAccentColor(rawAccent)
 
     LiquidGlassCard(
-        accentColor = accent,
+        accentColor = rawAccent,
         elevated = (isUrgentOrImportant || isOverdueReminder) && reminder.isActive,
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(22.dp),
         modifier = Modifier
             .fillMaxWidth()
             .widthIn(max = 860.dp),
@@ -400,7 +406,8 @@ fun ReminderGlassCard(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Surface(
-                    color = accent.copy(alpha = 0.16f),
+                    color = accent.copy(alpha = 0.18f),
+                    contentColor = accent,
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.size(42.dp)
                 ) {
@@ -421,6 +428,7 @@ fun ReminderGlassCard(
                     Text(
                         text = reminder.title.removePrefix("یادآوری: ").trim(),
                         style = MaterialTheme.typography.titleMedium,
+                        color = if (reminder.isActive) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                         fontWeight = if (isUrgentOrImportant) FontWeight.Bold else FontWeight.SemiBold,
                         textDecoration = if (!reminder.isActive) TextDecoration.LineThrough else TextDecoration.None
                     )
@@ -438,7 +446,7 @@ fun ReminderGlassCard(
                         .size(48.dp)
                         .testTag("edit_reminder_${reminder.id}")
                 ) {
-                    Icon(Icons.Rounded.Edit, contentDescription = "ویرایش یادآور")
+                    Icon(Icons.Rounded.Edit, contentDescription = "ویرایش یادآور", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
 
@@ -454,7 +462,11 @@ fun ReminderGlassCard(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                Surface(color = accent.copy(alpha = 0.14f), shape = RoundedCornerShape(50)) {
+                Surface(
+                    color = accent.copy(alpha = 0.16f),
+                    contentColor = accent,
+                    shape = RoundedCornerShape(50)
+                ) {
                     Text(
                         text = "${prefs.priorityLabel(prio)}${if (reminder.isImportant) " • ویژه" else ""}",
                         style = MaterialTheme.typography.labelSmall,
@@ -463,7 +475,11 @@ fun ReminderGlassCard(
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                     )
                 }
-                Surface(color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f), shape = RoundedCornerShape(50)) {
+                Surface(
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f),
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    shape = RoundedCornerShape(50)
+                ) {
                     Text(
                         text = JalaliCalendar.formatRelativeDateTimeFa(
                             reminder.triggerAtUtc,
@@ -475,28 +491,42 @@ fun ReminderGlassCard(
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                     )
                 }
-                Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = RoundedCornerShape(50)) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    shape = RoundedCornerShape(50)
+                ) {
                     Text(
                         text = alertMode.labelFa,
                         style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                     )
                 }
                 if (repeatRule != RecurrenceRule.NONE) {
-                    Surface(color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.7f), shape = RoundedCornerShape(50)) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.85f),
+                        contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                        shape = RoundedCornerShape(50)
+                    ) {
                         Text(
                             text = repeatRule.formatFa(reminder.repeatInterval, prefs.usePersianDigits),
                             style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onTertiaryContainer,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                         )
                     }
                 }
                 if (isOverdueReminder) {
-                    Surface(color = MaterialTheme.colorScheme.error.copy(alpha = 0.14f), shape = RoundedCornerShape(50)) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.85f),
+                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                        shape = RoundedCornerShape(50)
+                    ) {
                         Text(
                             text = "گذشته از موعد",
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.error,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                         )
@@ -525,7 +555,7 @@ fun ReminderGlassCard(
                             .size(48.dp)
                             .testTag("snooze_reminder_${reminder.id}")
                     ) {
-                        Icon(Icons.Rounded.Snooze, contentDescription = "تعویق ۱۵ دقیقه")
+                        Icon(Icons.Rounded.Snooze, contentDescription = "تعویق ۱۵ دقیقه", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     IconButton(
                         onClick = onDelete,
@@ -533,7 +563,7 @@ fun ReminderGlassCard(
                             .size(48.dp)
                             .testTag("delete_reminder_${reminder.id}")
                     ) {
-                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "حذف یادآور")
+                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "حذف یادآور", tint = MaterialTheme.colorScheme.error)
                     }
                 }
             }

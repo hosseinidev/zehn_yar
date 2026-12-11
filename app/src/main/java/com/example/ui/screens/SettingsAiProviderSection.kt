@@ -21,6 +21,8 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -93,10 +95,12 @@ fun LazyListScope.settingsAiProvidersSection(
                 Text(
                     text = "ارائه‌دهندگان هوش مصنوعی، کلید شخصی و امنیت",
                     style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
                     fontWeight = FontWeight.SemiBold
                 )
                 Surface(
-                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f),
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -108,7 +112,7 @@ fun LazyListScope.settingsAiProvidersSection(
                         Icon(
                             Icons.Rounded.Lock,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.secondary,
+                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
                             modifier = Modifier.size(18.dp)
                         )
                         Text(
@@ -118,12 +122,21 @@ fun LazyListScope.settingsAiProvidersSection(
                         )
                     }
                 }
-                Text("ارائه‌دهنده اصلی فعال (با کلیک فوراً ذخیره می‌شود):", style = MaterialTheme.typography.labelLarge)
+                Text(
+                    "ارائه‌دهنده اصلی فعال (با کلیک فوراً ذخیره می‌شود):",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     AiProviderId.entries.forEach { pid ->
                         FilterChip(
                             selected = activeProvider == pid,
                             onClick = { onSelectActiveProvider(pid) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                labelColor = MaterialTheme.colorScheme.onSurface
+                            ),
                             label = { Text(pid.displayNameFa) },
                             modifier = Modifier.testTag("provider_chip_${pid.name}")
                         )
@@ -137,6 +150,7 @@ fun LazyListScope.settingsAiProvidersSection(
                     Text(
                         "انتقال خودکار به ارائه‌دهنده بعدی در صورت خطا",
                         style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.weight(1f)
                     )
                     Switch(checked = autoFailover, onCheckedChange = onAutoFailoverChange)
@@ -164,7 +178,12 @@ fun LazyListScope.settingsAiProvidersSection(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("جمینای مستقیم (کلید شخصی شما)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            "جمینای مستقیم (کلید شخصی شما)",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            fontWeight = FontWeight.SemiBold
+                        )
                         Text("مستقیم به حساب Google AI Studio خودتان بدون سهمیه اشتراکی", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Switch(checked = geminiDirectEnabled, onCheckedChange = onGeminiDirectEnabledChange)
@@ -248,7 +267,12 @@ fun LazyListScope.settingsAiProvidersSection(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("OpenRouter (همه مدل‌ها + انتخاب دلخواه)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        "OpenRouter (همه مدل‌ها + انتخاب دلخواه)",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        fontWeight = FontWeight.SemiBold
+                    )
                     Switch(checked = openRouterEnabled, onCheckedChange = onOpenRouterEnabledChange)
                 }
                 OutlinedTextField(
@@ -358,7 +382,12 @@ fun LazyListScope.settingsAiProvidersSection(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("NVIDIA NIM API", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        "NVIDIA NIM API",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        fontWeight = FontWeight.SemiBold
+                    )
                     Switch(checked = nvidiaEnabled, onCheckedChange = onNvidiaEnabledChange)
                 }
                 OutlinedTextField(
@@ -413,13 +442,20 @@ fun LazyListScope.settingsAiProvidersSection(
                     }
                 }
 
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+
                 // Local Ollama
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("سرور محلی (Ollama / llama.cpp)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        "سرور محلی (Ollama / llama.cpp)",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        fontWeight = FontWeight.SemiBold
+                    )
                     Switch(checked = ollamaEnabled, onCheckedChange = onOllamaEnabledChange)
                 }
                 OutlinedTextField(
@@ -473,13 +509,20 @@ fun LazyListScope.settingsAiProvidersSection(
                     }
                 }
 
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+
                 // Built-in Firebase Gemini (Optional)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("جمینای داخلی اپ (پشتیبان اختیاری)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        "جمینای داخلی اپ (پشتیبان اختیاری)",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        fontWeight = FontWeight.SemiBold
+                    )
                     Switch(checked = firebaseEnabled, onCheckedChange = onFirebaseEnabledChange)
                 }
                 OutlinedTextField(

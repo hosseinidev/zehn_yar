@@ -57,6 +57,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -66,7 +67,10 @@ import com.example.core.data.prefs.AiProviderId
 import com.example.core.data.prefs.ReminderAlertMode
 import com.example.core.data.prefs.UserPreferences
 import com.example.core.time.JalaliCalendar
+import com.example.ui.theme.LiquidAmbientBackground
 import com.example.ui.theme.LiquidGlassCard
+import com.example.ui.theme.liquidGlassBorder
+import com.example.ui.theme.liquidGlassTopBarColors
 import com.example.voice.OfflineModelDownloadState
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -224,27 +228,45 @@ fun SettingsScreen(
         showLocalToast("تمام تنظیمات ذخیره و اعمال شد.")
     }
 
-    Scaffold(
-        snackbarHost = { SnackbarHost(localSnackbar) },
-        topBar = {
-            TopAppBar(
-                title = { Text("تنظیمات و شخصی‌سازی") },
-                navigationIcon = {
-                    IconButton(onClick = onBack, modifier = Modifier.testTag("settings_back_button")) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "بازگشت")
+    LiquidAmbientBackground {
+        Scaffold(
+            containerColor = Color.Transparent,
+            contentColor = MaterialTheme.colorScheme.onBackground,
+            snackbarHost = { SnackbarHost(localSnackbar) },
+            topBar = {
+                TopAppBar(
+                    colors = liquidGlassTopBarColors(),
+                    title = {
+                        Text(
+                            "تنظیمات و شخصی‌سازی",
+                            color = MaterialTheme.colorScheme.onSurface,
+                            fontWeight = FontWeight.Bold
+                        )
+                    },
+                    navigationIcon = {
+                        IconButton(onClick = onBack, modifier = Modifier.testTag("settings_back_button")) {
+                            Icon(
+                                Icons.AutoMirrored.Rounded.ArrowBack,
+                                contentDescription = "بازگشت",
+                                tint = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    },
+                    actions = {
+                        TextButton(
+                            onClick = { saveAllSections() },
+                            modifier = Modifier.testTag("top_save_all_settings_button")
+                        ) {
+                            Text(
+                                "ذخیره همه",
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
                     }
-                },
-                actions = {
-                    TextButton(
-                        onClick = { saveAllSections() },
-                        modifier = Modifier.testTag("top_save_all_settings_button")
-                    ) {
-                        Text("ذخیره همه")
-                    }
-                }
-            )
-        }
-    ) { innerPadding ->
+                )
+            }
+        ) { innerPadding ->
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
@@ -355,11 +377,20 @@ fun SettingsScreen(
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Icon(Icons.Rounded.FormatSize, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                            Text("اندازه متن، ظاهر و متون دلخواه", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                "اندازه متن، ظاهر و متون دلخواه",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                fontWeight = FontWeight.SemiBold
+                            )
                         }
 
                         val pct = (fontScale * 100).roundToInt()
-                        Text("مقیاس اندازه متن کل برنامه: ${JalaliCalendar.toPersianDigits(pct.toString())}٪", style = MaterialTheme.typography.labelLarge)
+                        Text(
+                            "مقیاس اندازه متن کل برنامه: ${JalaliCalendar.toPersianDigits(pct.toString())}٪",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             listOf(
                                 0.85f to "کوچک (۸۵٪)",
@@ -381,13 +412,16 @@ fun SettingsScreen(
                             valueRange = 0.85f..1.40f
                         )
                         Surface(
-                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.60f),
+                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            border = liquidGlassBorder(accentColor = MaterialTheme.colorScheme.primary),
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text(
                                 text = "پیش‌نمایش متن فارسی: ذهن‌یار کمک می‌کند کارهای امروز را آرام و بدون شلوغی پیش ببری.",
                                 style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
                                 modifier = Modifier.padding(12.dp)
                             )
                         }
@@ -502,7 +536,12 @@ fun SettingsScreen(
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Icon(Icons.Rounded.RecordVoiceOver, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                            Text("تشخیص گفتار آفلاین فارسی و خوانش صوتی", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                "تشخیص گفتار آفلاین فارسی و خوانش صوتی",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                fontWeight = FontWeight.SemiBold
+                            )
                         }
 
                         Row(
@@ -511,7 +550,12 @@ fun SettingsScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text("حالت پیش‌فرض دیکته آفلاین", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                                Text(
+                                    "حالت پیش‌فرض دیکته آفلاین",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    fontWeight = FontWeight.Medium
+                                )
                                 Text(
                                     text = "با فعال‌سازی، میکروفون دستیار فوراً با مدل آفلاین ذخیره می‌شود.",
                                     style = MaterialTheme.typography.bodySmall,
@@ -549,7 +593,8 @@ fun SettingsScreen(
                             is OfflineModelDownloadState.Downloading -> {
                                 Text(
                                     text = "در حال دانلود مدل فارسی: ${JalaliCalendar.toPersianDigits(offlineModelState.progressPercent.toString())}٪",
-                                    style = MaterialTheme.typography.labelLarge
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onSurface
                                 )
                                 LinearProgressIndicator(
                                     progress = { (offlineModelState.progressPercent / 100f).coerceIn(0f, 1f) },
@@ -559,7 +604,7 @@ fun SettingsScreen(
                             OfflineModelDownloadState.Extracting -> {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                                    Text("در حال استخراج مدل فارسی آفلاین...")
+                                    Text("در حال استخراج مدل فارسی آفلاین...", color = MaterialTheme.colorScheme.onSurface)
                                 }
                             }
                             is OfflineModelDownloadState.Ready -> {
@@ -570,7 +615,11 @@ fun SettingsScreen(
                                 ) {
                                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                         Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
-                                        Text("مدل فارسی آفلاین نصب و آماده است", style = MaterialTheme.typography.bodyMedium)
+                                        Text(
+                                            "مدل فارسی آفلاین نصب و آماده است",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
                                     }
                                     OutlinedButton(onClick = onDeleteOfflineVoice) {
                                         Text("حذف")
@@ -590,7 +639,11 @@ fun SettingsScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("خواندن خودکار پاسخ دستیار (صدای فارسی)", style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                "خواندن خودکار پاسخ دستیار (صدای فارسی)",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
                             Switch(checked = ttsEnabled, onCheckedChange = { ttsEnabled = it })
                         }
                     }
@@ -607,10 +660,15 @@ fun SettingsScreen(
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Icon(Icons.Rounded.NotificationsActive, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                            Text("نوع هشدار، ساعات سکوت و یادآورها", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                "نوع هشدار، ساعات سکوت و یادآورها",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                fontWeight = FontWeight.SemiBold
+                            )
                         }
 
-                        Text("نوع هشدار یادآوری:", style = MaterialTheme.typography.labelLarge)
+                        Text("نوع هشدار یادآوری:", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurface)
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             ReminderAlertMode.entries.forEach { mode ->
                                 FilterChip(
@@ -623,7 +681,7 @@ fun SettingsScreen(
                         }
                         Text(alertMode.descFa, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
-                        Text("زمان هشدار پیش از موعد کار:", style = MaterialTheme.typography.labelLarge)
+                        Text("زمان هشدار پیش از موعد کار:", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurface)
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             listOf(
                                 0 to "سرتایم",
@@ -767,7 +825,12 @@ fun SettingsScreen(
                         .widthIn(max = 860.dp)
                 ) {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("تقویم شمسی، منطقه زمانی و ظرفیت روزانه", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            "تقویم شمسی، منطقه زمانی و ظرفیت روزانه",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            fontWeight = FontWeight.SemiBold
+                        )
 
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -775,7 +838,12 @@ fun SettingsScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text("هماهنگی خودکار با منطقه زمانی دستگاه (DST)", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                                Text(
+                                    "هماهنگی خودکار با منطقه زمانی دستگاه (DST)",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    fontWeight = FontWeight.Medium
+                                )
                                 val effectiveTz = if (autoSyncTz) JalaliCalendar.deviceZoneId() else timeZoneId
                                 Text(
                                     text = JalaliCalendar.formatZoneSummaryFa(effectiveTz, usePersianDigits = persianDigits),
@@ -812,7 +880,7 @@ fun SettingsScreen(
                             }
                         }
 
-                        Text("حداکثر تمرکز روزانه:", style = MaterialTheme.typography.labelLarge)
+                        Text("حداکثر تمرکز روزانه:", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurface)
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             listOf(120 to "۲ ساعت", 180 to "۳ ساعت", 240 to "۴ ساعت", 360 to "۶ ساعت").forEach { (m, label) ->
                                 FilterChip(
@@ -828,7 +896,7 @@ fun SettingsScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("نمایش اعداد فارسی (۰۱۲۳)", style = MaterialTheme.typography.bodyMedium)
+                            Text("نمایش اعداد فارسی (۰۱۲۳)", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
                             Switch(checked = persianDigits, onCheckedChange = { persianDigits = it })
                         }
 
@@ -867,7 +935,10 @@ fun SettingsScreen(
                 ) {
                     Button(
                         onClick = { saveAllSections() },
-                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.secondary),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.secondary,
+                            contentColor = MaterialTheme.colorScheme.onSecondary
+                        ),
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(50.dp)
@@ -877,6 +948,7 @@ fun SettingsScreen(
                     }
                     OutlinedButton(
                         onClick = onClearAllLogs,
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text("پاک‌سازی تاریخچه گفتگو و حافظه محلی")
@@ -884,6 +956,7 @@ fun SettingsScreen(
                     Spacer(Modifier.height(32.dp))
                 }
             }
+        }
         }
     }
 }

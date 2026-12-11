@@ -4,6 +4,7 @@ import android.os.Build
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
@@ -39,50 +40,61 @@ private val LightColors = lightColorScheme(
     onSurface = AuroraInkPrimary,
     surfaceVariant = AuroraSkyMist,
     onSurfaceVariant = AuroraInkMuted,
+    surfaceContainerLowest = AuroraPureSurface,
+    surfaceContainerLow = AuroraSkySurfaceHigh,
+    surfaceContainer = AuroraSkyMist,
+    surfaceContainerHigh = Color(0xFFD8E5F7),
+    surfaceContainerHighest = Color(0xFFCFDEF3),
     error = AuroraError,
     onError = Color.White,
     errorContainer = AuroraErrorContainer,
     onErrorContainer = OnAuroraErrorContainer,
-    outline = AuroraOutline
+    outline = AuroraOutline,
+    outlineVariant = AuroraOutlineVariant
 )
 
 private val DarkColors = darkColorScheme(
     primary = MidnightCobalt,
-    onPrimary = MidnightCanvas,
+    onPrimary = OnMidnightCobalt,
     primaryContainer = MidnightCobaltContainer,
-    onPrimaryContainer = Color(0xFFDBEAFE),
+    onPrimaryContainer = OnMidnightCobaltContainer,
     secondary = MidnightTeal,
-    onSecondary = MidnightCanvas,
+    onSecondary = OnMidnightTeal,
     secondaryContainer = MidnightTealContainer,
-    onSecondaryContainer = Color(0xFFCCFBF1),
+    onSecondaryContainer = OnMidnightTealContainer,
     tertiary = MidnightViolet,
-    onTertiary = MidnightCanvas,
+    onTertiary = OnMidnightViolet,
     tertiaryContainer = MidnightVioletContainer,
-    onTertiaryContainer = Color(0xFFEDE9FE),
+    onTertiaryContainer = OnMidnightVioletContainer,
     background = MidnightCanvas,
     onBackground = MidnightInk,
     surface = MidnightSurface,
     onSurface = MidnightInk,
     surfaceVariant = MidnightSurfaceHigh,
     onSurfaceVariant = MidnightInkMuted,
-    error = Color(0xFFF87171),
-    onError = MidnightCanvas,
-    errorContainer = Color(0xFF7F1D1D),
-    onErrorContainer = Color(0xFFFEE2E2),
-    outline = MidnightOutline
+    surfaceContainerLowest = MidnightCanvas,
+    surfaceContainerLow = MidnightSurface,
+    surfaceContainer = MidnightSurfaceHigh,
+    surfaceContainerHigh = MidnightSurfaceBright,
+    surfaceContainerHighest = Color(0xFF2B416B),
+    error = MidnightError,
+    onError = OnMidnightError,
+    errorContainer = MidnightErrorContainer,
+    onErrorContainer = OnMidnightErrorContainer,
+    outline = MidnightOutline,
+    outlineVariant = MidnightOutlineVariant
 )
 
 private val ZehnYarShapes = Shapes(
-    extraSmall = RoundedCornerShape(8.dp),
-    small = RoundedCornerShape(14.dp),
-    medium = RoundedCornerShape(20.dp),
-    large = RoundedCornerShape(24.dp),
-    extraLarge = RoundedCornerShape(30.dp)
+    extraSmall = RoundedCornerShape(10.dp),
+    small = RoundedCornerShape(16.dp),
+    medium = RoundedCornerShape(22.dp),
+    large = RoundedCornerShape(26.dp),
+    extraLarge = RoundedCornerShape(32.dp)
 )
 
 @Composable
-fun auroraCardBorder(): BorderStroke =
-    BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
+fun auroraCardBorder(): BorderStroke = liquidGlassBorder()
 
 @Composable
 fun ZehnYarTheme(
@@ -110,7 +122,8 @@ fun ZehnYarTheme(
 
     CompositionLocalProvider(
         LocalLayoutDirection provides layoutDirection,
-        LocalDensity provides scaledDensity
+        LocalDensity provides scaledDensity,
+        LocalContentColor provides colorScheme.onBackground
     ) {
         MaterialTheme(
             colorScheme = colorScheme,

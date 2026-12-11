@@ -60,6 +60,7 @@ import com.example.core.data.prefs.ReminderAlertMode
 import com.example.core.data.prefs.UserPreferences
 import com.example.core.time.JalaliCalendar
 import com.example.ui.theme.LiquidGlassCard
+import com.example.ui.theme.liquidGlassSheetContainerColor
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -76,6 +77,8 @@ fun ReminderEditorSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        containerColor = liquidGlassSheetContainerColor(),
+        contentColor = MaterialTheme.colorScheme.onSurface,
         contentWindowInsets = { WindowInsets(0) }
     ) {
         ReminderEditorScaffoldContent(
@@ -228,11 +231,12 @@ private fun ReminderEditorScaffoldContent(
                 Text(
                     text = if (initialDraft.id > 0L) "ویرایش یادآور" else "تنظیم یادآور هوشمند",
                     style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
                     fontWeight = FontWeight.Bold
                 )
             }
             IconButton(onClick = onDismiss) {
-                Icon(Icons.Rounded.Close, contentDescription = "بستن")
+                Icon(Icons.Rounded.Close, contentDescription = "بستن", tint = MaterialTheme.colorScheme.onSurface)
             }
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))

@@ -61,6 +61,7 @@ import com.example.core.data.db.CustomTaskListEntity
 import com.example.core.data.db.TaskCategoryEntity
 import com.example.core.time.JalaliCalendar
 import com.example.ui.theme.LiquidGlassCard
+import com.example.ui.theme.liquidGlassSheetContainerColor
 
 val ZehnYarPaletteColors = listOf(
     0xFF2563EBL, // Blue
@@ -105,6 +106,8 @@ fun ListsAndCategoriesManagerSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        containerColor = liquidGlassSheetContainerColor(),
+        contentColor = MaterialTheme.colorScheme.onSurface,
         contentWindowInsets = { WindowInsets(0) }
     ) {
         Column(
@@ -124,11 +127,12 @@ fun ListsAndCategoriesManagerSheet(
                 Text(
                     text = "مدیریت فهرست‌ها و دسته‌بندی‌ها",
                     style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.weight(1f)
                 )
                 IconButton(onClick = onDismiss) {
-                    Icon(Icons.Rounded.Close, contentDescription = "بستن")
+                    Icon(Icons.Rounded.Close, contentDescription = "بستن", tint = MaterialTheme.colorScheme.onSurface)
                 }
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
@@ -229,7 +233,12 @@ fun ListsAndCategoriesManagerSheet(
                                 )
                                 Spacer(Modifier.width(10.dp))
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text(item.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                    Text(
+                                        item.title,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
                                     if (item.subtitle.isNotBlank()) {
                                         Text(item.subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
@@ -250,7 +259,11 @@ fun ListsAndCategoriesManagerSheet(
                                 }) { Icon(Icons.Rounded.Edit, contentDescription = "ویرایش فهرست") }
                                 if (!item.isDefault) {
                                     IconButton(onClick = { onDeleteList(item) }) {
-                                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "حذف فهرست")
+                                        Icon(
+                                            Icons.Rounded.DeleteOutline,
+                                            contentDescription = "حذف فهرست",
+                                            tint = MaterialTheme.colorScheme.error
+                                        )
                                     }
                                 }
                             }
@@ -312,7 +325,12 @@ fun ListsAndCategoriesManagerSheet(
                                         .background(Color(cat.colorHex))
                                 )
                                 Spacer(Modifier.width(10.dp))
-                                Text(cat.name, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                                Text(
+                                    cat.name,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.weight(1f)
+                                )
                                 IconButton(
                                     onClick = { onMoveCategoryOrder(cat.id, -1) },
                                     enabled = idx > 0
@@ -328,7 +346,11 @@ fun ListsAndCategoriesManagerSheet(
                                 }) { Icon(Icons.Rounded.Edit, contentDescription = "ویرایش دسته‌بندی") }
                                 if (cat.name != "عمومی") {
                                     IconButton(onClick = { onDeleteCategory(cat) }) {
-                                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "حذف دسته‌بندی")
+                                        Icon(
+                                            Icons.Rounded.DeleteOutline,
+                                            contentDescription = "حذف دسته‌بندی",
+                                            tint = MaterialTheme.colorScheme.error
+                                        )
                                     }
                                 }
                             }

@@ -84,7 +84,6 @@ import com.example.core.data.db.ChatMessageEntity
 import com.example.core.time.JalaliCalendar
 import com.example.ui.MainUiState
 import com.example.ui.theme.LiquidGlassCard
-import com.example.ui.theme.auroraCardBorder
 import com.example.voice.OfflineModelDownloadState
 import com.example.voice.TtsPlaybackState
 import com.example.voice.VoiceUiState
@@ -176,10 +175,10 @@ fun AssistantScreen(
             .background(Color.Transparent)
             .imePadding()
     ) {
-        // Aurora Top Header
-        Surface(
-            color = MaterialTheme.colorScheme.surface,
-            border = auroraCardBorder(),
+        // Floating Frosted Liquid Glass Top Header
+        LiquidGlassCard(
+            shape = RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp),
+            elevated = true,
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(
@@ -195,15 +194,16 @@ fun AssistantScreen(
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
                         Surface(
-                            color = MaterialTheme.colorScheme.primaryContainer,
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f),
+                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                             shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.size(38.dp)
+                            modifier = Modifier.size(40.dp)
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
                                     Icons.Rounded.AutoAwesome,
                                     contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
                                     modifier = Modifier.size(20.dp)
                                 )
                             }
@@ -213,6 +213,7 @@ fun AssistantScreen(
                             Text(
                                 text = "دستیار هوشمند ذهن‌یار",
                                 style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
@@ -224,12 +225,20 @@ fun AssistantScreen(
                     }
                     Row {
                         if (uiState.chatMessages.isNotEmpty()) {
-                            IconButton(onClick = onClearChat) {
-                                Icon(Icons.Rounded.DeleteOutline, contentDescription = "پاک کردن گفتگو")
+                            IconButton(onClick = onClearChat, modifier = Modifier.size(48.dp)) {
+                                Icon(
+                                    Icons.Rounded.DeleteOutline,
+                                    contentDescription = "پاک کردن گفتگو",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
                         }
-                        IconButton(onClick = onOpenSettings) {
-                            Icon(Icons.Rounded.Settings, contentDescription = "تنظیمات هوش مصنوعی")
+                        IconButton(onClick = onOpenSettings, modifier = Modifier.size(48.dp)) {
+                            Icon(
+                                Icons.Rounded.Settings,
+                                contentDescription = "تنظیمات هوش مصنوعی",
+                                tint = MaterialTheme.colorScheme.onSurface
+                            )
                         }
                     }
                 }
@@ -247,7 +256,10 @@ fun AssistantScreen(
                         },
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            iconColor = MaterialTheme.colorScheme.onSurfaceVariant
                         ),
                         label = { Text("صوت هوشمند (دقیق)", style = MaterialTheme.typography.labelMedium) },
                         modifier = Modifier.testTag("voice_mode_smart_chip")
@@ -260,7 +272,10 @@ fun AssistantScreen(
                         },
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
-                            selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer
+                            selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                            selectedLeadingIconColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                            labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            iconColor = MaterialTheme.colorScheme.onSurfaceVariant
                         ),
                         label = { Text("دیکته آفلاین", style = MaterialTheme.typography.labelMedium) },
                         modifier = Modifier.testTag("voice_mode_offline_chip")
@@ -302,6 +317,7 @@ fun AssistantScreen(
                             Text(
                                 text = "سلام! راحت و محاوره‌ای هرچی تو ذهنت هست بگو یا بنویس:",
                                 style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
                                 fontWeight = FontWeight.SemiBold
                             )
                             Text(
@@ -316,7 +332,13 @@ fun AssistantScreen(
                                 starterPrompts.forEach { prompt ->
                                     AssistChip(
                                         onClick = { onSendMessage(prompt) },
-                                        label = { Text(prompt, style = MaterialTheme.typography.bodySmall) }
+                                        label = {
+                                            Text(
+                                                prompt,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                        }
                                     )
                                 }
                             }
@@ -377,12 +399,20 @@ fun AssistantScreen(
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Button(
                                     onClick = onConfirmPending,
-                                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = MaterialTheme.colorScheme.error,
+                                        contentColor = MaterialTheme.colorScheme.onError
+                                    ),
                                     modifier = Modifier.testTag("confirm_sensitive_action_button")
                                 ) {
                                     Text("بله، انجام شود")
                                 }
-                                OutlinedButton(onClick = onCancelPending) {
+                                OutlinedButton(
+                                    onClick = onCancelPending,
+                                    colors = ButtonDefaults.outlinedButtonColors(
+                                        contentColor = MaterialTheme.colorScheme.onErrorContainer
+                                    )
+                                ) {
                                     Text("انصراف")
                                 }
                             }
@@ -441,10 +471,10 @@ fun AssistantScreen(
             }
         }
 
-        // Voice + Text Input Bar
-        Surface(
-            color = MaterialTheme.colorScheme.surface,
-            border = auroraCardBorder(),
+        // Frosted Liquid Glass Voice + Text Composer Dock
+        LiquidGlassCard(
+            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+            elevated = true,
             modifier = Modifier.fillMaxWidth()
         ) {
             Row(
@@ -483,7 +513,7 @@ fun AssistantScreen(
                         contentColor = if (isListening) {
                             MaterialTheme.colorScheme.onError
                         } else {
-                            MaterialTheme.colorScheme.primary
+                            MaterialTheme.colorScheme.onPrimaryContainer
                         }
                     ),
                     modifier = Modifier
@@ -503,18 +533,23 @@ fun AssistantScreen(
                     onValueChange = { inputText = it },
                     placeholder = {
                         Text(
-                            when (uiState.voiceState) {
+                            text = when (uiState.voiceState) {
                                 is VoiceUiState.RecordingAudio -> "در حال ضبط صدا... برای ارسال دکمه توقف را بزن"
                                 is VoiceUiState.ListeningDictation -> "در حال شنیدن فارسی..."
                                 else -> "بگو چه کاری داری..."
-                            }
+                            },
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     },
                     maxLines = 4,
                     shape = RoundedCornerShape(22.dp),
                     colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                        unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
                         focusedBorderColor = MaterialTheme.colorScheme.primary,
-                        unfocusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)
+                        unfocusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.55f),
+                        focusedContainerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.45f),
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.30f)
                     ),
                     modifier = Modifier
                         .weight(1f)
@@ -646,16 +681,25 @@ private fun ChatBubble(
         horizontalAlignment = if (isUser) Alignment.End else Alignment.Start
     ) {
         if (isUser) {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primary),
+            Surface(
+                color = Color.Transparent,
+                contentColor = Color.White,
                 shape = bubbleShape,
-                modifier = Modifier.fillMaxWidth(0.90f)
+                modifier = Modifier
+                    .fillMaxWidth(0.88f)
+                    .clip(bubbleShape)
+                    .background(
+                        Brush.linearGradient(
+                            colors = listOf(Color(0xFF1D4ED8), Color(0xFF0E7490))
+                        ),
+                        bubbleShape
+                    )
             ) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
                         text = message.text,
                         style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onPrimary
+                        color = Color.White
                     )
                 }
             }
@@ -719,7 +763,11 @@ private fun ChatBubble(
                                             modifier = Modifier.size(14.dp),
                                             strokeWidth = 2.dp
                                         )
-                                        Text("تولید صدا...", style = MaterialTheme.typography.labelSmall)
+                                        Text(
+                                            "تولید صدا...",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
                                     }
                                     isThisSpeaking -> {
                                         Icon(
@@ -765,7 +813,8 @@ private fun OfflinePersianModelInlineCard(
     onDelete: () -> Unit
 ) {
     Surface(
-        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f),
+        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
         shape = RoundedCornerShape(14.dp),
         modifier = Modifier
             .fillMaxWidth()
@@ -785,6 +834,7 @@ private fun OfflinePersianModelInlineCard(
                         Text(
                             text = "برای تشخیص گفتار فارسی کاملاً آفلاین، مدل Vosk را دانلود کن (~۴۵ مگابایت).",
                             style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
                             modifier = Modifier.weight(1f)
                         )
                         Spacer(Modifier.width(8.dp))
@@ -801,7 +851,8 @@ private fun OfflinePersianModelInlineCard(
                 is OfflineModelDownloadState.Downloading -> {
                     Text(
                         text = "در حال دانلود مدل فارسی آفلاین: ${JalaliCalendar.toPersianDigits(modelState.progressPercent.toString())}٪",
-                        style = MaterialTheme.typography.labelMedium
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer
                     )
                     LinearProgressIndicator(
                         progress = { (modelState.progressPercent / 100f).coerceIn(0f, 1f) },
@@ -811,7 +862,11 @@ private fun OfflinePersianModelInlineCard(
                 OfflineModelDownloadState.Extracting -> {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                        Text("در حال استخراج و آماده‌سازی مدل فارسی...", style = MaterialTheme.typography.labelMedium)
+                        Text(
+                            "در حال استخراج و آماده‌سازی مدل فارسی...",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
                     }
                 }
                 is OfflineModelDownloadState.Ready -> {
@@ -824,13 +879,17 @@ private fun OfflinePersianModelInlineCard(
                             Icon(
                                 Icons.Rounded.CheckCircle,
                                 contentDescription = null,
-                                tint = MaterialTheme.colorScheme.secondary,
+                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
                                 modifier = Modifier.size(18.dp)
                             )
-                            Text("مدل فارسی آفلاین (Vosk) آماده است", style = MaterialTheme.typography.labelMedium)
+                            Text(
+                                "مدل فارسی آفلاین (Vosk) آماده است",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer
+                            )
                         }
                         TextButton(onClick = onDelete) {
-                            Text("حذف مدل")
+                            Text("حذف مدل", color = MaterialTheme.colorScheme.onSecondaryContainer)
                         }
                     }
                 }

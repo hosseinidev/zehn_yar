@@ -461,15 +461,17 @@ fun ZehnYarAppShell(
             Scaffold(
                 contentWindowInsets = WindowInsets.safeDrawing,
                 containerColor = Color.Transparent,
+                contentColor = MaterialTheme.colorScheme.onBackground,
                 snackbarHost = { SnackbarHost(snackbarHostState) },
                 bottomBar = {
                     if (!useRail) {
                         NavigationBar(
-                            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.84f),
+                            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.80f),
+                            contentColor = MaterialTheme.colorScheme.onSurface,
                             tonalElevation = 0.dp,
                             modifier = Modifier.border(
-                                liquidGlassBorder(),
-                                RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
+                                liquidGlassBorder(width = 1.dp),
+                                RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
                             )
                         ) {
                             AppTab.entries.forEach { tab ->
@@ -481,9 +483,11 @@ fun ZehnYarAppShell(
                                         currentTab = tab
                                     },
                                     colors = NavigationBarItemDefaults.colors(
-                                        selectedIconColor = MaterialTheme.colorScheme.primary,
+                                        selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
                                         selectedTextColor = MaterialTheme.colorScheme.primary,
-                                        indicatorColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
+                                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        indicatorColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f)
                                     ),
                                     icon = {
                                         Icon(
@@ -515,9 +519,12 @@ fun ZehnYarAppShell(
                                     taskEditorListKey = TaskListType.PRIMARY_FOCUS.name
                                 }
                             },
+                            shape = RoundedCornerShape(18.dp),
                             containerColor = MaterialTheme.colorScheme.primary,
                             contentColor = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.testTag("main_fab_quick_add")
+                            modifier = Modifier
+                                .border(liquidGlassBorder(MaterialTheme.colorScheme.primary), RoundedCornerShape(18.dp))
+                                .testTag("main_fab_quick_add")
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Add,
@@ -534,7 +541,8 @@ fun ZehnYarAppShell(
                 ) {
                     if (useRail) {
                         NavigationRail(
-                            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.80f)
+                            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.76f),
+                            contentColor = MaterialTheme.colorScheme.onSurface
                         ) {
                             AppTab.entries.forEach { tab ->
                                 val selected = currentTab == tab
@@ -544,6 +552,13 @@ fun ZehnYarAppShell(
                                         openListsRemindersTab = false
                                         currentTab = tab
                                     },
+                                    colors = androidx.compose.material3.NavigationRailItemDefaults.colors(
+                                        selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        selectedTextColor = MaterialTheme.colorScheme.primary,
+                                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        indicatorColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f)
+                                    ),
                                     icon = {
                                         Icon(
                                             if (selected) tab.selectedIcon else tab.unselectedIcon,

@@ -70,6 +70,7 @@ import com.example.core.data.prefs.ReminderAlertMode
 import com.example.core.data.prefs.UserPreferences
 import com.example.core.time.JalaliCalendar
 import com.example.ui.theme.LiquidGlassCard
+import com.example.ui.theme.liquidGlassSheetContainerColor
 
 data class ReminderDraft(
     val id: Long = 0L,
@@ -270,6 +271,8 @@ fun TaskEditorSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        containerColor = liquidGlassSheetContainerColor(),
+        contentColor = MaterialTheme.colorScheme.onSurface,
         contentWindowInsets = { WindowInsets(0) }
     ) {
         Column(
@@ -289,6 +292,7 @@ fun TaskEditorSheet(
                 Text(
                     text = if (existingTask == null) "ایجاد وظیفه و زمان‌بندی دقیق" else "ویرایش وظیفه",
                     style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.weight(1f)
                 )
@@ -296,7 +300,7 @@ fun TaskEditorSheet(
                     onClick = onDismiss,
                     modifier = Modifier.testTag("close_task_editor_button")
                 ) {
-                    Icon(Icons.Rounded.Close, contentDescription = "بستن فرم")
+                    Icon(Icons.Rounded.Close, contentDescription = "بستن فرم", tint = MaterialTheme.colorScheme.onSurface)
                 }
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
@@ -578,6 +582,7 @@ fun TaskEditorSheet(
                                 Text(
                                     text = draft.title.ifBlank { title.ifBlank { "یادآور" } },
                                     style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
                                     fontWeight = FontWeight.SemiBold
                                 )
                                 val whenText = if (draft.offsetMinutesBeforeTask != null) {
@@ -595,10 +600,10 @@ fun TaskEditorSheet(
                                 editingReminderIdx = idx
                                 showNestedReminderDialog = true
                             }) {
-                                Icon(Icons.Rounded.Edit, contentDescription = "ویرایش یادآور")
+                                Icon(Icons.Rounded.Edit, contentDescription = "ویرایش یادآور", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             IconButton(onClick = { reminderDrafts.removeAt(idx) }) {
-                                Icon(Icons.Rounded.DeleteOutline, contentDescription = "حذف یادآور")
+                                Icon(Icons.Rounded.DeleteOutline, contentDescription = "حذف یادآور", tint = MaterialTheme.colorScheme.error)
                             }
                         }
                     }

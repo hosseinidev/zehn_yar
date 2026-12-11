@@ -206,6 +206,7 @@ fun DualListsScreen(
                     Text(
                         text = "فهرست‌ها، دسته‌ها و یادآورها",
                         style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.onBackground,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
@@ -224,7 +225,11 @@ fun DualListsScreen(
                         .size(48.dp)
                         .testTag("rename_dual_lists_button")
                 ) {
-                    Icon(Icons.Rounded.Category, contentDescription = "مدیریت فهرست‌ها و دسته‌بندی‌ها")
+                    Icon(
+                        Icons.Rounded.Category,
+                        contentDescription = "مدیریت فهرست‌ها و دسته‌بندی‌ها",
+                        tint = MaterialTheme.colorScheme.onBackground
+                    )
                 }
             }
             Spacer(Modifier.height(8.dp))
@@ -281,76 +286,99 @@ fun DualListsScreen(
 
         if (!isRemindersTab) {
             item(key = "filters", contentType = "filters") {
-                Column(modifier = Modifier.fillMaxWidth().widthIn(max = 860.dp)) {
-                    OutlinedTextField(
-                        value = searchQuery,
-                        onValueChange = { searchQuery = it },
-                        placeholder = { Text("جست‌وجو در این فهرست...") },
-                        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                        singleLine = true,
-                        shape = RoundedCornerShape(16.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Spacer(Modifier.height(8.dp))
-
-                    // Category filter row
-                    if (uiState.categories.isNotEmpty()) {
-                        LazyRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                com.example.ui.theme.LiquidGlassCard(
+                    shape = RoundedCornerShape(22.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = 860.dp)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = searchQuery,
+                            onValueChange = { searchQuery = it },
+                            placeholder = {
+                                Text(
+                                    "جست‌وجو در این فهرست...",
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    Icons.Rounded.Search,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            },
+                            singleLine = true,
+                            shape = RoundedCornerShape(16.dp),
                             modifier = Modifier.fillMaxWidth()
-                        ) {
-                            item(key = "cat_all") {
-                                FilterChip(
-                                    selected = selectedCategory == "ALL",
-                                    onClick = { selectedCategory = "ALL" },
-                                    label = { Text("همه دسته‌ها") }
-                                )
-                            }
-                            items(uiState.categories, key = { it.id }) { cat ->
-                                FilterChip(
-                                    selected = selectedCategory == cat.name,
-                                    onClick = { selectedCategory = cat.name },
-                                    leadingIcon = {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(8.dp)
-                                                .clip(CircleShape)
-                                                .background(Color(cat.colorHex))
-                                        )
-                                    },
-                                    label = { Text(cat.name) }
-                                )
+                        )
+
+                        // Category filter row
+                        if (uiState.categories.isNotEmpty()) {
+                            LazyRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                item(key = "cat_all") {
+                                    FilterChip(
+                                        selected = selectedCategory == "ALL",
+                                        onClick = { selectedCategory = "ALL" },
+                                        label = { Text("همه دسته‌ها") }
+                                    )
+                                }
+                                items(uiState.categories, key = { it.id }) { cat ->
+                                    FilterChip(
+                                        selected = selectedCategory == cat.name,
+                                        onClick = { selectedCategory = cat.name },
+                                        leadingIcon = {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(8.dp)
+                                                    .clip(CircleShape)
+                                                    .background(Color(cat.colorHex))
+                                            )
+                                        },
+                                        label = { Text(cat.name) }
+                                    )
+                                }
                             }
                         }
-                        Spacer(Modifier.height(6.dp))
-                    }
 
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        FilterChip(
-                            selected = filterMode == "ACTIVE",
-                            onClick = { filterMode = "ACTIVE" },
-                            label = { Text("کارهای باز") }
-                        )
-                        FilterChip(
-                            selected = filterMode == "URGENT",
-                            onClick = { filterMode = "URGENT" },
-                            label = { Text("مهم و فوری") }
-                        )
-                        FilterChip(
-                            selected = filterMode == "DONE",
-                            onClick = { filterMode = "DONE" },
-                            label = { Text("انجام‌شده") }
-                        )
-                        OutlinedButton(
-                            onClick = { onOpenAddTask(activeList.listKey) },
-                            modifier = Modifier.testTag("add_task_in_list_button")
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("افزودن کار")
+                            FilterChip(
+                                selected = filterMode == "ACTIVE",
+                                onClick = { filterMode = "ACTIVE" },
+                                label = { Text("کارهای باز") }
+                            )
+                            FilterChip(
+                                selected = filterMode == "URGENT",
+                                onClick = { filterMode = "URGENT" },
+                                label = { Text("مهم و فوری") }
+                            )
+                            FilterChip(
+                                selected = filterMode == "DONE",
+                                onClick = { filterMode = "DONE" },
+                                label = { Text("انجام‌شده") }
+                            )
+                            Button(
+                                onClick = { onOpenAddTask(activeList.listKey) },
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.testTag("add_task_in_list_button")
+                            ) {
+                                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("افزودن کار")
+                            }
                         }
                     }
                 }

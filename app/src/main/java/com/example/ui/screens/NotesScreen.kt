@@ -95,7 +95,12 @@ fun NotesScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("یادداشت‌ها و ایده‌های لحظه‌ای", style = MaterialTheme.typography.titleLarge)
+                    Text(
+                        "یادداشت‌ها و ایده‌های لحظه‌ای",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        fontWeight = FontWeight.Bold
+                    )
                     Text(
                         text = "افکار پراکنده را سریع ثبت کن تا از دست نروند.",
                         style = MaterialTheme.typography.bodySmall,
@@ -104,6 +109,7 @@ fun NotesScreen(
                 }
                 Button(
                     onClick = onOpenAddNote,
+                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.testTag("add_note_button")
                 ) {
                     Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -114,25 +120,32 @@ fun NotesScreen(
         }
 
         item(key = "notes_search") {
-            Column(modifier = Modifier.fillMaxWidth().widthIn(max = 860.dp)) {
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    placeholder = { Text("جست‌وجوی یادداشت یا ایده...") },
-                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                    singleLine = true,
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.fillMaxWidth()
-                )
-                if (categories.size > 1) {
-                    Spacer(Modifier.height(8.dp))
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        categories.forEach { cat ->
-                            FilterChip(
-                                selected = selectedCategory == cat,
-                                onClick = { selectedCategory = cat },
-                                label = { Text(cat) }
-                            )
+            com.example.ui.theme.LiquidGlassCard(
+                shape = RoundedCornerShape(22.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 860.dp)
+            ) {
+                Column(modifier = Modifier.fillMaxWidth().padding(14.dp)) {
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        placeholder = { Text("جست‌وجوی یادداشت یا ایده...", color = MaterialTheme.colorScheme.onSurfaceVariant) },
+                        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (categories.size > 1) {
+                        Spacer(Modifier.height(8.dp))
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            categories.forEach { cat ->
+                                FilterChip(
+                                    selected = selectedCategory == cat,
+                                    onClick = { selectedCategory = cat },
+                                    label = { Text(cat) }
+                                )
+                            }
                         }
                     }
                 }
@@ -208,6 +221,7 @@ private fun NoteCard(
                     Text(
                         text = note.title,
                         style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1
                     )
@@ -219,7 +233,7 @@ private fun NoteCard(
                             .size(48.dp)
                             .testTag("edit_note_${note.id}")
                     ) {
-                        Icon(Icons.Rounded.Edit, contentDescription = "ویرایش یادداشت", modifier = Modifier.size(20.dp))
+                        Icon(Icons.Rounded.Edit, contentDescription = "ویرایش یادداشت", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
                     }
                     IconButton(
                         onClick = onDelete,
@@ -227,7 +241,7 @@ private fun NoteCard(
                             .size(48.dp)
                             .testTag("delete_note_${note.id}")
                     ) {
-                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "حذف یادداشت", modifier = Modifier.size(20.dp))
+                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "حذف یادداشت", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(20.dp))
                     }
                 }
             }
@@ -241,6 +255,7 @@ private fun NoteCard(
             if (note.summary.isNotBlank()) {
                 Surface(
                     color = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                     shape = RoundedCornerShape(12.dp)
                 ) {
                     Text(

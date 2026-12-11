@@ -9,11 +9,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
@@ -43,8 +45,20 @@ import com.example.ui.components.QuickAddNoteSheet
 import com.example.ui.components.ReminderDraft
 import com.example.ui.components.ReminderEditorSheet
 import com.example.ui.components.TaskEditorSheet
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import com.example.ui.screens.AssistantScreen
 import com.example.ui.screens.DualListsScreen
+import com.example.ui.screens.SettingsScreen
+import com.example.ui.screens.TodayScreen
+import com.example.ui.screens.TrackingScreen
+import com.example.ui.theme.LiquidAmbientBackground
+import com.example.ui.theme.LiquidGlassCard
+import com.example.ui.theme.LiquidGlassPill
 import com.example.ui.theme.ZehnYarTheme
+import com.example.ui.theme.readableAccentColor
+import com.example.voice.OfflineModelDownloadState
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
@@ -678,5 +692,184 @@ class ComprehensiveQaTest {
         val latinTime = JalaliCalendar.formatTime24h(utc, "Asia/Tehran", usePersianDigits = false)
         assertEquals("۰۹:۰۵", persianTime)
         assertEquals("09:05", latinTime)
+    }
+
+    @Test
+    fun `dark theme liquid glass containers expose bright readable local content color`() {
+        var backgroundContentLuminance = 0f
+        var cardContentLuminance = 0f
+        var pillUnselectedLuminance = 0f
+        var pillSelectedLuminance = 0f
+        var adaptedAccentLuminance = 0f
+
+        composeRule.setContent {
+            ZehnYarTheme(darkTheme = true, isRtl = true) {
+                LiquidAmbientBackground {
+                    backgroundContentLuminance = LocalContentColor.current.luminance()
+                    adaptedAccentLuminance = readableAccentColor(Color(0xFF1D4ED8)).luminance()
+                    LiquidGlassCard {
+                        cardContentLuminance = LocalContentColor.current.luminance()
+                        LiquidGlassPill(selected = false) {
+                            pillUnselectedLuminance = LocalContentColor.current.luminance()
+                        }
+                        LiquidGlassPill(selected = true) {
+                            pillSelectedLuminance = LocalContentColor.current.luminance()
+                        }
+                    }
+                }
+            }
+        }
+
+        composeRule.waitForIdle()
+        assertTrue("Background LocalContentColor should be bright in dark mode, was $backgroundContentLuminance", backgroundContentLuminance > 0.70f)
+        assertTrue("LiquidGlassCard LocalContentColor should be bright in dark mode, was $cardContentLuminance", cardContentLuminance > 0.70f)
+        assertTrue("Unselected LiquidGlassPill LocalContentColor should be bright in dark mode, was $pillUnselectedLuminance", pillUnselectedLuminance > 0.70f)
+        assertTrue("Selected LiquidGlassPill LocalContentColor should be bright in dark mode, was $pillSelectedLuminance", pillSelectedLuminance > 0.70f)
+        assertTrue("Adapted dark-mode accent luminance should be readable, was $adaptedAccentLuminance", adaptedAccentLuminance > 0.30f)
+    }
+
+    @Test
+    fun `settings screen renders cleanly in dark theme`() {
+        val sampleState = MainUiState(
+            prefs = UserPreferences(timeZoneId = "Asia/Tehran"),
+            tasks = listOf(
+                TaskEntity(
+                    id = 1L,
+                    title = "جلسه هماهنگی",
+                    priority = TaskPriority.URGENT.name,
+                    listType = TaskListType.PRIMARY_FOCUS.name
+                )
+            ),
+            reminders = listOf(
+                ReminderEntity(
+                    id = 1L,
+                    title = "یادآوری دارو",
+                    triggerAtUtc = System.currentTimeMillis() + 3_600_000L,
+                    isImportant = true
+                )
+            )
+        )
+
+        composeRule.setContent {
+            ZehnYarTheme(darkTheme = true, isRtl = true) {
+                Box(modifier = Modifier.size(390.dp, 844.dp)) {
+                    SettingsScreen(
+                        prefs = sampleState.prefs,
+                        isSignedIn = false,
+                        userEmail = null,
+                        offlineModelState = OfflineModelDownloadState.NotDownloaded,
+                        onBack = {},
+                        onSignOut = {},
+                        onSetOfflineDictationImmediate = {},
+                        onSelectActiveProviderImmediate = {},
+                        onDownloadOfflineVoice = {},
+                        onDeleteOfflineVoice = {},
+                        onFetchModels = { _, _, _ -> Result.success(emptyList()) },
+                        onSavePersonalizationSettings = { _, _, _, _, _, _, _, _, _, _, _ -> },
+                        onSaveAlertSettings = { _, _, _, _, _, _ -> },
+                        onSaveAiSettings = { _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _ -> },
+                        onSaveScheduleSettings = { _, _, _, _, _, _, _, _ -> },
+                        onClearAllLogs = {}
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_lazy_column").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_back_button").assertIsDisplayed()
+    }
+
+    @Test
+    fun `today screen composes cleanly in dark theme`() {
+        val state = MainUiState(
+            prefs = UserPreferences(timeZoneId = "Asia/Tehran"),
+            tasks = listOf(
+                TaskEntity(
+                    id = 1L,
+                    title = "بررسی کارهای امروز",
+                    priority = TaskPriority.HIGH.name,
+                    listType = TaskListType.PRIMARY_FOCUS.name
+                )
+            ),
+            reminders = listOf(
+                ReminderEntity(
+                    id = 1L,
+                    title = "یادآور عصر",
+                    triggerAtUtc = System.currentTimeMillis() + 3_600_000L,
+                    isImportant = true
+                )
+            )
+        )
+        composeRule.setContent {
+            ZehnYarTheme(darkTheme = true, isRtl = true) {
+                LiquidAmbientBackground {
+                    TodayScreen(
+                        uiState = state,
+                        onOpenAssistant = {},
+                        onOpenInsights = {},
+                        onOpenSettings = {},
+                        onOpenQuickAddTask = {},
+                        onSelectEnergy = {},
+                        onRegeneratePlan = {},
+                        onTogglePlanSlot = {},
+                        onToggleTaskDone = {},
+                        onPostponeOverdue = {},
+                        onLogFocusMinutes = { _, _ -> }
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("today_talk_assistant_card").assertIsDisplayed()
+        composeRule.onNodeWithTag("today_lazy_column").performScrollToNode(hasTestTag("energy_chip_LOW"))
+        composeRule.onNodeWithTag("energy_chip_LOW").assertIsDisplayed()
+    }
+
+    @Test
+    fun `assistant screen renders in dark theme`() {
+        val state = MainUiState(prefs = UserPreferences(timeZoneId = "Asia/Tehran"))
+        composeRule.setContent {
+            ZehnYarTheme(darkTheme = true, isRtl = true) {
+                LiquidAmbientBackground {
+                    AssistantScreen(
+                        uiState = state,
+                        onSendMessage = {},
+                        onSendVoiceAudio = { _, _ -> },
+                        onSetOfflineDictation = {},
+                        onDownloadOfflineModel = {},
+                        onDeleteOfflineModel = {},
+                        onStartVoice = {},
+                        onStopVoice = {},
+                        onCancelVoice = {},
+                        onConsumeVoiceResult = {},
+                        onSpeakText = { _, _ -> },
+                        onDismissTtsError = {},
+                        onConfirmPending = {},
+                        onCancelPending = {},
+                        onClearChat = {},
+                        onOpenSettings = {}
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("assistant_chat_lazy_column").assertIsDisplayed()
+        composeRule.onNodeWithTag("assistant_text_input").assertIsDisplayed()
+    }
+
+    @Test
+    fun `tracking screen renders in dark theme`() {
+        val state = MainUiState(prefs = UserPreferences(timeZoneId = "Asia/Tehran"))
+        composeRule.setContent {
+            ZehnYarTheme(darkTheme = true, isRtl = true) {
+                TrackingScreen(
+                    uiState = state,
+                    onBack = {},
+                    onDeleteMemoryFact = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("tracking_lazy_column").assertIsDisplayed()
     }
 }
