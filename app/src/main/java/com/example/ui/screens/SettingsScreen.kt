@@ -98,8 +98,8 @@ fun SettingsScreen(
     onRequestNotificationPermission: () -> Unit = {},
     onOpenNotificationSettings: () -> Unit = {},
     onOpenExactAlarmSettings: () -> Unit = {},
-    onOpenFullScreenIntentSettings: () -> Unit = {},
-    onTestFullScreenAlarm: () -> Unit = {},
+    onOpenBatteryOptimizationSettings: () -> Unit = {},
+    onTestReminderNotification: () -> Unit = {},
     onSavePersonalizationSettings: (
         fontScale: Float,
         heroGreetingTitle: String,
@@ -629,8 +629,7 @@ fun SettingsScreen(
                                 FlowRow(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                                    itemVerticalAlignment = Alignment.CenterVertically
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                         Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
@@ -808,21 +807,21 @@ fun SettingsScreen(
                                     onFix = onOpenExactAlarmSettings
                                 )
                                 CapabilityStatusRow(
-                                    title = "نمایش تمام‌صفحه یادآور روی صفحه قفل",
-                                    ready = reminderCapabilities.fullScreenIntentAllowed,
-                                    actionLabel = "فعال‌سازی",
-                                    onFix = onOpenFullScreenIntentSettings
+                                    title = "آزادی از محدودیت بهینه‌سازی باتری",
+                                    ready = reminderCapabilities.batteryOptimizationIgnored,
+                                    actionLabel = "تنظیم باتری",
+                                    onFix = onOpenBatteryOptimizationSettings
                                 )
                                 OutlinedButton(
-                                    onClick = onTestFullScreenAlarm,
+                                    onClick = onTestReminderNotification,
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .heightIn(min = 48.dp)
-                                        .testTag("test_fullscreen_alarm_button")
+                                        .testTag("test_reminder_notification_button")
                                 ) {
                                     Icon(Icons.Rounded.Alarm, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(8.dp))
-                                    Text("آزمایش یادآور تمام‌صفحه")
+                                    Text("ارسال اعلان آزمایشی یادآور")
                                 }
                             }
                         }

@@ -300,6 +300,16 @@ object JalaliCalendar {
         return "$dateLabel ساعت $timeStr"
     }
 
+    fun formatDateTimeFa(
+        utcMillis: Long,
+        timeZoneId: String = deviceZoneId(),
+        usePersianDigits: Boolean = true
+    ): String {
+        val dateStr = fromUtcMillis(utcMillis, timeZoneId).formatFa(usePersianDigits, includeDayOfWeek = false)
+        val timeStr = formatTime24h(utcMillis, timeZoneId, usePersianDigits)
+        return "$dateStr • ساعت $timeStr"
+    }
+
     fun formatMinutesOfDay(minuteOfDay: Int, usePersianDigits: Boolean = true): String {
         val clamped = minuteOfDay.coerceIn(0, 23 * 60 + 59)
         val h = clamped / 60

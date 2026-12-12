@@ -13,12 +13,19 @@ import android.media.AudioAttributes
 import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
+import android.os.PowerManager
 import android.provider.Settings
 import androidx.core.content.ContextCompat
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ExistingWorkPolicy
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
 import com.example.MainActivity
 import com.example.R
 import com.example.core.data.db.ReminderEntity
 import com.example.core.data.prefs.ReminderAlertMode
+import java.util.concurrent.TimeUnit
 
 object ReminderConstants {
     // Versioned v2 channels ensure existing installs get VISIBILITY_PUBLIC + proper alarm sound importance
@@ -37,6 +44,10 @@ object ReminderConstants {
     const val EXTRA_IS_PREVIEW = "extra_is_preview"
     const val EXTRA_OPEN_TASK_ID = "extra_open_task_id"
     const val EXTRA_OPEN_REMINDER_ID = "extra_open_reminder_id"
+    const val EXTRA_RESCHEDULE_MODE = "extra_reschedule_mode"
+
+    const val WORK_PERIODIC_RECONCILE = "zehnyar_periodic_reminder_reconcile"
+    const val WORK_IMMEDIATE_RECONCILE = "zehnyar_immediate_reminder_reconcile"
 
     fun channelIdFor(mode: ReminderAlertMode): String = when (mode) {
         ReminderAlertMode.SOUND_AND_VIBRATE -> CHANNEL_ID
@@ -49,10 +60,10 @@ object ReminderConstants {
 data class ReminderCapabilities(
     val postNotificationsGranted: Boolean,
     val exactAlarmsAllowed: Boolean,
-    val fullScreenIntentAllowed: Boolean
+    val batteryOptimizationIgnored: Boolean
 ) {
     val isFullyReadyForLockScreen: Boolean
-        get() = postNotificationsGranted && exactAlarmsAllowed && fullScreenIntentAllowed
+        get() = postNotificationsGranted && exactAlarmsAllowed
 }
 
 class ReminderScheduler(private val context: Context) {
@@ -74,9 +85,9 @@ class ReminderScheduler(private val context: Context) {
             true
         }
 
-        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        val fullScreenAllowed = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            nm.canUseFullScreenIntent()
+        val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        val batteryIgnored = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && pm != null) {
+            pm.isIgnoringBatteryOptimizations(context.packageName)
         } else {
             true
         }
@@ -84,7 +95,7 @@ class ReminderScheduler(private val context: Context) {
         return ReminderCapabilities(
             postNotificationsGranted = postGranted,
             exactAlarmsAllowed = exactAllowed,
-            fullScreenIntentAllowed = fullScreenAllowed
+            batteryOptimizationIgnored = batteryIgnored
         )
     }
 
@@ -98,10 +109,9 @@ class ReminderScheduler(private val context: Context) {
         }
     }
 
-    fun openFullScreenIntentSettings() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            val intent = Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT).apply {
-                data = Uri.parse("package:${context.packageName}")
+    fun openBatteryOptimizationSettings() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            val intent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK
             }
             runCatching { context.startActivity(intent) }
@@ -114,6 +124,30 @@ class ReminderScheduler(private val context: Context) {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK
         }
         runCatching { context.startActivity(intent) }
+    }
+
+    fun schedulePeriodicReconciliation() {
+        runCatching {
+            val request = PeriodicWorkRequestBuilder<ReminderReconciliationWorker>(
+                6, TimeUnit.HOURS
+            ).build()
+            WorkManager.getInstance(context).enqueueUniquePeriodicWork(
+                ReminderConstants.WORK_PERIODIC_RECONCILE,
+                ExistingPeriodicWorkPolicy.KEEP,
+                request
+            )
+        }
+    }
+
+    fun enqueueImmediateReconciliation() {
+        runCatching {
+            val request = OneTimeWorkRequestBuilder<ReminderReconciliationWorker>().build()
+            WorkManager.getInstance(context).enqueueUniqueWork(
+                ReminderConstants.WORK_IMMEDIATE_RECONCILE,
+                ExistingWorkPolicy.REPLACE,
+                request
+            )
+        }
     }
 
     fun ensureNotificationChannel(mode: ReminderAlertMode = ReminderAlertMode.SOUND_AND_VIBRATE) {
@@ -244,6 +278,9 @@ class ReminderScheduler(private val context: Context) {
     fun cancelReminder(reminderId: Long) {
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         alarmManager.cancel(buildTriggerPendingIntent(reminderId))
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+        nm?.cancel(reminderId.toInt())
+        ReminderAlarmBus.emitDismissed(reminderId)
     }
 
     private fun buildTriggerPendingIntent(reminderId: Long): PendingIntent {

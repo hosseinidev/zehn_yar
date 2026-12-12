@@ -11,11 +11,13 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -59,6 +61,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.core.data.db.CustomTaskListEntity
 import com.example.core.data.db.RecurrenceRule
@@ -298,7 +301,9 @@ fun TaskEditorSheet(
                 )
                 IconButton(
                     onClick = onDismiss,
-                    modifier = Modifier.testTag("close_task_editor_button")
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("close_task_editor_button")
                 ) {
                     Icon(Icons.Rounded.Close, contentDescription = "بستن فرم", tint = MaterialTheme.colorScheme.onSurface)
                 }
@@ -344,13 +349,16 @@ fun TaskEditorSheet(
                 )
 
                 // List & Category Selection
-                Row(
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Text("فهرست مقصد", style = MaterialTheme.typography.labelLarge)
-                    TextButton(onClick = onOpenListsManager) {
+                    TextButton(
+                        onClick = onOpenListsManager,
+                        modifier = Modifier.heightIn(min = 48.dp)
+                    ) {
                         Text("مدیریت فهرست و دسته‌ها")
                     }
                 }
@@ -396,7 +404,11 @@ fun TaskEditorSheet(
                     text = "تاریخ و ساعت دقیق (${JalaliCalendar.formatZoneSummaryFa(tzId, now, prefs.usePersianDigits)})",
                     style = MaterialTheme.typography.labelLarge
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
                     val dateText = pickedJalaliTriple?.let { (y, m, d) ->
                         JalaliCalendar.fromUtcMillis(
                             JalaliCalendar.jalaliDateToUtcMillis(y, m, d, 12, 0, tzId),
@@ -406,13 +418,13 @@ fun TaskEditorSheet(
                     OutlinedButton(
                         onClick = { showDatePicker = true },
                         modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
+                            .widthIn(min = 140.dp)
+                            .heightIn(min = 48.dp)
                             .testTag("task_editor_pick_date_button")
                     ) {
                         Icon(Icons.Rounded.CalendarMonth, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text(dateText, maxLines = 1)
+                        Text(dateText, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
 
                     val timeText = if (pickedHour != null) {
@@ -424,13 +436,13 @@ fun TaskEditorSheet(
                     OutlinedButton(
                         onClick = { showTimePicker = true },
                         modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
+                            .widthIn(min = 132.dp)
+                            .heightIn(min = 48.dp)
                             .testTag("task_editor_pick_time_button")
                     ) {
                         Icon(Icons.Rounded.Schedule, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text(timeText, maxLines = 1)
+                        Text(timeText, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
 
@@ -461,15 +473,18 @@ fun TaskEditorSheet(
                         )
                     }
                 }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                FlowRow(
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text("مدت سفارشی:", style = MaterialTheme.typography.bodySmall)
-                    IconButton(onClick = {
-                        val cur = estimatedMinutes ?: 25
-                        estimatedMinutes = (cur - 5).coerceAtLeast(5)
-                    }) {
+                    IconButton(
+                        onClick = {
+                            val cur = estimatedMinutes ?: 25
+                            estimatedMinutes = (cur - 5).coerceAtLeast(5)
+                        },
+                        modifier = Modifier.size(48.dp)
+                    ) {
                         Icon(Icons.Rounded.Remove, contentDescription = "کاهش مدت")
                     }
                     val estLabel = estimatedMinutes?.let {
@@ -477,10 +492,13 @@ fun TaskEditorSheet(
                         if (prefs.usePersianDigits) JalaliCalendar.toPersianDigits(v) else v
                     } ?: "تعیین نشده"
                     Text(estLabel, fontWeight = FontWeight.SemiBold)
-                    IconButton(onClick = {
-                        val cur = estimatedMinutes ?: 20
-                        estimatedMinutes = (cur + 5).coerceAtMost(480)
-                    }) {
+                    IconButton(
+                        onClick = {
+                            val cur = estimatedMinutes ?: 20
+                            estimatedMinutes = (cur + 5).coerceAtMost(480)
+                        },
+                        modifier = Modifier.size(48.dp)
+                    ) {
                         Icon(Icons.Rounded.Add, contentDescription = "افزایش مدت")
                     }
                 }
@@ -521,12 +539,15 @@ fun TaskEditorSheet(
                     }
                 }
                 if (recurrenceRule != RecurrenceRule.NONE) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    FlowRow(
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Text("بازه تکرار:", style = MaterialTheme.typography.bodySmall)
-                        IconButton(onClick = { recurrenceInterval = (recurrenceInterval - 1).coerceAtLeast(1) }) {
+                        IconButton(
+                            onClick = { recurrenceInterval = (recurrenceInterval - 1).coerceAtLeast(1) },
+                            modifier = Modifier.size(48.dp)
+                        ) {
                             Icon(Icons.Rounded.Remove, contentDescription = "کاهش بازه")
                         }
                         Text(
@@ -535,7 +556,10 @@ fun TaskEditorSheet(
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.primary
                         )
-                        IconButton(onClick = { recurrenceInterval = (recurrenceInterval + 1).coerceAtMost(90) }) {
+                        IconButton(
+                            onClick = { recurrenceInterval = (recurrenceInterval + 1).coerceAtMost(90) },
+                            modifier = Modifier.size(48.dp)
+                        ) {
                             Icon(Icons.Rounded.Add, contentDescription = "افزایش بازه")
                         }
                     }
@@ -544,10 +568,10 @@ fun TaskEditorSheet(
                 HorizontalDivider()
 
                 // Multiple Independent Reminders per Task
-                Row(
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Icon(Icons.Rounded.NotificationsActive, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
@@ -562,7 +586,9 @@ fun TaskEditorSheet(
                             editingReminderIdx = -1
                             showNestedReminderDialog = true
                         },
-                        modifier = Modifier.testTag("task_editor_add_reminder_button")
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("task_editor_add_reminder_button")
                     ) {
                         Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
@@ -596,13 +622,19 @@ fun TaskEditorSheet(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-                            IconButton(onClick = {
-                                editingReminderIdx = idx
-                                showNestedReminderDialog = true
-                            }) {
+                            IconButton(
+                                onClick = {
+                                    editingReminderIdx = idx
+                                    showNestedReminderDialog = true
+                                },
+                                modifier = Modifier.size(48.dp)
+                            ) {
                                 Icon(Icons.Rounded.Edit, contentDescription = "ویرایش یادآور", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
-                            IconButton(onClick = { reminderDrafts.removeAt(idx) }) {
+                            IconButton(
+                                onClick = { reminderDrafts.removeAt(idx) },
+                                modifier = Modifier.size(48.dp)
+                            ) {
                                 Icon(Icons.Rounded.DeleteOutline, contentDescription = "حذف یادآور", tint = MaterialTheme.colorScheme.error)
                             }
                         }
@@ -652,7 +684,7 @@ fun TaskEditorSheet(
                     enabled = title.isNotBlank(),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(50.dp)
+                        .heightIn(min = 50.dp)
                         .testTag("save_task_editor_button")
                 ) {
                     Icon(Icons.Rounded.Check, contentDescription = null)

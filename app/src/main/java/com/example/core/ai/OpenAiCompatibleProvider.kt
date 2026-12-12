@@ -77,7 +77,7 @@ class OpenAiCompatibleProvider(
         val payload = JSONObject().apply {
             put("model", request.preferredModelId)
             put("temperature", 0.2)
-            put("max_tokens", 2800)
+            put("max_tokens", 4096)
             put("messages", JSONArray().apply {
                 put(JSONObject().apply {
                     put("role", "system")

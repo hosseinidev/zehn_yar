@@ -300,7 +300,10 @@ fun TaskExpandableCard(
                     HorizontalDivider()
 
                     subSteps.forEach { step ->
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
                             Checkbox(
                                 checked = step.isDone,
                                 onCheckedChange = { onToggleSubStep(step) }
@@ -308,7 +311,8 @@ fun TaskExpandableCard(
                             Text(
                                 text = step.title,
                                 style = MaterialTheme.typography.bodyMedium,
-                                textDecoration = if (step.isDone) TextDecoration.LineThrough else TextDecoration.None
+                                textDecoration = if (step.isDone) TextDecoration.LineThrough else TextDecoration.None,
+                                modifier = Modifier.weight(1f)
                             )
                         }
                     }
@@ -337,15 +341,16 @@ fun TaskExpandableCard(
                         }
                     }
 
-                    Row(
+                    FlowRow(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         OutlinedButton(
                             onClick = onBreakDownAi,
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                             modifier = Modifier
-                                .weight(1f)
+                                .widthIn(min = 132.dp)
                                 .heightIn(min = 48.dp)
                         ) {
                             Icon(Icons.Rounded.AutoFixHigh, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -360,9 +365,9 @@ fun TaskExpandableCard(
                         }
                         OutlinedButton(
                             onClick = onEditTask,
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                             modifier = Modifier
-                                .weight(1f)
+                                .widthIn(min = 132.dp)
                                 .heightIn(min = 48.dp)
                         ) {
                             Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -577,8 +582,7 @@ fun ReminderGlassCard(
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-                itemVerticalAlignment = Alignment.CenterVertically
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 TextButton(
                     onClick = onToggleActive,

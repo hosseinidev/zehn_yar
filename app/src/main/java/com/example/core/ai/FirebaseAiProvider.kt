@@ -10,6 +10,7 @@ import com.google.firebase.ai.type.PublicPreviewAPI
 import com.google.firebase.ai.type.QuotaExceededException
 import com.google.firebase.ai.type.RequestTimeoutException
 import com.google.firebase.ai.type.ResponseModality
+import com.google.firebase.ai.type.ResponseStoppedException
 import com.google.firebase.ai.type.Schema
 import com.google.firebase.ai.type.ServerException
 import com.google.firebase.ai.type.SpeechConfig
@@ -150,14 +151,15 @@ class FirebaseAiProvider : AiProvider {
     private val fallbackTtsModel by lazy { buildTtsModel("gemini-3.8-flash-tts") }
 
     private fun isTransient(e: Exception): Boolean {
-        if (e is RequestTimeoutException || e is QuotaExceededException) return true
+        if (e is RequestTimeoutException || e is QuotaExceededException || e is ResponseStoppedException) return true
         if (e is ServerException) {
             val msg = e.message.orEmpty().lowercase()
             if ("app check" in msg || NON_TRANSIENT_HTTP_REGEX.containsMatchIn(msg)) return false
             return TRANSIENT_HTTP_REGEX.containsMatchIn(msg) || TRANSIENT_PHRASES.any { it in msg }
         }
         val msg = e.message.orEmpty().lowercase()
-        return "timeout" in msg || "unable to resolve host" in msg || "connection" in msg
+        return "timeout" in msg || "unable to resolve host" in msg || "connection" in msg ||
+            "max_tokens" in msg || "content generation stopped" in msg
     }
 
     override suspend fun generateStructuredReply(request: AiTurnRequest): AiProviderResult {
@@ -177,14 +179,14 @@ class FirebaseAiProvider : AiProvider {
 
         var usedModel = chosenPrimary
         try {
+            val partialBuffer = StringBuilder()
             val jsonText = try {
                 withTimeout(PRIMARY_TIMEOUT_MS) {
-                    val buffer = StringBuilder()
                     primaryModel.generateContentStream(request.promptWithContext).collect { chunk ->
                         val delta = chunk.text
-                        if (!delta.isNullOrEmpty()) buffer.append(delta)
+                        if (!delta.isNullOrEmpty()) partialBuffer.append(delta)
                     }
-                    buffer.toString()
+                    partialBuffer.toString()
                 }
             } catch (e: TimeoutCancellationException) {
                 currentCoroutineContext().ensureActive()
@@ -201,16 +203,24 @@ class FirebaseAiProvider : AiProvider {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                if (!isTransient(e) || chosenPrimary == "gemini-3.5-flash-lite") throw e
-                Log.w(TAG, "Primary model hit transient error; failing over to gemini-3.5-flash-lite", e)
-                usedModel = "gemini-3.5-flash-lite"
-                withTimeout(FALLBACK_TIMEOUT_MS) {
-                    val buffer = StringBuilder()
-                    fallbackModel.generateContentStream(request.promptWithContext).collect { chunk ->
-                        val delta = chunk.text
-                        if (!delta.isNullOrEmpty()) buffer.append(delta)
+                val partialStr = partialBuffer.toString()
+                val repairedPartial = if (e is ResponseStoppedException && partialStr.contains("\"assistantReplyFa\"")) {
+                    runCatching { AiJsonParser.parseStructuredReply(partialStr); partialStr }.getOrNull()
+                } else null
+                if (repairedPartial != null) {
+                    repairedPartial
+                } else {
+                    if (!isTransient(e) || chosenPrimary == "gemini-3.5-flash-lite") throw e
+                    Log.w(TAG, "Primary model hit recoverable error; failing over to gemini-3.5-flash-lite", e)
+                    usedModel = "gemini-3.5-flash-lite"
+                    withTimeout(FALLBACK_TIMEOUT_MS) {
+                        val buffer = StringBuilder()
+                        fallbackModel.generateContentStream(request.promptWithContext).collect { chunk ->
+                            val delta = chunk.text
+                            if (!delta.isNullOrEmpty()) buffer.append(delta)
+                        }
+                        buffer.toString()
                     }
-                    buffer.toString()
                 }
             }
 

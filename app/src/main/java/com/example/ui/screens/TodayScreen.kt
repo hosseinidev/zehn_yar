@@ -107,7 +107,7 @@ fun TodayScreen(
     onLogFocusMinutes: (String, Int) -> Unit,
     onRequestNotificationPermission: () -> Unit = {},
     onOpenExactAlarmSettings: () -> Unit = {},
-    onOpenFullScreenIntentSettings: () -> Unit = {},
+    onOpenBatteryOptimizationSettings: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val prefs = uiState.prefs
@@ -211,8 +211,7 @@ fun TodayScreen(
                     FlowRow(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                        itemVerticalAlignment = Alignment.CenterVertically
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Surface(
                             color = Color.White.copy(alpha = 0.18f),
@@ -346,14 +345,14 @@ fun TodayScreen(
                                     Text("اجازه آلارم دقیق")
                                 }
                             }
-                            if (!caps.fullScreenIntentAllowed) {
+                            if (!caps.batteryOptimizationIgnored) {
                                 OutlinedButton(
-                                    onClick = onOpenFullScreenIntentSettings,
+                                    onClick = onOpenBatteryOptimizationSettings,
                                     modifier = Modifier
                                         .heightIn(min = 48.dp)
-                                        .testTag("fix_fullscreen_intent_button")
+                                        .testTag("fix_battery_optimization_button")
                                 ) {
-                                    Text("نمایش روی صفحه قفل")
+                                    Text("بهینه‌سازی باتری")
                                 }
                             }
                         }
@@ -609,6 +608,7 @@ fun TodayScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .widthIn(max = 860.dp)
+                        .testTag("next_action_card")
                 ) {
                     Column(
                         modifier = Modifier.padding(18.dp),
@@ -1067,8 +1067,9 @@ private fun HeroPillStat(
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
                 color = Color.White,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center
             )
             Text(
                 text = label,

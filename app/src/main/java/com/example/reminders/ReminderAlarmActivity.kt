@@ -74,7 +74,6 @@ import com.example.core.data.db.SubStepEntity
 import com.example.core.data.db.TaskEntity
 import com.example.core.data.db.TaskPriority
 import com.example.core.data.prefs.ReminderAlertMode
-import com.example.core.data.prefs.ThemeMode
 import com.example.core.data.prefs.UserPreferences
 import com.example.core.data.prefs.UserPreferencesRepository
 import com.example.core.time.JalaliCalendar
@@ -134,14 +133,9 @@ class ReminderAlarmActivity : ComponentActivity() {
         }
 
         setContent {
-            val isDark = when (uiPrefs.themeMode) {
-                ThemeMode.DARK -> true
-                ThemeMode.LIGHT -> false
-                ThemeMode.SYSTEM -> true
-            }
             ZehnYarTheme(
-                darkTheme = isDark,
-                isRtl = uiPrefs.isRtl,
+                darkTheme = true,
+                isRtl = uiPrefs.language == "fa",
                 fontScale = uiPrefs.fontScale
             ) {
                 val state = alarmState ?: AlarmDisplayState(
@@ -551,7 +545,7 @@ fun ReminderAlarmScreen(
                 onClick = onMarkDone,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MaterialTheme.colorScheme.secondary,
-                    contentColor = Color.White
+                    contentColor = MaterialTheme.colorScheme.onSecondary
                 ),
                 modifier = Modifier
                     .fillMaxWidth()

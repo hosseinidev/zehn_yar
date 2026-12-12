@@ -163,6 +163,7 @@ private fun authStateFlow(context: android.content.Context): Flow<FirebaseUser?>
 class MainActivity : ComponentActivity() {
     private var deepLinkTaskId by mutableLongStateOf(-1L)
     private var deepLinkReminderId by mutableLongStateOf(-1L)
+    private var deepLinkRescheduleMode by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -203,9 +204,11 @@ class MainActivity : ComponentActivity() {
                         userEmail = currentUser?.email,
                         deepLinkTaskId = deepLinkTaskId,
                         deepLinkReminderId = deepLinkReminderId,
+                        deepLinkRescheduleMode = deepLinkRescheduleMode,
                         onConsumeDeepLink = {
                             deepLinkTaskId = -1L
                             deepLinkReminderId = -1L
+                            deepLinkRescheduleMode = false
                         },
                         onSignOut = {
                             scope.launch { signOutUser(context) }
@@ -226,8 +229,10 @@ class MainActivity : ComponentActivity() {
         if (intent == null) return
         val tId = intent.getLongExtra(ReminderConstants.EXTRA_OPEN_TASK_ID, -1L)
         val rId = intent.getLongExtra(ReminderConstants.EXTRA_OPEN_REMINDER_ID, -1L)
+        val reschedule = intent.getBooleanExtra(ReminderConstants.EXTRA_RESCHEDULE_MODE, false)
         if (tId > 0L) deepLinkTaskId = tId
         if (rId > 0L) deepLinkReminderId = rId
+        deepLinkRescheduleMode = reschedule
     }
 }
 
@@ -238,6 +243,7 @@ fun ZehnYarAppShell(
     userEmail: String? = null,
     deepLinkTaskId: Long = -1L,
     deepLinkReminderId: Long = -1L,
+    deepLinkRescheduleMode: Boolean = false,
     onConsumeDeepLink: () -> Unit = {},
     onSignOut: () -> Unit = {}
 ) {
@@ -299,9 +305,17 @@ fun ZehnYarAppShell(
         }
     }
 
-    // Handle notification "جزئیات" deep-link navigation directly into the task or reminder editor
-    LaunchedEffect(deepLinkTaskId, deepLinkReminderId, uiState.tasks, uiState.reminders) {
-        if (deepLinkTaskId > 0L) {
+    // Handle notification deep-link navigation ("مشاهده جزئیات" or "تغییر زمان")
+    LaunchedEffect(deepLinkTaskId, deepLinkReminderId, deepLinkRescheduleMode, uiState.tasks, uiState.reminders) {
+        if (deepLinkRescheduleMode && deepLinkReminderId > 0L) {
+            val matched = uiState.reminders.firstOrNull { it.id == deepLinkReminderId }
+            if (matched != null) {
+                currentTab = AppTab.LISTS
+                openListsRemindersTab = true
+                editingReminder = matched
+                onConsumeDeepLink()
+            }
+        } else if (deepLinkTaskId > 0L) {
             val matched = uiState.tasks.firstOrNull { it.id == deepLinkTaskId }
             if (matched != null) {
                 currentTab = AppTab.LISTS
@@ -365,8 +379,8 @@ fun ZehnYarAppShell(
                 onRequestNotificationPermission = { ensureNotificationPermissionIfNeeded() },
                 onOpenNotificationSettings = { viewModel.openNotificationSettings() },
                 onOpenExactAlarmSettings = { viewModel.openExactAlarmSettings() },
-                onOpenFullScreenIntentSettings = { viewModel.openFullScreenIntentSettings() },
-                onTestFullScreenAlarm = { viewModel.launchPreviewAlarmScreen() },
+                onOpenBatteryOptimizationSettings = { viewModel.openBatteryOptimizationSettings() },
+                onTestReminderNotification = { viewModel.sendTestReminderNotification() },
                 onSavePersonalizationSettings = { fs, ht, hs, l1, l2, dp, urgFirst, pu, ph, pm, pl ->
                     viewModel.updatePersonalizationSettings(fs, ht, hs, l1, l2, dp, urgFirst, pu, ph, pm, pl)
                 },
@@ -702,7 +716,7 @@ fun ZehnYarAppShell(
                             onLogFocusMinutes = { title, mins -> viewModel.logQuickFocusSession(title, mins) },
                             onRequestNotificationPermission = { ensureNotificationPermissionIfNeeded() },
                             onOpenExactAlarmSettings = { viewModel.openExactAlarmSettings() },
-                            onOpenFullScreenIntentSettings = { viewModel.openFullScreenIntentSettings() }
+                            onOpenBatteryOptimizationSettings = { viewModel.openBatteryOptimizationSettings() }
                         )
 
                         AppTab.ASSISTANT -> AssistantScreen(
@@ -726,6 +740,8 @@ fun ZehnYarAppShell(
                             onDismissTtsError = { viewModel.voiceManager.dismissTtsError() },
                             onConfirmPending = { viewModel.confirmPendingAction() },
                             onCancelPending = { viewModel.cancelPendingAction() },
+                            onConfirmProposedPlan = { viewModel.confirmProposedPlan() },
+                            onRejectProposedPlan = { viewModel.rejectProposedPlan() },
                             onClearChat = { viewModel.clearChatHistory() },
                             onOpenSettings = { activeSubScreen = SubScreen.SETTINGS }
                         )
@@ -859,7 +875,7 @@ private fun ForegroundReminderAlarmDialog(
                     horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    listOf(5 to "۵ دقیقه تعویق", 15 to "۱۵ دقیقه تعویق", 60 to "۱ ساعت تعویق").forEach { (mins, label) ->
+                    listOf(5 to "۵ دقیقه دیگر", 10 to "۱۰ دقیقه دیگر", 30 to "۳۰ دقیقه دیگر").forEach { (mins, label) ->
                         FilledTonalButton(
                             onClick = { onSnooze(mins) },
                             modifier = Modifier

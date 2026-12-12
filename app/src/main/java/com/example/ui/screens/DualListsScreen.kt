@@ -432,8 +432,7 @@ fun DualListsScreen(
                         .fillMaxWidth()
                         .widthIn(max = 860.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    itemVerticalAlignment = Alignment.CenterVertically
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
                         text = "یادآورهای زمان‌بندی‌شده (با اولویت و هشدار سفارشی)",

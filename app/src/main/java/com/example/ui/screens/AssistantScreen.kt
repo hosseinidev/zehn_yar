@@ -81,10 +81,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.compose.material3.AssistChipDefaults
+import com.example.core.ai.agent.AgentExecutionState
+import com.example.core.ai.agent.ClarifyingPromptState
+import com.example.core.ai.agent.ProposedTaskPlan
 import com.example.core.data.db.ChatMessageEntity
 import com.example.core.time.JalaliCalendar
 import com.example.ui.MainUiState
 import com.example.ui.theme.LiquidGlassCard
+import com.example.ui.theme.LiquidGlassPill
 import com.example.voice.OfflineModelDownloadState
 import com.example.voice.TtsPlaybackState
 import com.example.voice.VoiceUiState
@@ -106,6 +111,8 @@ fun AssistantScreen(
     onDismissTtsError: () -> Unit,
     onConfirmPending: () -> Unit,
     onCancelPending: () -> Unit,
+    onConfirmProposedPlan: () -> Unit = {},
+    onRejectProposedPlan: () -> Unit = {},
     onClearChat: () -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier
@@ -152,9 +159,12 @@ fun AssistantScreen(
         }
     }
 
-    LaunchedEffect(uiState.chatMessages.size) {
-        if (uiState.chatMessages.isNotEmpty()) {
-            listState.animateScrollToItem(uiState.chatMessages.lastIndex)
+    LaunchedEffect(uiState.chatMessages.size, uiState.activeProposedPlan, uiState.activeClarification) {
+        val total = uiState.chatMessages.size +
+            (if (uiState.activeClarification != null) 1 else 0) +
+            (if (uiState.activeProposedPlan != null) 1 else 0)
+        if (total > 0 && uiState.chatMessages.isNotEmpty()) {
+            listState.animateScrollToItem((uiState.chatMessages.size - 1).coerceAtLeast(0))
         }
     }
 
@@ -244,7 +254,7 @@ fun AssistantScreen(
                     }
                 }
 
-                // Voice Mode Toggle Chips (Universal Cloud Audio vs Offline Device Dictation)
+                // Voice Mode Toggle Chips & Agent Lifecycle Pill
                 FlowRow(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -282,6 +292,27 @@ fun AssistantScreen(
                         label = { Text("دیکته آفلاین", style = MaterialTheme.typography.labelMedium) },
                         modifier = Modifier.testTag("voice_mode_offline_chip")
                     )
+
+                    if (uiState.isAiThinking || uiState.chatMessages.isNotEmpty() || uiState.activeProposedPlan != null || uiState.activeClarification != null) {
+                        val badgeColor = when (uiState.agentExecutionState) {
+                            AgentExecutionState.FAILED -> MaterialTheme.colorScheme.error
+                            AgentExecutionState.AWAITING_CONFIRMATION -> MaterialTheme.colorScheme.tertiary
+                            AgentExecutionState.SUCCEEDED -> MaterialTheme.colorScheme.secondary
+                            else -> MaterialTheme.colorScheme.primary
+                        }
+                        LiquidGlassPill(
+                            color = badgeColor,
+                            selected = true,
+                            modifier = Modifier.testTag("agent_status_pill")
+                        ) {
+                            Text(
+                                text = uiState.agentExecutionState.labelFa,
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
                 }
 
                 AnimatedVisibility(visible = preferOfflineDictation) {
@@ -380,6 +411,27 @@ fun AssistantScreen(
                 }
             }
 
+            uiState.activeClarification?.let { clarification ->
+                item(key = "active_clarification_card") {
+                    ClarificationSuggestionsCard(
+                        clarification = clarification,
+                        onSelectSuggestion = { suggestion -> onSendMessage(suggestion) }
+                    )
+                }
+            }
+
+            uiState.activeProposedPlan?.let { plan ->
+                item(key = "active_proposed_plan_card") {
+                    ProposedPlanPreviewCard(
+                        plan = plan,
+                        usePersianDigits = uiState.prefs.usePersianDigits,
+                        isBusy = uiState.isAiThinking,
+                        onConfirmPlan = onConfirmProposedPlan,
+                        onRejectPlan = onRejectProposedPlan
+                    )
+                }
+            }
+
             uiState.pendingConfirmation?.let { pending ->
                 item {
                     Card(
@@ -398,14 +450,19 @@ fun AssistantScreen(
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onErrorContainer
                             )
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
                                 Button(
                                     onClick = onConfirmPending,
                                     colors = ButtonDefaults.buttonColors(
                                         containerColor = MaterialTheme.colorScheme.error,
                                         contentColor = MaterialTheme.colorScheme.onError
                                     ),
-                                    modifier = Modifier.testTag("confirm_sensitive_action_button")
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("confirm_sensitive_action_button")
                                 ) {
                                     Text("بله، انجام شود")
                                 }
@@ -413,7 +470,8 @@ fun AssistantScreen(
                                     onClick = onCancelPending,
                                     colors = ButtonDefaults.outlinedButtonColors(
                                         contentColor = MaterialTheme.colorScheme.onErrorContainer
-                                    )
+                                    ),
+                                    modifier = Modifier.heightIn(min = 48.dp)
                                 ) {
                                     Text("انصراف")
                                 }
@@ -606,8 +664,7 @@ private fun VoiceRecordingPanel(
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 10.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            itemVerticalAlignment = Alignment.CenterVertically
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
@@ -669,6 +726,7 @@ private fun VoiceRecordingPanel(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ChatBubble(
     message: ChatMessageEntity,
@@ -743,8 +801,7 @@ private fun ChatBubble(
                     FlowRow(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                        itemVerticalAlignment = Alignment.CenterVertically
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Text(
                             text = message.providerName,
@@ -841,8 +898,7 @@ private fun OfflinePersianModelInlineCard(
                     FlowRow(
                         modifier = Modifier.fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        itemVerticalAlignment = Alignment.CenterVertically
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(
                             text = "برای تشخیص گفتار فارسی کاملاً آفلاین، مدل Vosk را دانلود کن (~۴۵ مگابایت).",
@@ -887,8 +943,7 @@ private fun OfflinePersianModelInlineCard(
                     FlowRow(
                         modifier = Modifier.fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        itemVerticalAlignment = Alignment.CenterVertically
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             Icon(
@@ -928,4 +983,268 @@ private fun OfflinePersianModelInlineCard(
         }
     }
 }
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ClarificationSuggestionsCard(
+    clarification: ClarifyingPromptState,
+    onSelectSuggestion: (String) -> Unit
+) {
+    LiquidGlassCard(
+        accentColor = MaterialTheme.colorScheme.primary,
+        elevated = true,
+        shape = RoundedCornerShape(20.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("clarification_suggestions_card")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = "تکمیل اطلاعات برای برنامه‌ریزی «${clarification.topicGoal}»",
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+                fontWeight = FontWeight.Bold
+            )
+            clarification.questionsFa.forEachIndexed { idx, q ->
+                Text(
+                    text = "${JalaliCalendar.toPersianDigits((idx + 1).toString())}. $q",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            if (clarification.quickSuggestions.isNotEmpty()) {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    clarification.quickSuggestions.forEachIndexed { idx, suggestion ->
+                        AssistChip(
+                            onClick = { onSelectSuggestion(suggestion) },
+                            colors = AssistChipDefaults.assistChipColors(
+                                containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
+                                labelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                            ),
+                            label = {
+                                Text(
+                                    text = suggestion,
+                                    style = MaterialTheme.typography.labelMedium
+                                )
+                            },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("clarification_chip_$idx")
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ProposedPlanPreviewCard(
+    plan: ProposedTaskPlan,
+    usePersianDigits: Boolean,
+    isBusy: Boolean,
+    onConfirmPlan: () -> Unit,
+    onRejectPlan: () -> Unit
+) {
+    LiquidGlassCard(
+        accentColor = MaterialTheme.colorScheme.tertiary,
+        elevated = true,
+        shape = RoundedCornerShape(22.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("proposed_plan_card")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = "پیش‌نویس برنامه: ${plan.goalTitle}",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    fontWeight = FontWeight.Bold
+                )
+                LiquidGlassPill(color = MaterialTheme.colorScheme.tertiary, selected = true) {
+                    Text(
+                        text = "${JalaliCalendar.toPersianDigits(plan.steps.size.toString())} مرحله",
+                        style = MaterialTheme.typography.labelSmall
+                    )
+                }
+            }
+            Text(
+                text = plan.goalSummaryFa,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            plan.steps.forEach { step ->
+                val stepNum = if (usePersianDigits) JalaliCalendar.toPersianDigits(step.stepIndex.toString()) else step.stepIndex.toString()
+                val durationStr = if (usePersianDigits) JalaliCalendar.toPersianDigits(step.estimatedMinutes.toString()) else step.estimatedMinutes.toString()
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.52f),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("proposed_plan_step_${step.stepIndex}")
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                shape = CircleShape,
+                                modifier = Modifier.size(26.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(
+                                        text = stepNum,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                            Text(
+                                text = step.title,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        if (step.description.isNotBlank()) {
+                            Text(
+                                text = step.description,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                shape = RoundedCornerShape(50)
+                            ) {
+                                Text(
+                                    text = "$durationStr دقیقه",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
+                            Surface(
+                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                                shape = RoundedCornerShape(50)
+                            ) {
+                                Text(
+                                    text = step.priority.labelFa,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
+                            if (step.prerequisiteStepIndices.isNotEmpty()) {
+                                val deps = step.prerequisiteStepIndices.joinToString("، ") {
+                                    if (usePersianDigits) JalaliCalendar.toPersianDigits(it.toString()) else it.toString()
+                                }
+                                Surface(
+                                    color = MaterialTheme.colorScheme.tertiaryContainer,
+                                    shape = RoundedCornerShape(50)
+                                ) {
+                                    Text(
+                                        text = "پیش‌نیاز: مرحله $deps",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    )
+                                }
+                            }
+                        }
+                        if (step.completionCriterion.isNotBlank()) {
+                            Text(
+                                text = "معیار تکمیل: ${step.completionCriterion}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        if (step.subSteps.isNotEmpty()) {
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                step.subSteps.forEach { sub ->
+                                    Text(
+                                        text = "• $sub",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Text(
+                text = "برای اصلاح هر مرحله کافیست بنویسی: «مرحله دوم رو تغییر بده به ...»",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Button(
+                    onClick = onConfirmPlan,
+                    enabled = !isBusy,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("confirm_proposed_plan_button")
+                ) {
+                    Icon(Icons.Rounded.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("تأیید و ثبت نهایی")
+                }
+                OutlinedButton(
+                    onClick = onRejectPlan,
+                    enabled = !isBusy,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("reject_proposed_plan_button")
+                ) {
+                    Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("لغو پیش‌نویس")
+                }
+            }
+        }
+    }
+}
+
 

@@ -8,7 +8,12 @@
     <string name="nav_lists">فهرست‌ها</string>
     <string name="nav_notes">یادداشت‌ها</string>
     <string name="nav_insights">روند</string>
+    <string name="action_snooze_5">۵ دقیقه دیگر</string>
+    <string name="action_snooze_10">۱۰ دقیقه دیگر</string>
     <string name="action_snooze_15">تعویق ۱۵ دقیقه</string>
+    <string name="action_snooze_30">۳۰ دقیقه دیگر</string>
+    <string name="action_reschedule">تغییر زمان</string>
+    <string name="action_view_details">مشاهده جزئیات</string>
     <string name="action_mark_done">انجام شد</string>
     <string name="action_dismiss">بستن زنگ</string>
 </resources>

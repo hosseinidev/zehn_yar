@@ -155,8 +155,11 @@ class AssistantToolExecutor(
                     val title = cleanReminderTitle(rawTitle).ifBlank { rawTitle }
                     if (title.length < 2) continue
 
-                    val hasExplicitTimeOrDay = call.hour24 != null || call.dayOffset != null
-                    val triggerUtc = computeFutureReminderUtc(call, nowUtc, prefs.timeZoneId)
+                    val hasExplicitHour = call.hour24 != null
+                    val hasExplicitDay = call.dayOffset != null
+                    val scheduledTaskUtc = if (hasExplicitHour || hasExplicitDay) {
+                        computeScheduleUtc(call, nowUtc, prefs.timeZoneId)
+                    } else null
                     val rule = parseRecurrenceRule(call.recurrenceRule)
                     val interval = (call.recurrenceInterval ?: 1).coerceAtLeast(1)
                     val priority = runCatching {
@@ -175,14 +178,14 @@ class AssistantToolExecutor(
                                     listType = TaskListType.PRIMARY_FOCUS.name,
                                     priority = priority.name,
                                     status = TaskStatus.TODO.name,
-                                    scheduledAtUtc = if (hasExplicitTimeOrDay) triggerUtc else null,
+                                    scheduledAtUtc = scheduledTaskUtc,
                                     estimatedMinutes = call.estimatedMinutes?.takeIf { it in 5..480 },
-                                    isFixedEvent = call.hour24 != null,
+                                    isFixedEvent = hasExplicitHour,
                                     category = call.category?.ifBlank { "یادآوری" } ?: "یادآوری",
                                     recurrenceRule = rule.name,
                                     recurrenceInterval = interval,
                                     nextStepHint = call.nextStepHint.orEmpty(),
-                                    scheduledTimeZoneId = if (hasExplicitTimeOrDay) prefs.timeZoneId else "",
+                                    scheduledTimeZoneId = if (scheduledTaskUtc != null) prefs.timeZoneId else "",
                                     energyRequired = EnergyLevel.MEDIUM.name
                                 )
                             )
@@ -194,6 +197,14 @@ class AssistantToolExecutor(
                             newTaskId
                         }
 
+                    // Never invent fake alarm hours when the user gave no clock time
+                    if (!hasExplicitHour) {
+                        executed.add("تسک «$title» ثبت شد (زمان زنگ یادآوری هنوز مشخص نشده)")
+                        findings.add("برای یادآور «$title» ساعت دقیقی مشخص نشده؛ لطفاً بگو چه ساعتی زنگ بزند.")
+                        continue
+                    }
+
+                    val triggerUtc = computeFutureReminderUtc(call, nowUtc, prefs.timeZoneId)
                     val remId = repo.createReminder(
                         ReminderEntity(
                             taskId = linkedTaskId,

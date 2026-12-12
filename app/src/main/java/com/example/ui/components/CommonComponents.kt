@@ -248,6 +248,7 @@ fun QuickAddNoteSheet(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AdhdFocusTimerDialog(
     taskTitle: String,
@@ -281,7 +282,9 @@ fun AdhdFocusTimerDialog(
         text = {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
             ) {
                 Text(
                     text = taskTitle,
@@ -302,7 +305,10 @@ fun AdhdFocusTimerDialog(
                     textAlign = TextAlign.Center
                 )
                 Spacer(Modifier.height(12.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
                     FilterChip(
                         selected = totalSeconds == 5 * 60,
                         onClick = {
@@ -328,7 +334,8 @@ fun AdhdFocusTimerDialog(
                     val elapsedMin = ((totalSeconds - remainingSeconds) / 60).coerceAtLeast(1)
                     onCompleteSession(elapsedMin)
                     onDismiss()
-                }
+                },
+                modifier = Modifier.heightIn(min = 48.dp)
             ) {
                 Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(4.dp))
@@ -336,8 +343,14 @@ fun AdhdFocusTimerDialog(
             }
         },
         dismissButton = {
-            Row {
-                OutlinedButton(onClick = { running = !running }) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                OutlinedButton(
+                    onClick = { running = !running },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
                     Icon(
                         if (running) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
                         contentDescription = null,
@@ -346,8 +359,10 @@ fun AdhdFocusTimerDialog(
                     Spacer(Modifier.width(4.dp))
                     Text(if (running) "مکث" else "ادامه")
                 }
-                Spacer(Modifier.width(6.dp))
-                TextButton(onClick = onDismiss) {
+                TextButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
                     Text("بستن")
                 }
             }

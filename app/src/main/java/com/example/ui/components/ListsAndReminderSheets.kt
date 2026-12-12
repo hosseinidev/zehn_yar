@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -50,6 +51,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -235,7 +237,10 @@ private fun ReminderEditorScaffoldContent(
                     fontWeight = FontWeight.Bold
                 )
             }
-            IconButton(onClick = onDismiss) {
+            IconButton(
+                onClick = onDismiss,
+                modifier = Modifier.size(48.dp)
+            ) {
                 Icon(Icons.Rounded.Close, contentDescription = "بستن", tint = MaterialTheme.colorScheme.onSurface)
             }
         }
@@ -312,7 +317,11 @@ private fun ReminderEditorScaffoldContent(
 
             if (offsetMinutes == null) {
                 Text("تاریخ و ساعت دقیق یادآوری", style = MaterialTheme.typography.labelLarge)
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
                     val dateLabel = JalaliCalendar.fromUtcMillis(
                         JalaliCalendar.jalaliDateToUtcMillis(pickedYear, pickedMonth, pickedDay, 12, 0, tzId),
                         tzId
@@ -320,26 +329,26 @@ private fun ReminderEditorScaffoldContent(
                     OutlinedButton(
                         onClick = { showDatePicker = true },
                         modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
+                            .widthIn(min = 140.dp)
+                            .heightIn(min = 48.dp)
                             .testTag("reminder_editor_pick_date_button")
                     ) {
                         Icon(Icons.Rounded.CalendarMonth, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text(dateLabel, maxLines = 1)
+                        Text(dateLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     val timeRaw = "%02d:%02d".format(pickedHour, pickedMinute)
                     val timeLabel = if (prefs.usePersianDigits) JalaliCalendar.toPersianDigits(timeRaw) else timeRaw
                     OutlinedButton(
                         onClick = { showTimePicker = true },
                         modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
+                            .widthIn(min = 132.dp)
+                            .heightIn(min = 48.dp)
                             .testTag("reminder_editor_pick_time_button")
                     ) {
                         Icon(Icons.Rounded.Schedule, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text(timeLabel, maxLines = 1)
+                        Text(timeLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
@@ -402,8 +411,14 @@ private fun ReminderEditorScaffoldContent(
                 }
             }
             if (repeatRule != RecurrenceRule.NONE) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    IconButton(onClick = { repeatInterval = (repeatInterval - 1).coerceAtLeast(1) }) {
+                FlowRow(
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    IconButton(
+                        onClick = { repeatInterval = (repeatInterval - 1).coerceAtLeast(1) },
+                        modifier = Modifier.size(48.dp)
+                    ) {
                         Icon(Icons.Rounded.Remove, contentDescription = "کاهش بازه")
                     }
                     Text(
@@ -411,7 +426,10 @@ private fun ReminderEditorScaffoldContent(
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.primary
                     )
-                    IconButton(onClick = { repeatInterval = (repeatInterval + 1).coerceAtMost(60) }) {
+                    IconButton(
+                        onClick = { repeatInterval = (repeatInterval + 1).coerceAtMost(60) },
+                        modifier = Modifier.size(48.dp)
+                    ) {
                         Icon(Icons.Rounded.Add, contentDescription = "افزایش بازه")
                     }
                 }
@@ -444,7 +462,7 @@ private fun ReminderEditorScaffoldContent(
                 enabled = title.isNotBlank(),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(50.dp)
+                    .heightIn(min = 50.dp)
                     .testTag("save_reminder_editor_button")
             ) {
                 Icon(Icons.Rounded.Check, contentDescription = null)

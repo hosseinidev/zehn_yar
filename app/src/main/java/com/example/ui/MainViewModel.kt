@@ -11,7 +11,11 @@ import com.example.core.ai.AiModelFetcher
 import com.example.core.ai.AiProviderRouter
 import com.example.core.ai.AssistantToolExecutor
 import com.example.core.ai.PendingConfirmationAction
-import com.example.core.ai.RoutedAiResponse
+import com.example.core.ai.agent.AgentCoordinator
+import com.example.core.ai.agent.AgentExecutionState
+import com.example.core.ai.agent.AgentTurnOutcome
+import com.example.core.ai.agent.ClarifyingPromptState
+import com.example.core.ai.agent.ProposedTaskPlan
 import com.example.core.ai.toFriendlyAiErrorFa
 import com.example.core.data.db.ActivityLogEntity
 import com.example.core.data.db.AiUsageLogEntity
@@ -43,7 +47,9 @@ import com.example.reminders.ReminderAlarmActivity
 import com.example.reminders.ReminderAlarmBus
 import com.example.reminders.ReminderCapabilities
 import com.example.reminders.ReminderConstants
+import com.example.reminders.ReminderNotificationPresenter
 import com.example.reminders.ReminderReceiver
+import com.example.reminders.ReminderReconciler
 import com.example.reminders.ReminderScheduler
 import com.example.ui.components.ReminderDraft
 import com.example.voice.OfflineModelDownloadState
@@ -95,8 +101,11 @@ data class MainUiState(
     val reminderCapabilities: ReminderCapabilities = ReminderCapabilities(
         postNotificationsGranted = true,
         exactAlarmsAllowed = true,
-        fullScreenIntentAllowed = true
-    )
+        batteryOptimizationIgnored = true
+    ),
+    val agentExecutionState: AgentExecutionState = AgentExecutionState.RECEIVED,
+    val activeProposedPlan: ProposedTaskPlan? = null,
+    val activeClarification: ClarifyingPromptState? = null
 )
 
 @OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
@@ -116,6 +125,13 @@ class MainViewModel(
     private val plannerEngine = AdaptivePlannerEngine()
     private val toolExecutor = AssistantToolExecutor(repo, reminderScheduler, plannerEngine)
     private val aiRouter = AiProviderRouter(context, repo)
+    private val agentCoordinator = AgentCoordinator(
+        repo = repo,
+        aiRouter = aiRouter,
+        toolExecutor = toolExecutor,
+        reminderScheduler = reminderScheduler,
+        plannerEngine = plannerEngine
+    )
     val voiceManager = PersianVoiceManager(context, aiRouter)
 
     private val isAiThinking = MutableStateFlow(false)
@@ -126,6 +142,9 @@ class MainViewModel(
     private val optimisticOfflineDictation = MutableStateFlow<Boolean?>(null)
     private val optimisticActiveProvider = MutableStateFlow<AiProviderId?>(null)
     private val reminderCapabilitiesFlow = MutableStateFlow(reminderScheduler.checkCapabilities())
+    private val agentStateFlow = MutableStateFlow(AgentExecutionState.RECEIVED)
+    private val proposedPlanFlow = MutableStateFlow<ProposedTaskPlan?>(null)
+    private val clarificationFlow = MutableStateFlow<ClarifyingPromptState?>(null)
     private var lastSyncedZoneId: String? = null
 
     init {
@@ -134,6 +153,8 @@ class MainViewModel(
             repo.ensureDefaultListsAndCategoriesSeeded(prefs)
             refreshDeviceTimeZoneIfNeeded()
             refreshReminderCapabilities()
+            reminderScheduler.schedulePeriodicReconciliation()
+            ReminderReconciler.reconcileAll(context, deliverMissedNotifications = true)
         }
 
         // Keep today's daily plan dynamically synchronized when tasks or energy preferences change
@@ -183,8 +204,20 @@ class MainViewModel(
     }
 
     fun openExactAlarmSettings() = reminderScheduler.openExactAlarmSettings()
-    fun openFullScreenIntentSettings() = reminderScheduler.openFullScreenIntentSettings()
+    fun openBatteryOptimizationSettings() = reminderScheduler.openBatteryOptimizationSettings()
     fun openNotificationSettings() = reminderScheduler.openNotificationSettings()
+
+    fun sendTestReminderNotification() {
+        viewModelScope.launch {
+            val prefs = prefsRepo.getSnapshot()
+            val sent = ReminderNotificationPresenter.showTestNotification(context, prefs)
+            statusBanner.value = if (sent) {
+                "اعلان آزمایشی با نمایش قفل‌صفحه و دکمه‌های تعاملی ارسال شد."
+            } else {
+                "برای نمایش اعلان، لطفاً مجوز ارسال اعلان را فعال کن."
+            }
+        }
+    }
 
     fun launchPreviewAlarmScreen() {
         val intent = Intent(context, ReminderAlarmActivity::class.java).apply {
@@ -303,12 +336,21 @@ class MainViewModel(
         )
     }
 
+    private val agentMetaFlow = combine(
+        agentStateFlow,
+        proposedPlanFlow,
+        clarificationFlow
+    ) { state, plan, clarification ->
+        Triple(state, plan, clarification)
+    }
+
     val uiState: StateFlow<MainUiState> = combine(
         coreBundleFlow,
         secondaryBundleFlow,
         transientBundleFlow,
-        reminderCapabilitiesFlow
-    ) { core, secondary, transient, capabilities ->
+        reminderCapabilitiesFlow,
+        agentMetaFlow
+    ) { core, secondary, transient, capabilities, agentMeta ->
         val subStepMap = core.subSteps.groupBy { it.taskId }
         val remByTask = core.reminders.filter { it.taskId != null }.groupBy { it.taskId!! }
         MainUiState(
@@ -334,7 +376,10 @@ class MainViewModel(
             ttsState = transient.tts,
             offlineVoiceModelState = transient.offlineModel,
             statusBannerFa = transient.banner,
-            reminderCapabilities = capabilities
+            reminderCapabilities = capabilities,
+            agentExecutionState = agentMeta.first,
+            activeProposedPlan = agentMeta.second,
+            activeClarification = agentMeta.third
         )
     }
         .stateIn(
@@ -357,14 +402,16 @@ class MainViewModel(
         viewModelScope.launch {
             aiError.value = null
             isAiThinking.value = true
+            agentStateFlow.value = AgentExecutionState.ANALYZED
             try {
                 repo.addChatMessage(ChatMessageEntity(role = "USER", text = text))
                 val prefs = prefsRepo.getSnapshot()
-                val routed = aiRouter.sendTurn(text, prefs)
-                runAgentLoopAndSaveReply(text, routed, prefs)
+                val outcome = agentCoordinator.handleTextTurn(text, prefs)
+                applyAgentOutcome(outcome, prefs)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                agentStateFlow.value = AgentExecutionState.FAILED
                 aiError.value = toFriendlyAiErrorFa(e.localizedMessage)
             } finally {
                 isAiThinking.value = false
@@ -378,18 +425,16 @@ class MainViewModel(
         viewModelScope.launch {
             aiError.value = null
             isAiThinking.value = true
+            agentStateFlow.value = AgentExecutionState.ANALYZED
             try {
                 val prefs = prefsRepo.getSnapshot()
-                val routed = aiRouter.sendVoiceTurn(audioBytes, mimeType, prefs)
-                val transcript = routed.result.structured.transcribedUserTextFa
-                    ?.takeIf { it.isNotBlank() }
-                    ?: "پیام صوتی ارسال‌شده"
-
+                val (transcript, outcome) = agentCoordinator.handleVoiceTurn(audioBytes, mimeType, prefs)
                 repo.addChatMessage(ChatMessageEntity(role = "USER", text = transcript))
-                runAgentLoopAndSaveReply(transcript, routed, prefs)
+                applyAgentOutcome(outcome, prefs)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                agentStateFlow.value = AgentExecutionState.FAILED
                 aiError.value = toFriendlyAiErrorFa(e.localizedMessage)
             } finally {
                 isAiThinking.value = false
@@ -397,90 +442,54 @@ class MainViewModel(
         }
     }
 
-    private suspend fun runAgentLoopAndSaveReply(
-        userPromptText: String,
-        pass1Routed: RoutedAiResponse,
-        prefs: UserPreferences
-    ) {
-        val readTools = setOf("search_tasks", "search_notes", "search_user_memory", "get_overdue_tasks")
-        val pass1Result = pass1Routed.result
-        val pass1Structured = pass1Result.structured
-        val execReport1 = toolExecutor.executeTools(pass1Structured.toolCalls, prefs)
-
-        var finalResult = pass1Result
-        var finalStructured = pass1Structured
-        var failoverNote = pass1Routed.failoverNotesFa
-        val allExecuted = execReport1.executedSummariesFa.toMutableList()
-        var finalFindings = execReport1.dynamicFindingsFa
-        var finalPending = execReport1.pendingConfirmation
-
-        // Pass 2: true multi-step agent loop when cloud model requested inspection/search tools
-        if (execReport1.hadReadToolCalls &&
-            execReport1.observationsForAiFa.isNotBlank() &&
-            pass1Result.providerId != AiProviderId.OFFLINE_NLP
-        ) {
-            val pass2Routed = runCatching {
-                aiRouter.sendTurn(
-                    userMessage = userPromptText,
-                    prefs = prefs,
-                    agentObservations = execReport1.observationsForAiFa
-                )
-            }.getOrNull()
-
-            if (pass2Routed != null && pass2Routed.result.providerId != AiProviderId.OFFLINE_NLP) {
-                val followUpCalls = pass2Routed.result.structured.toolCalls.filter { it.toolName !in readTools }
-                val execReport2 = toolExecutor.executeTools(followUpCalls, prefs)
-                allExecuted.addAll(execReport2.executedSummariesFa)
-                if (execReport2.dynamicFindingsFa.isNotEmpty()) {
-                    finalFindings = execReport2.dynamicFindingsFa
-                }
-                if (execReport2.pendingConfirmation != null) {
-                    finalPending = execReport2.pendingConfirmation
-                }
-                finalResult = pass2Routed.result
-                finalStructured = pass2Routed.result.structured
-                if (!pass2Routed.failoverNotesFa.isNullOrBlank()) {
-                    failoverNote = pass2Routed.failoverNotesFa
-                }
-                // Avoid duplicating findings when Pass 2 already synthesized them cleanly
-                if (finalStructured.assistantReplyFa.length > 20 && followUpCalls.isEmpty()) {
-                    finalFindings = emptyList()
-                }
+    fun confirmProposedPlan() {
+        if (isAiThinking.value) return
+        viewModelScope.launch {
+            aiError.value = null
+            isAiThinking.value = true
+            agentStateFlow.value = AgentExecutionState.EXECUTING
+            try {
+                val prefs = prefsRepo.getSnapshot()
+                val outcome = agentCoordinator.confirmCurrentProposedPlan(prefs)
+                applyAgentOutcome(outcome, prefs)
+                recalculateTodayPlanQuietly(prefs)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                agentStateFlow.value = AgentExecutionState.FAILED
+                aiError.value = toFriendlyAiErrorFa(e.localizedMessage)
+            } finally {
+                isAiThinking.value = false
             }
         }
+    }
 
-        pendingConfirm.value = finalPending
-
-        val fullReply = buildString {
-            append(finalStructured.assistantReplyFa)
-            if (finalFindings.isNotEmpty()) {
-                append("\n\n")
-                append(finalFindings.joinToString("\n"))
-            }
-            if (!finalStructured.followUpQuestionFa.isNullOrBlank()) {
-                append("\n\n")
-                append(finalStructured.followUpQuestionFa)
-            }
-            if (!failoverNote.isNullOrBlank()) {
-                append("\n\n")
-                append("($failoverNote)")
-            }
+    fun rejectProposedPlan() {
+        viewModelScope.launch {
+            val prefs = prefsRepo.getSnapshot()
+            val outcome = agentCoordinator.rejectCurrentProposedPlan()
+            applyAgentOutcome(outcome, prefs)
         }
+    }
 
-        val actionSummary = allExecuted.distinct().joinToString(" • ")
+    private suspend fun applyAgentOutcome(outcome: AgentTurnOutcome, prefs: UserPreferences) {
+        agentStateFlow.value = outcome.state
+        proposedPlanFlow.value = outcome.proposedPlan
+        clarificationFlow.value = outcome.clarification
+        pendingConfirm.value = outcome.pendingDeletion
 
         val msgId = repo.addChatMessage(
             ChatMessageEntity(
                 role = "ASSISTANT",
-                text = fullReply,
-                actionSummary = actionSummary,
-                providerName = "${finalResult.providerId.displayNameFa} (${finalResult.modelId})",
-                isOfflineFallback = finalResult.providerId == AiProviderId.OFFLINE_NLP
+                text = outcome.replyFa,
+                actionSummary = outcome.actionSummary,
+                providerName = outcome.providerName,
+                isOfflineFallback = outcome.isOfflineFallback
             )
         )
 
         if (prefs.ttsEnabled) {
-            voiceManager.speakPersian(finalStructured.assistantReplyFa, msgId)
+            voiceManager.speakPersian(outcome.replyFa, msgId)
         }
     }
 
@@ -1188,6 +1197,10 @@ class MainViewModel(
     }
 
     fun clearChatHistory() {
+        agentCoordinator.memory.clearPlanningState()
+        proposedPlanFlow.value = null
+        clarificationFlow.value = null
+        agentStateFlow.value = AgentExecutionState.RECEIVED
         viewModelScope.launch { repo.clearChatHistory() }
     }
 
