@@ -111,9 +111,7 @@ fun TodayScreen(
     modifier: Modifier = Modifier
 ) {
     val prefs = uiState.prefs
-    val nowUtc = remember(uiState.tasks, uiState.reminders, prefs.timeZoneId) {
-        System.currentTimeMillis()
-    }
+    val nowUtc = uiState.currentTimeUtc
     val jalaliToday = remember(prefs.timeZoneId, nowUtc) {
         JalaliCalendar.fromUtcMillis(nowUtc, prefs.timeZoneId)
     }

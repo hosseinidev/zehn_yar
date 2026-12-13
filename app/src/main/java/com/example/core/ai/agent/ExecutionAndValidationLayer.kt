@@ -118,12 +118,23 @@ class ExecutionAndValidationLayer(
         val createdRemIds = afterRems.map { it.id }.filter { it !in beforeRemIds }
         val createdNoteIds = afterNotes.map { it.id }.filter { it !in beforeNoteIds }
 
+        val readOnlyTools = setOf("search_tasks", "search_notes", "search_user_memory", "get_overdue_tasks")
+        val hasMutatingCall = validation.validToolCalls.any { it.toolName !in readOnlyTools }
+        val mutatingExecutedOrPending = !hasMutatingCall ||
+            report.executedSummariesFa.isNotEmpty() ||
+            report.pendingConfirmation != null
+        val isVerified = (validation.rejectedReasonsFa.isEmpty() || validation.validToolCalls.isNotEmpty()) &&
+            mutatingExecutedOrPending
+
         val verification = ExecutionVerificationResult(
-            verified = validation.rejectedReasonsFa.isEmpty() || validation.validToolCalls.isNotEmpty(),
+            verified = isVerified,
             createdTaskIds = createdTaskIds,
             createdReminderIds = createdRemIds,
             createdNoteIds = createdNoteIds,
-            verificationErrorFa = validation.rejectedReasonsFa.firstOrNull(),
+            verificationErrorFa = validation.rejectedReasonsFa.firstOrNull()
+                ?: if (!mutatingExecutedOrPending) {
+                    report.dynamicFindingsFa.firstOrNull() ?: "تغییر درخواستی در پایگاه‌داده اعمال نشد."
+                } else null,
             summaryFa = report.executedSummariesFa.joinToString(" • ")
         )
         return report to verification

@@ -66,6 +66,7 @@ import androidx.compose.ui.unit.dp
 import com.example.core.data.db.CustomTaskListEntity
 import com.example.core.data.db.RecurrenceRule
 import com.example.core.data.db.ReminderEntity
+import com.example.core.data.db.ReminderLinkType
 import com.example.core.data.db.TaskCategoryEntity
 import com.example.core.data.db.TaskEntity
 import com.example.core.data.db.TaskPriority
@@ -85,7 +86,12 @@ data class ReminderDraft(
     val repeatRule: RecurrenceRule = RecurrenceRule.NONE,
     val repeatInterval: Int = 1,
     val isImportant: Boolean = false,
-    val offsetMinutesBeforeTask: Int? = null
+    val offsetMinutesBeforeTask: Int? = null,
+    val isActive: Boolean = true,
+    val isFired: Boolean = false,
+    val snoozeCount: Int = 0,
+    val baseTriggerAtUtc: Long = 0L,
+    val scheduleLinkType: String = ""
 )
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -178,7 +184,12 @@ fun TaskEditorSheet(
                         repeatRule = runCatching { RecurrenceRule.valueOf(r.repeatRule) }.getOrDefault(RecurrenceRule.NONE),
                         repeatInterval = r.repeatInterval.coerceAtLeast(1),
                         isImportant = r.isImportant,
-                        offsetMinutesBeforeTask = r.offsetMinutesBeforeTask
+                        offsetMinutesBeforeTask = r.offsetMinutesBeforeTask,
+                        isActive = r.isActive,
+                        isFired = r.isFired,
+                        snoozeCount = r.snoozeCount,
+                        baseTriggerAtUtc = r.effectiveBaseTriggerAtUtc(),
+                        scheduleLinkType = r.scheduleLinkType
                     )
                 )
             }
@@ -655,14 +666,17 @@ fun TaskEditorSheet(
                     onClick = {
                         val scheduledUtc = computeScheduledUtc()
                         val normalizedDrafts = reminderDrafts.map { d ->
-                            val resolvedTrigger = if (d.offsetMinutesBeforeTask != null && scheduledUtc != null) {
-                                (scheduledUtc - d.offsetMinutesBeforeTask * 60_000L).coerceAtLeast(now + 10_000L)
+                            val isRelative = d.offsetMinutesBeforeTask != null && scheduledUtc != null
+                            val resolvedTrigger = if (isRelative) {
+                                scheduledUtc!! - d.offsetMinutesBeforeTask!! * 60_000L
                             } else {
                                 d.triggerAtUtc
                             }
                             d.copy(
                                 title = d.title.ifBlank { title.trim() },
-                                triggerAtUtc = resolvedTrigger
+                                triggerAtUtc = resolvedTrigger,
+                                baseTriggerAtUtc = if (d.baseTriggerAtUtc > 0L && resolvedTrigger == d.triggerAtUtc) d.baseTriggerAtUtc else resolvedTrigger,
+                                scheduleLinkType = if (isRelative) ReminderLinkType.RELATIVE_TO_TASK.name else ReminderLinkType.INDEPENDENT.name
                             )
                         }
                         onSave(

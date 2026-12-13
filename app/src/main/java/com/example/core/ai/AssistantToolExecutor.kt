@@ -4,6 +4,7 @@ import com.example.core.data.db.EnergyLevel
 import com.example.core.data.db.NoteEntity
 import com.example.core.data.db.RecurrenceRule
 import com.example.core.data.db.ReminderEntity
+import com.example.core.data.db.ReminderLinkType
 import com.example.core.data.db.TaskEntity
 import com.example.core.data.db.TaskListType
 import com.example.core.data.db.TaskPriority
@@ -122,11 +123,13 @@ class AssistantToolExecutor(
                                     ?: call.description?.takeIf { it.isNotBlank() }
                                     ?: prefs.customReminderMessage.ifBlank { "زمان انجام «$title» رسیده است." },
                                 triggerAtUtc = reminderTriggerUtc,
+                                baseTriggerAtUtc = reminderTriggerUtc,
                                 repeatRule = rule.name,
                                 repeatInterval = interval,
                                 priority = priority.name,
                                 alertMode = prefs.reminderAlertMode.name,
-                                offsetMinutesBeforeTask = prefs.reminderLeadMinutes.coerceIn(0, 120),
+                                offsetMinutesBeforeTask = if (reminderTriggerUtc == scheduledUtc) 0 else prefs.reminderLeadMinutes.coerceIn(0, 120),
+                                scheduleLinkType = ReminderLinkType.RELATIVE_TO_TASK.name,
                                 scheduledTimeZoneId = prefs.timeZoneId,
                                 isImportant = priority == TaskPriority.URGENT || priority == TaskPriority.HIGH
                             )
@@ -205,6 +208,7 @@ class AssistantToolExecutor(
                     }
 
                     val triggerUtc = computeFutureReminderUtc(call, nowUtc, prefs.timeZoneId)
+                    val linkedRelative = scheduledTaskUtc != null && triggerUtc == scheduledTaskUtc
                     val remId = repo.createReminder(
                         ReminderEntity(
                             taskId = linkedTaskId,
@@ -213,10 +217,13 @@ class AssistantToolExecutor(
                                 ?: call.nextStepHint?.takeIf { it.isNotBlank() }
                                 ?: prefs.customReminderMessage.ifBlank { "زمان انجام «$title» رسیده است." },
                             triggerAtUtc = triggerUtc,
+                            baseTriggerAtUtc = triggerUtc,
                             repeatRule = rule.name,
                             repeatInterval = interval,
                             priority = priority.name,
                             alertMode = prefs.reminderAlertMode.name,
+                            offsetMinutesBeforeTask = if (linkedRelative) 0 else null,
+                            scheduleLinkType = if (linkedRelative) ReminderLinkType.RELATIVE_TO_TASK.name else ReminderLinkType.INDEPENDENT.name,
                             scheduledTimeZoneId = prefs.timeZoneId,
                             isImportant = true
                         )
@@ -235,7 +242,7 @@ class AssistantToolExecutor(
                 }
 
                 "expand_task" -> {
-                    val target = resolveTask(call, existingActive) ?: existingActive.firstOrNull()
+                    val target = resolveTask(call, existingActive)
                     if (target != null) {
                         val mergedDescription = when {
                             call.description.isNullOrBlank() -> target.description
@@ -341,25 +348,31 @@ class AssistantToolExecutor(
                         }
                         if (newSched != null && newSched != target.scheduledAtUtc) {
                             repo.getRemindersForTask(target.id).forEach { rem ->
+                                if (!rem.isLinkedToTaskSchedule()) return@forEach
                                 val offsetMs = (rem.offsetMinutesBeforeTask ?: 0).coerceAtLeast(0) * 60_000L
                                 val nextTrigger = newSched - offsetMs
                                 val updatedRem = rem.copy(
                                     triggerAtUtc = nextTrigger,
+                                    baseTriggerAtUtc = nextTrigger,
                                     repeatRule = newRule,
                                     repeatInterval = newInterval,
                                     scheduledTimeZoneId = prefs.timeZoneId,
-                                    isActive = true,
-                                    isFired = false
+                                    isActive = rem.isActive,
+                                    isFired = if (rem.isActive) false else rem.isFired
                                 )
                                 repo.updateReminder(updatedRem)
                                 reminderScheduler.cancelReminder(updatedRem.id)
-                                val mode = runCatching {
-                                    com.example.core.data.prefs.ReminderAlertMode.valueOf(updatedRem.alertMode)
-                                }.getOrDefault(prefs.reminderAlertMode)
-                                reminderScheduler.scheduleReminder(updatedRem, mode)
+                                if (updatedRem.isActive) {
+                                    val mode = runCatching {
+                                        com.example.core.data.prefs.ReminderAlertMode.valueOf(updatedRem.alertMode)
+                                    }.getOrDefault(prefs.reminderAlertMode)
+                                    reminderScheduler.scheduleReminder(updatedRem, mode)
+                                }
                             }
                         }
                         executed.add("تسک «${target.title}» به‌روزرسانی شد")
+                    } else {
+                        findings.add("تسک مورد نظر برای ویرایش یا زمان‌بندی پیدا نشد.")
                     }
                 }
 
@@ -371,6 +384,8 @@ class AssistantToolExecutor(
                             toolCall = call,
                             resolvedTaskId = target.id
                         )
+                    } else {
+                        findings.add("تسک مورد نظر برای حذف پیدا نشد.")
                     }
                 }
 

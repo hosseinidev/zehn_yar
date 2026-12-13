@@ -28,7 +28,8 @@ class AdaptivePlannerEngine {
     fun buildAdaptivePlan(
         tasks: List<TaskEntity>,
         prefs: UserPreferences,
-        nowUtc: Long = System.currentTimeMillis()
+        nowUtc: Long = System.currentTimeMillis(),
+        existingSlots: List<DailyPlanSlotEntity> = emptyList()
     ): DailyPlanBuildResult {
         val tz = JalaliCalendar.resolveTimeZone(prefs.timeZoneId)
         val dateKey = JalaliCalendar.fromUtcMillis(nowUtc, prefs.timeZoneId).toKey()
@@ -41,16 +42,58 @@ class AdaptivePlannerEngine {
         val workEndMin = prefs.workEndHour * 60
         val cursorStartMin = maxOf(workStartMin, ((currentMinuteOfDay + 14) / 15) * 15)
 
+        val existingByTaskId = existingSlots
+            .filter { it.jalaliDateKey == dateKey && it.taskId != null }
+            .associateBy { it.taskId!! }
+
         val activeTasks = tasks.filter { it.status != TaskStatus.DONE.name }
 
-        // 1. Fixed events scheduled for today (locked)
-        val fixedToday = activeTasks
-            .filter { it.isFixedEvent && it.scheduledAtUtc != null && it.scheduledAtUtc in todayStart..todayEnd }
-            .sortedBy { it.scheduledAtUtc }
+        // Keep today's completed tasks visible in the timeline without counting them against remaining focus budget
+        val completedTodayTasks = tasks.filter { task ->
+            if (task.status != TaskStatus.DONE.name) return@filter false
+            val completedInToday = task.completedAtUtc != null && task.completedAtUtc in todayStart..todayEnd
+            val scheduledInToday = task.scheduledAtUtc != null && task.scheduledAtUtc in todayStart..todayEnd
+            val inExistingToday = task.id in existingByTaskId
+            completedInToday || scheduledInToday || inExistingToday
+        }
 
         val slots = mutableListOf<DailyPlanSlotEntity>()
         val warnings = mutableListOf<String>()
         val occupiedRanges = mutableListOf<IntRange>()
+
+        for (doneTask in completedTodayTasks) {
+            val prevSlot = existingByTaskId[doneTask.id]
+            val startMin = when {
+                prevSlot != null -> prevSlot.startMinuteOfDay
+                doneTask.scheduledAtUtc != null && doneTask.scheduledAtUtc in todayStart..todayEnd -> {
+                    val c = Calendar.getInstance(tz).apply { timeInMillis = doneTask.scheduledAtUtc }
+                    c.get(Calendar.HOUR_OF_DAY) * 60 + c.get(Calendar.MINUTE)
+                }
+                else -> workStartMin
+            }
+            val dur = prevSlot?.durationMinutes ?: (doneTask.estimatedMinutes ?: 25).coerceIn(10, 180)
+            if (!doneTask.isFixedEvent && startMin >= cursorStartMin) {
+                occupiedRanges.add(startMin until (startMin + dur))
+            }
+            slots.add(
+                DailyPlanSlotEntity(
+                    jalaliDateKey = dateKey,
+                    taskId = doneTask.id,
+                    title = doneTask.title,
+                    startMinuteOfDay = startMin,
+                    durationMinutes = dur,
+                    slotType = if (doneTask.isFixedEvent) "FIXED_EVENT" else "TASK",
+                    isCompleted = true,
+                    isAdaptiveRescheduled = prevSlot?.isAdaptiveRescheduled ?: false,
+                    reasonFa = "تکمیل‌شده در برنامه امروز"
+                )
+            )
+        }
+
+        // 1. Fixed events scheduled for today ONLY (locked; future-day fixed events stay on future days)
+        val fixedToday = activeTasks
+            .filter { it.isFixedEvent && it.scheduledAtUtc != null && it.scheduledAtUtc in todayStart..todayEnd }
+            .sortedBy { it.scheduledAtUtc }
 
         for (fixed in fixedToday) {
             val c = Calendar.getInstance(tz).apply { timeInMillis = fixed.scheduledAtUtc!! }
@@ -74,12 +117,19 @@ class AdaptivePlannerEngine {
             )
         }
 
-        // 2. Flexible tasks: overdue + today + prioritized backlog
+        // 2. Flexible tasks for today or overdue ONLY (exclude tasks scheduled for future days and future-day fixed events)
         val fixedIds = fixedToday.map { it.id }.toSet()
         val flexCandidates = activeTasks
-            .filter { t -> t.id !in fixedIds }
+            .filter { t ->
+                if (t.id in fixedIds) return@filter false
+                if (t.isFixedEvent) return@filter false
+                val sched = t.scheduledAtUtc
+                if (sched != null && sched > todayEnd) return@filter false
+                true
+            }
             .sortedWith(
-                compareByDescending<TaskEntity> { isOverdueOrToday(it, todayEnd) }
+                compareByDescending<TaskEntity> { existingByTaskId[it.id]?.isAdaptiveRescheduled == true && (existingByTaskId[it.id]?.startMinuteOfDay ?: 0) >= workStartMin }
+                    .thenByDescending { isOverdueOrToday(it, todayEnd) }
                     .thenByDescending { energyAffinityScore(it, prefs.currentEnergyLevel) }
                     .thenByDescending { priorityWeight(it.priority) }
                     .thenBy { it.estimatedMinutes ?: 25 }
@@ -87,15 +137,69 @@ class AdaptivePlannerEngine {
 
         var scheduledFocusMinutes = 0
         var overflowCount = 0
-        var cursor = cursorStartMin
 
+        // First place user-preserved / shifted flexible slots that remain valid today without overlaps
+        val placedIds = mutableSetOf<Long>()
         for (task in flexCandidates) {
+            val prev = existingByTaskId[task.id] ?: continue
+            if (prev.slotType != "TASK" && prev.slotType != "FLEXIBLE_BLOCK") continue
+            val taskDur = (task.estimatedMinutes ?: prev.durationMinutes).coerceIn(10, 90)
+            val preservedStart = when {
+                prev.isAdaptiveRescheduled && prev.startMinuteOfDay >= cursorStartMin -> prev.startMinuteOfDay
+                task.scheduledAtUtc != null && task.scheduledAtUtc in todayStart..todayEnd -> {
+                    val c = Calendar.getInstance(tz).apply { timeInMillis = task.scheduledAtUtc }
+                    c.get(Calendar.HOUR_OF_DAY) * 60 + c.get(Calendar.MINUTE)
+                }
+                else -> prev.startMinuteOfDay
+            }
+            val minAllowedStart = if (!prev.isAdaptiveRescheduled && task.scheduledAtUtc != null && task.scheduledAtUtc in todayStart..todayEnd) {
+                workStartMin
+            } else {
+                cursorStartMin
+            }
+            val fitsWindow = preservedStart in minAllowedStart until workEndMin && preservedStart + taskDur <= workEndMin + 60
+            val candidateRange = preservedStart until (preservedStart + taskDur)
+            val hasConflict = occupiedRanges.any { rangesOverlap(it, candidateRange) }
+            if (fitsWindow && !hasConflict && scheduledFocusMinutes + taskDur <= prefs.maxDailyFocusMinutes) {
+                occupiedRanges.add(candidateRange)
+                scheduledFocusMinutes += taskDur
+                placedIds.add(task.id)
+                slots.add(
+                    DailyPlanSlotEntity(
+                        jalaliDateKey = dateKey,
+                        taskId = task.id,
+                        title = task.title,
+                        startMinuteOfDay = preservedStart,
+                        durationMinutes = taskDur,
+                        slotType = "TASK",
+                        isAdaptiveRescheduled = prev.isAdaptiveRescheduled,
+                        reasonFa = prev.reasonFa.ifBlank { "چینش متعادل در بازه آزاد امروز" }
+                    )
+                )
+            }
+        }
+
+        var cursor = cursorStartMin
+        for (task in flexCandidates) {
+            if (task.id in placedIds) continue
             val taskDur = (task.estimatedMinutes ?: defaultMinutesForEnergy(prefs.currentEnergyLevel)).coerceIn(10, 90)
             if (scheduledFocusMinutes + taskDur > prefs.maxDailyFocusMinutes) {
                 overflowCount++
                 continue
             }
-            val freeStart = findNextFreeSlot(cursor, taskDur, workEndMin, occupiedRanges)
+
+            // If task has an explicit future clock time later today, try honoring it first
+            val explicitStartToday = task.scheduledAtUtc
+                ?.takeIf { it in todayStart..todayEnd }
+                ?.let { sched ->
+                    val c = Calendar.getInstance(tz).apply { timeInMillis = sched }
+                    val minOfDay = c.get(Calendar.HOUR_OF_DAY) * 60 + c.get(Calendar.MINUTE)
+                    if (minOfDay >= workStartMin && minOfDay + taskDur <= workEndMin + 60 &&
+                        occupiedRanges.none { rangesOverlap(it, minOfDay until (minOfDay + taskDur)) }
+                    ) minOfDay else null
+                }
+
+            val freeStart = explicitStartToday ?: findNextFreeSlot(cursor, taskDur, workEndMin, occupiedRanges)
             if (freeStart == null) {
                 overflowCount++
                 continue
@@ -139,8 +243,10 @@ class AdaptivePlannerEngine {
                         reasonFa = "جلوگیری از خستگی ذهنی"
                     )
                 )
-                cursor = breakStart + breakDur
-            } else {
+                if (explicitStartToday == null) {
+                    cursor = breakStart + breakDur
+                }
+            } else if (explicitStartToday == null) {
                 cursor = freeStart + taskDur
             }
         }

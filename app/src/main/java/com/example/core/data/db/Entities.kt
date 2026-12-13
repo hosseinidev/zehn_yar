@@ -6,6 +6,8 @@ import androidx.room.Index
 import androidx.room.PrimaryKey
 import com.example.core.time.JalaliCalendar
 
+import java.util.UUID
+
 enum class TaskListType {
     PRIMARY_FOCUS, // فهرست اول: کارهای اصلی و قابل اقدام
     BACKLOG_LIFE   // فهرست دوم: کارهای بعدی، پروژه‌ها و امور زندگی
@@ -55,9 +57,20 @@ enum class EnergyLevel(val labelFa: String) {
     HIGH("پرانرژی")
 }
 
+enum class SyncState {
+    PENDING_UPSERT,
+    SYNCED,
+    PENDING_DELETE
+}
+
+enum class ReminderLinkType {
+    RELATIVE_TO_TASK,
+    INDEPENDENT
+}
+
 @Entity(
     tableName = "custom_task_lists",
-    indices = [Index(value = ["listKey"], unique = true)]
+    indices = [Index(value = ["ownerId", "listKey"], unique = true)]
 )
 data class CustomTaskListEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
@@ -66,21 +79,29 @@ data class CustomTaskListEntity(
     val subtitle: String = "",
     val colorHex: Long = 0xFF2563EBL,
     val sortOrder: Int = 0,
-    val isDefault: Boolean = false
+    val isDefault: Boolean = false,
+    val ownerId: String = ""
 )
 
 @Entity(
     tableName = "task_categories",
-    indices = [Index(value = ["name"], unique = true)]
+    indices = [Index(value = ["ownerId", "name"], unique = true)]
 )
 data class TaskCategoryEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val name: String,
     val colorHex: Long = 0xFF2563EBL,
-    val sortOrder: Int = 0
+    val sortOrder: Int = 0,
+    val ownerId: String = ""
 )
 
-@Entity(tableName = "tasks")
+@Entity(
+    tableName = "tasks",
+    indices = [
+        Index(value = ["ownerId", "isDeleted"]),
+        Index(value = ["ownerId", "syncId"])
+    ]
+)
 data class TaskEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val title: String,
@@ -103,7 +124,13 @@ data class TaskEntity(
     val energyRequired: String = EnergyLevel.MEDIUM.name,
     val createdAtUtc: Long = System.currentTimeMillis(),
     val updatedAtUtc: Long = System.currentTimeMillis(),
-    val completedAtUtc: Long? = null
+    val completedAtUtc: Long? = null,
+    val ownerId: String = "",
+    val syncId: String = "t_${UUID.randomUUID()}",
+    val syncState: String = SyncState.PENDING_UPSERT.name,
+    val isDeleted: Boolean = false,
+    val deletedAtUtc: Long? = null,
+    val generatedNextTaskId: Long? = null
 )
 
 @Entity(
@@ -116,17 +143,24 @@ data class TaskEntity(
             onDelete = ForeignKey.CASCADE
         )
     ],
-    indices = [Index("taskId")]
+    indices = [Index("taskId"), Index("ownerId")]
 )
 data class SubStepEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val taskId: Long,
     val title: String,
     val isDone: Boolean = false,
-    val orderIndex: Int = 0
+    val orderIndex: Int = 0,
+    val ownerId: String = ""
 )
 
-@Entity(tableName = "notes")
+@Entity(
+    tableName = "notes",
+    indices = [
+        Index(value = ["ownerId", "isDeleted"]),
+        Index(value = ["ownerId", "syncId"])
+    ]
+)
 data class NoteEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val title: String,
@@ -137,10 +171,21 @@ data class NoteEntity(
     val summary: String = "",
     val isPinned: Boolean = false,
     val createdAtUtc: Long = System.currentTimeMillis(),
-    val updatedAtUtc: Long = System.currentTimeMillis()
+    val updatedAtUtc: Long = System.currentTimeMillis(),
+    val ownerId: String = "",
+    val syncId: String = "n_${UUID.randomUUID()}",
+    val syncState: String = SyncState.PENDING_UPSERT.name,
+    val isDeleted: Boolean = false,
+    val deletedAtUtc: Long? = null
 )
 
-@Entity(tableName = "reminders")
+@Entity(
+    tableName = "reminders",
+    indices = [
+        Index(value = ["ownerId", "isActive", "isFired"]),
+        Index(value = ["taskId"])
+    ]
+)
 data class ReminderEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val taskId: Long? = null,
@@ -157,10 +202,24 @@ data class ReminderEntity(
     val snoozeCount: Int = 0,
     val isActive: Boolean = true,
     val isFired: Boolean = false,
-    val createdAtUtc: Long = System.currentTimeMillis()
-)
+    val createdAtUtc: Long = System.currentTimeMillis(),
+    val ownerId: String = "",
+    val baseTriggerAtUtc: Long = 0L,
+    val scheduleLinkType: String = ""
+) {
+    fun effectiveBaseTriggerAtUtc(): Long = if (baseTriggerAtUtc > 0L) baseTriggerAtUtc else triggerAtUtc
 
-@Entity(tableName = "daily_plan_slots")
+    fun isLinkedToTaskSchedule(): Boolean = when (scheduleLinkType) {
+        ReminderLinkType.RELATIVE_TO_TASK.name -> true
+        ReminderLinkType.INDEPENDENT.name -> false
+        else -> offsetMinutesBeforeTask != null && offsetMinutesBeforeTask >= 0
+    }
+}
+
+@Entity(
+    tableName = "daily_plan_slots",
+    indices = [Index(value = ["ownerId", "jalaliDateKey"])]
+)
 data class DailyPlanSlotEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val jalaliDateKey: String,
@@ -171,10 +230,14 @@ data class DailyPlanSlotEntity(
     val slotType: String = "TASK", // TASK, FIXED_EVENT, BREAK, BUFFER
     val isCompleted: Boolean = false,
     val isAdaptiveRescheduled: Boolean = false,
-    val reasonFa: String = ""
+    val reasonFa: String = "",
+    val ownerId: String = ""
 )
 
-@Entity(tableName = "memory_facts")
+@Entity(
+    tableName = "memory_facts",
+    indices = [Index(value = ["ownerId", "sourceType", "linkedEntityId"])]
+)
 data class MemoryFactEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val factKey: String,
@@ -182,10 +245,14 @@ data class MemoryFactEntity(
     val sourceType: String = "CONVERSATION", // CONVERSATION, TASK, NOTE, PREFERENCE
     val linkedEntityId: Long? = null,
     val createdAtUtc: Long = System.currentTimeMillis(),
-    val lastAccessedUtc: Long = System.currentTimeMillis()
+    val lastAccessedUtc: Long = System.currentTimeMillis(),
+    val ownerId: String = ""
 )
 
-@Entity(tableName = "chat_messages")
+@Entity(
+    tableName = "chat_messages",
+    indices = [Index(value = ["ownerId", "timestampUtc"])]
+)
 data class ChatMessageEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val role: String, // USER, ASSISTANT, ACTION
@@ -193,10 +260,14 @@ data class ChatMessageEntity(
     val actionSummary: String = "",
     val providerName: String = "",
     val isOfflineFallback: Boolean = false,
-    val timestampUtc: Long = System.currentTimeMillis()
+    val timestampUtc: Long = System.currentTimeMillis(),
+    val ownerId: String = ""
 )
 
-@Entity(tableName = "activity_logs")
+@Entity(
+    tableName = "activity_logs",
+    indices = [Index(value = ["ownerId", "jalaliDateKey"])]
+)
 data class ActivityLogEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val actionType: String, // TASK_COMPLETED, TASK_CREATED, HABIT_CHECK, FOCUS_MINUTES
@@ -204,10 +275,14 @@ data class ActivityLogEntity(
     val entityId: Long? = null,
     val durationMinutes: Int = 0,
     val jalaliDateKey: String,
-    val timestampUtc: Long = System.currentTimeMillis()
+    val timestampUtc: Long = System.currentTimeMillis(),
+    val ownerId: String = ""
 )
 
-@Entity(tableName = "ai_usage_logs")
+@Entity(
+    tableName = "ai_usage_logs",
+    indices = [Index(value = ["ownerId", "timestampUtc"])]
+)
 data class AiUsageLogEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val providerId: String,
@@ -217,5 +292,6 @@ data class AiUsageLogEntity(
     val latencyMs: Long,
     val success: Boolean,
     val errorSummary: String = "",
-    val timestampUtc: Long = System.currentTimeMillis()
+    val timestampUtc: Long = System.currentTimeMillis(),
+    val ownerId: String = ""
 )

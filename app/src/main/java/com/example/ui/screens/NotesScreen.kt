@@ -169,7 +169,7 @@ fun NotesScreen(
         } else {
             items(
                 items = filtered,
-                key = { it.id },
+                key = { "note_${it.id}" },
                 contentType = { "note" }
             ) { note ->
                 NoteCard(

@@ -95,10 +95,12 @@ fun ListsAndCategoriesManagerSheet(
     var listTitleInput by remember { mutableStateOf("") }
     var listSubInput by remember { mutableStateOf("") }
     var listColorHex by remember { mutableLongStateOf(ZehnYarPaletteColors.first()) }
+    var listValidationError by remember { mutableStateOf<String?>(null) }
 
     var editingCategory by remember { mutableStateOf<TaskCategoryEntity?>(null) }
     var catNameInput by remember { mutableStateOf("") }
     var catColorHex by remember { mutableLongStateOf(ZehnYarPaletteColors[1]) }
+    var categoryValidationError by remember { mutableStateOf<String?>(null) }
 
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scrollState = rememberScrollState()
@@ -149,13 +151,19 @@ fun ListsAndCategoriesManagerSheet(
                 SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                     SegmentedButton(
                         selected = modeTab == 0,
-                        onClick = { modeTab = 0 },
+                        onClick = {
+                            modeTab = 0
+                            categoryValidationError = null
+                        },
                         shape = SegmentedButtonDefaults.itemShape(0, 2),
                         modifier = Modifier.testTag("manager_tab_lists")
                     ) { Text("فهرست‌ها (${JalaliCalendar.toPersianDigits(customLists.size.toString())})") }
                     SegmentedButton(
                         selected = modeTab == 1,
-                        onClick = { modeTab = 1 },
+                        onClick = {
+                            modeTab = 1
+                            listValidationError = null
+                        },
                         shape = SegmentedButtonDefaults.itemShape(1, 2),
                         modifier = Modifier.testTag("manager_tab_categories")
                     ) { Text("دسته‌بندی‌ها (${JalaliCalendar.toPersianDigits(categories.size.toString())})") }
@@ -164,8 +172,13 @@ fun ListsAndCategoriesManagerSheet(
                 if (modeTab == 0) {
                     OutlinedTextField(
                         value = listTitleInput,
-                        onValueChange = { listTitleInput = it },
+                        onValueChange = {
+                            listTitleInput = it
+                            listValidationError = null
+                        },
                         label = { Text(if (editingList == null) "نام فهرست جدید" else "ویرایش نام فهرست") },
+                        isError = listValidationError != null,
+                        supportingText = listValidationError?.let { err -> { Text(err) } },
                         singleLine = true,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -184,12 +197,25 @@ fun ListsAndCategoriesManagerSheet(
                         Button(
                             onClick = {
                                 val target = editingList
+                                val cleanTitle = listTitleInput.trim()
+                                if (cleanTitle.isBlank()) {
+                                    listValidationError = "نام فهرست نمی‌تواند خالی باشد."
+                                    return@Button
+                                }
+                                val isDup = customLists.any {
+                                    it.id != target?.id && it.title.equals(cleanTitle, ignoreCase = true)
+                                }
+                                if (isDup) {
+                                    listValidationError = "فهرستی با نام «$cleanTitle» از قبل وجود دارد."
+                                    return@Button
+                                }
+                                listValidationError = null
                                 if (target == null) {
-                                    onCreateList(listTitleInput.trim(), listSubInput.trim(), listColorHex)
+                                    onCreateList(cleanTitle, listSubInput.trim(), listColorHex)
                                 } else {
                                     onUpdateList(
                                         target.copy(
-                                            title = listTitleInput.trim(),
+                                            title = cleanTitle,
                                             subtitle = listSubInput.trim(),
                                             colorHex = listColorHex
                                         )
@@ -212,6 +238,7 @@ fun ListsAndCategoriesManagerSheet(
                                 editingList = null
                                 listTitleInput = ""
                                 listSubInput = ""
+                                listValidationError = null
                             }) { Text("انصراف") }
                         }
                     }
@@ -256,6 +283,7 @@ fun ListsAndCategoriesManagerSheet(
                                     listTitleInput = item.title
                                     listSubInput = item.subtitle
                                     listColorHex = item.colorHex
+                                    listValidationError = null
                                 }) { Icon(Icons.Rounded.Edit, contentDescription = "ویرایش فهرست") }
                                 if (!item.isDefault) {
                                     IconButton(onClick = { onDeleteList(item) }) {
@@ -272,8 +300,13 @@ fun ListsAndCategoriesManagerSheet(
                 } else {
                     OutlinedTextField(
                         value = catNameInput,
-                        onValueChange = { catNameInput = it },
+                        onValueChange = {
+                            catNameInput = it
+                            categoryValidationError = null
+                        },
                         label = { Text(if (editingCategory == null) "نام دسته‌بندی جدید" else "ویرایش دسته‌بندی") },
+                        isError = categoryValidationError != null,
+                        supportingText = categoryValidationError?.let { err -> { Text(err) } },
                         singleLine = true,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -285,10 +318,23 @@ fun ListsAndCategoriesManagerSheet(
                         Button(
                             onClick = {
                                 val target = editingCategory
+                                val cleanCat = catNameInput.trim()
+                                if (cleanCat.isBlank()) {
+                                    categoryValidationError = "نام دسته‌بندی نمی‌تواند خالی باشد."
+                                    return@Button
+                                }
+                                val isDuplicate = categories.any {
+                                    it.id != target?.id && it.name.equals(cleanCat, ignoreCase = true)
+                                }
+                                if (isDuplicate) {
+                                    categoryValidationError = "دسته‌بندی «$cleanCat» از قبل وجود دارد."
+                                    return@Button
+                                }
+                                categoryValidationError = null
                                 if (target == null) {
-                                    onCreateCategory(catNameInput.trim(), catColorHex)
+                                    onCreateCategory(cleanCat, catColorHex)
                                 } else {
-                                    onUpdateCategory(target, catNameInput.trim(), catColorHex)
+                                    onUpdateCategory(target, cleanCat, catColorHex)
                                     editingCategory = null
                                 }
                                 catNameInput = ""
@@ -305,6 +351,7 @@ fun ListsAndCategoriesManagerSheet(
                             TextButton(onClick = {
                                 editingCategory = null
                                 catNameInput = ""
+                                categoryValidationError = null
                             }) { Text("انصراف") }
                         }
                     }

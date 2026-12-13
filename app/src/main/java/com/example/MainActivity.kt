@@ -273,6 +273,7 @@ fun ZehnYarAppShell(
                 Lifecycle.Event.ON_START -> ReminderAlarmBus.setAppForeground(true)
                 Lifecycle.Event.ON_RESUME -> {
                     ReminderAlarmBus.setAppForeground(true)
+                    viewModel.refreshClockTick()
                     viewModel.refreshDeviceTimeZoneIfNeeded()
                     viewModel.refreshReminderCapabilities()
                 }
@@ -366,6 +367,8 @@ fun ZehnYarAppShell(
                 userEmail = userEmail,
                 offlineModelState = uiState.offlineVoiceModelState,
                 reminderCapabilities = uiState.reminderCapabilities,
+                hasGuestDataToImport = uiState.hasGuestDataToImport,
+                onImportGuestData = { viewModel.importGuestDataIntoAccount() },
                 onBack = { activeSubScreen = SubScreen.NONE },
                 onSignOut = {
                     activeSubScreen = SubScreen.NONE
@@ -487,7 +490,12 @@ fun ZehnYarAppShell(
                 repeatRule = runCatching { RecurrenceRule.valueOf(targetRem.repeatRule) }.getOrDefault(RecurrenceRule.NONE),
                 repeatInterval = targetRem.repeatInterval.coerceAtLeast(1),
                 isImportant = targetRem.isImportant,
-                offsetMinutesBeforeTask = targetRem.offsetMinutesBeforeTask
+                offsetMinutesBeforeTask = targetRem.offsetMinutesBeforeTask,
+                isActive = targetRem.isActive,
+                isFired = targetRem.isFired,
+                snoozeCount = targetRem.snoozeCount,
+                baseTriggerAtUtc = targetRem.effectiveBaseTriggerAtUtc(),
+                scheduleLinkType = targetRem.scheduleLinkType
             )
         } else {
             ReminderDraft(

@@ -56,6 +56,7 @@ class MemoryContextManager(
     fun clearPlanningState() {
         activeProposedPlan = null
         activeClarification = null
+        lastCreatedTaskIds = emptyList()
     }
 
     fun recordCreatedTasks(taskIds: List<Long>) {

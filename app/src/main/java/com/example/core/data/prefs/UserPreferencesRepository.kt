@@ -2,13 +2,14 @@ package com.example.core.data.prefs
 
 import android.content.Context
 import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
-import androidx.datastore.preferences.preferencesDataStore
+import androidx.datastore.preferences.preferencesDataStoreFile
 import com.example.core.data.db.EnergyLevel
 import com.example.core.data.db.TaskPriority
 import com.example.core.security.SecureKeyVault
@@ -18,8 +19,8 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
-
-private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "zehnyar_prefs")
+import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
 
 enum class AiProviderId(val displayNameFa: String, val isFreeTierBuiltIn: Boolean) {
     GEMINI_DIRECT("جمینای مستقیم (کلید شخصی کاربر)", false),
@@ -95,9 +96,14 @@ data class UserPreferences(
     }
 }
 
-class UserPreferencesRepository(private val context: Context) {
+class UserPreferencesRepository(
+    private val context: Context,
+    val ownerId: String = ""
+) {
 
-    private val vault = SecureKeyVault(context)
+    private val vault = SecureKeyVault(context, ownerId)
+    private val dataStore: DataStore<Preferences>
+        get() = getOrCreateDataStore(context, ownerId)
 
     private object Keys {
         val LANGUAGE = stringPreferencesKey("language")
@@ -150,7 +156,7 @@ class UserPreferencesRepository(private val context: Context) {
         val OLLAMA_MODEL = stringPreferencesKey("ollama_model")
     }
 
-    val preferencesFlow: Flow<UserPreferences> = context.dataStore.data.map { p ->
+    val preferencesFlow: Flow<UserPreferences> = dataStore.data.map { p ->
         val openRouterKey = vault.getSecret(SecureKeyVault.KEY_OPENROUTER).ifBlank {
             p[Keys.OPENROUTER_KEY_LEGACY].orEmpty().also { legacy ->
                 if (legacy.isNotBlank()) vault.saveSecret(SecureKeyVault.KEY_OPENROUTER, legacy)
@@ -232,15 +238,15 @@ class UserPreferencesRepository(private val context: Context) {
     suspend fun getSnapshot(): UserPreferences = preferencesFlow.first()
 
     suspend fun updateEnergyLevel(level: EnergyLevel) {
-        context.dataStore.edit { it[Keys.ENERGY_LEVEL] = level.name }
+        dataStore.edit { it[Keys.ENERGY_LEVEL] = level.name }
     }
 
     suspend fun updatePreferOfflineDictation(preferOffline: Boolean) {
-        context.dataStore.edit { it[Keys.PREFER_OFFLINE_DICTATION] = preferOffline }
+        dataStore.edit { it[Keys.PREFER_OFFLINE_DICTATION] = preferOffline }
     }
 
     suspend fun updateActiveProviderImmediate(providerId: AiProviderId) {
-        context.dataStore.edit { it[Keys.ACTIVE_PROVIDER] = providerId.name }
+        dataStore.edit { it[Keys.ACTIVE_PROVIDER] = providerId.name }
     }
 
     suspend fun updateDualListNames(
@@ -249,7 +255,7 @@ class UserPreferencesRepository(private val context: Context) {
         listTwoTitle: String,
         listTwoSubtitle: String
     ) {
-        context.dataStore.edit {
+        dataStore.edit {
             if (listOneTitle.isNotBlank()) it[Keys.LIST_ONE_TITLE] = listOneTitle.trim()
             if (listOneSubtitle.isNotBlank()) it[Keys.LIST_ONE_SUBTITLE] = listOneSubtitle.trim()
             if (listTwoTitle.isNotBlank()) it[Keys.LIST_TWO_TITLE] = listTwoTitle.trim()
@@ -270,7 +276,7 @@ class UserPreferencesRepository(private val context: Context) {
         priorityMediumLabel: String,
         priorityLowLabel: String
     ) {
-        context.dataStore.edit {
+        dataStore.edit {
             it[Keys.FONT_SCALE] = fontScale.coerceIn(0.85f, 1.45f)
             it[Keys.HERO_GREETING_TITLE] = heroGreetingTitle.trim().ifBlank { "ذهن‌یار کنار توست" }
             it[Keys.HERO_GREETING_SUBTITLE] = heroGreetingSubtitle.trim().ifBlank {
@@ -295,7 +301,7 @@ class UserPreferencesRepository(private val context: Context) {
         quietHoursEnd: Int,
         customReminderMessage: String
     ) {
-        context.dataStore.edit {
+        dataStore.edit {
             it[Keys.REMINDER_ALERT_MODE] = reminderAlertMode.name
             it[Keys.REMINDER_LEAD_MIN] = reminderLeadMinutes.coerceIn(0, 120)
             it[Keys.QUIET_ENABLED] = quietHoursEnabled
@@ -317,7 +323,7 @@ class UserPreferencesRepository(private val context: Context) {
         ttsEnabled: Boolean,
         autoSyncDeviceTimeZone: Boolean = true
     ) {
-        context.dataStore.edit {
+        dataStore.edit {
             it[Keys.AUTO_SYNC_TIMEZONE] = autoSyncDeviceTimeZone
             val targetZone = if (autoSyncDeviceTimeZone) {
                 JalaliCalendar.deviceZoneId()
@@ -336,14 +342,14 @@ class UserPreferencesRepository(private val context: Context) {
     }
 
     suspend fun getLastSyncedTimeZone(): String {
-        val p = context.dataStore.data.first()
+        val p = dataStore.data.first()
         return p[Keys.LAST_SYNCED_TIMEZONE]?.takeIf { it.isNotBlank() }
             ?: p[Keys.TIMEZONE]?.takeIf { it.isNotBlank() }
             ?: ""
     }
 
     suspend fun syncStoredTimeZoneIfAuto(zoneId: String) {
-        context.dataStore.edit {
+        dataStore.edit {
             val auto = it[Keys.AUTO_SYNC_TIMEZONE] ?: true
             if (auto) {
                 it[Keys.TIMEZONE] = zoneId
@@ -374,7 +380,7 @@ class UserPreferencesRepository(private val context: Context) {
         vault.saveSecret(SecureKeyVault.KEY_OPENROUTER, openRouterApiKey)
         vault.saveSecret(SecureKeyVault.KEY_NVIDIA, nvidiaApiKey)
 
-        context.dataStore.edit {
+        dataStore.edit {
             it[Keys.ACTIVE_PROVIDER] = activeProvider.name
             it[Keys.AUTO_FAILOVER] = autoFailoverEnabled
             it[Keys.GEMINI_DIRECT_ENABLED] = geminiDirectEnabled
@@ -390,6 +396,27 @@ class UserPreferencesRepository(private val context: Context) {
             it[Keys.OLLAMA_ENABLED] = localOllamaEnabled
             it[Keys.OLLAMA_URL] = localOllamaUrl.trim().ifBlank { "http://10.0.2.2:11434" }
             it[Keys.OLLAMA_MODEL] = localOllamaModelId.trim().ifBlank { "qwen2.5:7b" }
+        }
+    }
+
+    companion object {
+        private val dataStores = ConcurrentHashMap<String, DataStore<Preferences>>()
+
+        private fun ownerHash(ownerId: String): String {
+            val digest = MessageDigest.getInstance("SHA-256").digest(ownerId.toByteArray(Charsets.UTF_8))
+            return digest.take(8).joinToString("") { "%02x".format(it) }
+        }
+
+        private fun storeFileName(ownerId: String): String =
+            if (ownerId.isBlank()) "zehnyar_prefs" else "zehnyar_prefs_u_${ownerHash(ownerId)}"
+
+        fun getOrCreateDataStore(context: Context, ownerId: String): DataStore<Preferences> {
+            val fileName = storeFileName(ownerId)
+            return dataStores.computeIfAbsent(fileName) {
+                PreferenceDataStoreFactory.create(
+                    produceFile = { context.applicationContext.preferencesDataStoreFile(fileName) }
+                )
+            }
         }
     }
 }

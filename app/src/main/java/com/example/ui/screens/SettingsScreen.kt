@@ -88,6 +88,8 @@ fun SettingsScreen(
     userEmail: String?,
     offlineModelState: OfflineModelDownloadState,
     reminderCapabilities: ReminderCapabilities = ReminderCapabilities(true, true, true),
+    hasGuestDataToImport: Boolean = false,
+    onImportGuestData: () -> Unit = {},
     onBack: () -> Unit,
     onSignOut: () -> Unit,
     onSetOfflineDictationImmediate: (Boolean) -> Unit,
@@ -311,6 +313,17 @@ fun SettingsScreen(
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
+                                }
+                            }
+                            if (hasGuestDataToImport) {
+                                Button(
+                                    onClick = onImportGuestData,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .testTag("import_guest_data_button")
+                                ) {
+                                    Text("انتقال داده‌های محلی قبلی به این حساب")
                                 }
                             }
                             OutlinedButton(

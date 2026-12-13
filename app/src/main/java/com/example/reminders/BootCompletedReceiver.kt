@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import com.example.core.data.db.AppDatabase
 import com.example.core.data.prefs.UserPreferencesRepository
+import com.example.core.data.repo.ActiveOwnerResolver
 import com.example.core.data.repo.ZehnYarRepository
 import com.example.core.time.JalaliCalendar
 import kotlinx.coroutines.CoroutineScope
@@ -24,9 +25,10 @@ class BootCompletedReceiver : BroadcastReceiver() {
 
         val pendingResult: BroadcastReceiver.PendingResult? = goAsync()
         val appContext = context.applicationContext
+        val ownerId = ActiveOwnerResolver.resolveActiveOwnerId(appContext)
         val db = AppDatabase.getInstance(appContext)
-        val prefsRepo = UserPreferencesRepository(appContext)
-        val repo = ZehnYarRepository(db, prefsRepo)
+        val prefsRepo = UserPreferencesRepository(appContext, ownerId)
+        val repo = ZehnYarRepository(db, prefsRepo, ownerId = ownerId, appContext = appContext)
         val scheduler = ReminderScheduler(appContext)
 
         CoroutineScope(Dispatchers.IO).launch {
@@ -41,7 +43,8 @@ class BootCompletedReceiver : BroadcastReceiver() {
 
                 ReminderReconciler.reconcileAll(
                     context = appContext,
-                    deliverMissedNotifications = action != Intent.ACTION_TIMEZONE_CHANGED
+                    deliverMissedNotifications = action != Intent.ACTION_TIMEZONE_CHANGED,
+                    targetOwnerId = ownerId
                 )
                 scheduler.schedulePeriodicReconciliation()
             } finally {

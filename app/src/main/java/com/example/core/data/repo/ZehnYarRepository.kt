@@ -1,5 +1,7 @@
 package com.example.core.data.repo
 
+import android.content.Context
+import android.database.sqlite.SQLiteConstraintException
 import androidx.room.withTransaction
 import com.example.core.data.db.ActivityLogEntity
 import com.example.core.data.db.AiUsageLogEntity
@@ -11,18 +13,28 @@ import com.example.core.data.db.MemoryFactEntity
 import com.example.core.data.db.NoteEntity
 import com.example.core.data.db.RecurrenceRule
 import com.example.core.data.db.ReminderEntity
+import com.example.core.data.db.ReminderLinkType
 import com.example.core.data.db.SubStepEntity
+import com.example.core.data.db.SyncState
 import com.example.core.data.db.TaskCategoryEntity
 import com.example.core.data.db.TaskEntity
 import com.example.core.data.db.TaskListType
 import com.example.core.data.db.TaskStatus
 import com.example.core.data.prefs.UserPreferences
 import com.example.core.data.prefs.UserPreferencesRepository
+import com.example.core.data.remote.CloudSyncWorker
 import com.example.core.data.remote.FirestoreNoteRecord
 import com.example.core.data.remote.FirestoreSyncRepository
 import com.example.core.data.remote.FirestoreTaskRecord
 import com.example.core.time.JalaliCalendar
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.util.UUID
 
 data class TaskCompletionOutcome(
     val completedTask: TaskEntity,
@@ -34,7 +46,9 @@ data class TaskCompletionOutcome(
 class ZehnYarRepository(
     private val db: AppDatabase,
     private val prefsRepo: UserPreferencesRepository,
-    private val firestoreSync: FirestoreSyncRepository? = null
+    private val firestoreSync: FirestoreSyncRepository? = null,
+    val ownerId: String = prefsRepo.ownerId,
+    private val appContext: Context? = null
 ) {
     private val customListDao = db.customListDao()
     private val categoryDao = db.taskCategoryDao()
@@ -46,22 +60,27 @@ class ZehnYarRepository(
     private val chatDao = db.chatDao()
     private val trackingDao = db.trackingDao()
 
-    val allCustomLists: Flow<List<CustomTaskListEntity>> = customListDao.observeAllLists()
-    val allCategories: Flow<List<TaskCategoryEntity>> = categoryDao.observeAllCategories()
-    val allTasks: Flow<List<TaskEntity>> = taskDao.observeAllTasks()
-    val allSubSteps: Flow<List<SubStepEntity>> = taskDao.observeAllSubSteps()
-    val allNotes: Flow<List<NoteEntity>> = noteDao.observeAllNotes()
-    val allReminders: Flow<List<ReminderEntity>> = reminderDao.observeAllReminders()
-    val recentMemoryFacts: Flow<List<MemoryFactEntity>> = memoryDao.observeRecentFacts()
-    val chatMessages: Flow<List<ChatMessageEntity>> = chatDao.observeMessages()
-    val recentActivityLogs: Flow<List<ActivityLogEntity>> = trackingDao.observeRecentLogs()
-    val aiUsageLogs: Flow<List<AiUsageLogEntity>> = trackingDao.observeAiUsageLogs()
+    private val syncScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val syncMutex = Mutex()
+    private val completionMutex = Mutex()
+
+    val allCustomLists: Flow<List<CustomTaskListEntity>> = customListDao.observeAllLists(ownerId)
+    val allCategories: Flow<List<TaskCategoryEntity>> = categoryDao.observeAllCategories(ownerId)
+    val allTasks: Flow<List<TaskEntity>> = taskDao.observeAllTasks(ownerId)
+    val allSubSteps: Flow<List<SubStepEntity>> = taskDao.observeAllSubSteps(ownerId)
+    val allNotes: Flow<List<NoteEntity>> = noteDao.observeAllNotes(ownerId)
+    val allReminders: Flow<List<ReminderEntity>> = reminderDao.observeAllReminders(ownerId)
+    val recentMemoryFacts: Flow<List<MemoryFactEntity>> = memoryDao.observeRecentFacts(ownerId)
+    val chatMessages: Flow<List<ChatMessageEntity>> = chatDao.observeMessages(ownerId)
+    val recentActivityLogs: Flow<List<ActivityLogEntity>> = trackingDao.observeRecentLogs(ownerId)
+    val aiUsageLogs: Flow<List<AiUsageLogEntity>> = trackingDao.observeAiUsageLogs(ownerId)
 
     suspend fun ensureDefaultListsAndCategoriesSeeded(prefs: UserPreferences) {
-        if (customListDao.getAllListsOnce().isEmpty()) {
+        if (customListDao.getAllListsOnce(ownerId).isEmpty()) {
             customListDao.insertLists(
                 listOf(
                     CustomTaskListEntity(
+                        ownerId = ownerId,
                         listKey = TaskListType.PRIMARY_FOCUS.name,
                         title = prefs.listOneTitle.ifBlank { "فهرست امروز و تمرکز" },
                         subtitle = prefs.listOneSubtitle.ifBlank { "کارهای فوری، قرارها و اقدام بعدی" },
@@ -70,6 +89,7 @@ class ZehnYarRepository(
                         isDefault = true
                     ),
                     CustomTaskListEntity(
+                        ownerId = ownerId,
                         listKey = TaskListType.BACKLOG_LIFE.name,
                         title = prefs.listTwoTitle.ifBlank { "فهرست کارهای بعدی و زندگی" },
                         subtitle = prefs.listTwoSubtitle.ifBlank { "برنامه‌های آتی، خریدها و ایده‌های قابل اجرا" },
@@ -80,28 +100,33 @@ class ZehnYarRepository(
                 )
             )
         }
-        if (categoryDao.getAllCategoriesOnce().isEmpty()) {
+        if (categoryDao.getAllCategoriesOnce(ownerId).isEmpty()) {
             categoryDao.insertCategories(
                 listOf(
-                    TaskCategoryEntity(name = "عمومی", colorHex = 0xFF64748BL, sortOrder = 0),
-                    TaskCategoryEntity(name = "کار و تحصیل", colorHex = 0xFF2563EBL, sortOrder = 1),
-                    TaskCategoryEntity(name = "سلامت", colorHex = 0xFF10B981L, sortOrder = 2),
-                    TaskCategoryEntity(name = "امور مالی و خرید", colorHex = 0xFFF59E0BL, sortOrder = 3),
-                    TaskCategoryEntity(name = "ارتباطات", colorHex = 0xFF8B5CF6L, sortOrder = 4),
-                    TaskCategoryEntity(name = "شخصی", colorHex = 0xFFEC4899L, sortOrder = 5),
-                    TaskCategoryEntity(name = "یادآوری", colorHex = 0xFF06B6D4L, sortOrder = 6)
+                    TaskCategoryEntity(ownerId = ownerId, name = "عمومی", colorHex = 0xFF64748BL, sortOrder = 0),
+                    TaskCategoryEntity(ownerId = ownerId, name = "کار و تحصیل", colorHex = 0xFF2563EBL, sortOrder = 1),
+                    TaskCategoryEntity(ownerId = ownerId, name = "سلامت", colorHex = 0xFF10B981L, sortOrder = 2),
+                    TaskCategoryEntity(ownerId = ownerId, name = "امور مالی و خرید", colorHex = 0xFFF59E0BL, sortOrder = 3),
+                    TaskCategoryEntity(ownerId = ownerId, name = "ارتباطات", colorHex = 0xFF8B5CF6L, sortOrder = 4),
+                    TaskCategoryEntity(ownerId = ownerId, name = "شخصی", colorHex = 0xFFEC4899L, sortOrder = 5),
+                    TaskCategoryEntity(ownerId = ownerId, name = "یادآوری", colorHex = 0xFF06B6D4L, sortOrder = 6)
                 )
             )
         }
     }
 
     suspend fun createCustomList(title: String, subtitle: String, colorHex: Long): Long {
-        val current = customListDao.getAllListsOnce()
+        val cleanTitle = title.trim()
+        if (cleanTitle.isBlank()) return -1L
+        val current = customListDao.getAllListsOnce(ownerId)
+        val duplicate = current.firstOrNull { it.title.equals(cleanTitle, ignoreCase = true) }
+        if (duplicate != null) return -1L
         val key = "CUSTOM_${System.currentTimeMillis()}"
         return customListDao.insertList(
             CustomTaskListEntity(
+                ownerId = ownerId,
                 listKey = key,
-                title = title.trim(),
+                title = cleanTitle,
                 subtitle = subtitle.trim(),
                 colorHex = colorHex,
                 sortOrder = (current.maxOfOrNull { it.sortOrder } ?: 0) + 1,
@@ -110,27 +135,34 @@ class ZehnYarRepository(
         )
     }
 
-    suspend fun updateCustomList(list: CustomTaskListEntity) {
-        customListDao.updateList(list)
+    suspend fun updateCustomList(list: CustomTaskListEntity): Boolean {
+        val cleanTitle = list.title.trim()
+        if (cleanTitle.isBlank()) return false
+        val current = customListDao.getAllListsOnce(ownerId)
+        if (current.any { it.id != list.id && it.title.equals(cleanTitle, ignoreCase = true) }) {
+            return false
+        }
+        customListDao.updateList(list.copy(ownerId = ownerId, title = cleanTitle, subtitle = list.subtitle.trim()))
         if (list.listKey == TaskListType.PRIMARY_FOCUS.name) {
-            val all = customListDao.getAllListsOnce()
+            val all = customListDao.getAllListsOnce(ownerId)
             val second = all.firstOrNull { it.listKey == TaskListType.BACKLOG_LIFE.name }
             prefsRepo.updateDualListNames(
-                list.title, list.subtitle,
+                cleanTitle, list.subtitle.trim(),
                 second?.title ?: "", second?.subtitle ?: ""
             )
         } else if (list.listKey == TaskListType.BACKLOG_LIFE.name) {
-            val all = customListDao.getAllListsOnce()
+            val all = customListDao.getAllListsOnce(ownerId)
             val first = all.firstOrNull { it.listKey == TaskListType.PRIMARY_FOCUS.name }
             prefsRepo.updateDualListNames(
                 first?.title ?: "", first?.subtitle ?: "",
-                list.title, list.subtitle
+                cleanTitle, list.subtitle.trim()
             )
         }
+        return true
     }
 
     suspend fun moveCustomListOrder(listId: Long, delta: Int) {
-        val sorted = customListDao.getAllListsOnce().sortedBy { it.sortOrder }
+        val sorted = customListDao.getAllListsOnce(ownerId).sortedBy { it.sortOrder }
         val idx = sorted.indexOfFirst { it.id == listId }
         if (idx < 0) return
         val targetIdx = (idx + delta).coerceIn(0, sorted.lastIndex)
@@ -144,41 +176,72 @@ class ZehnYarRepository(
 
     suspend fun deleteCustomList(list: CustomTaskListEntity) {
         if (list.isDefault) return
+        val now = System.currentTimeMillis()
         db.withTransaction {
-            taskDao.reassignTasksListKey(list.listKey, TaskListType.PRIMARY_FOCUS.name)
+            taskDao.reassignTasksListKey(ownerId, list.listKey, TaskListType.PRIMARY_FOCUS.name, now)
             customListDao.deleteListById(list.id)
         }
+        triggerBackgroundCloudSync()
     }
 
     suspend fun createCategory(name: String, colorHex: Long): Long {
         val cleanName = name.trim()
-        val current = categoryDao.getAllCategoriesOnce()
+        if (cleanName.isBlank()) return -1L
+        val current = categoryDao.getAllCategoriesOnce(ownerId)
         val existing = current.firstOrNull { it.name.equals(cleanName, ignoreCase = true) }
         if (existing != null) {
             categoryDao.updateCategory(existing.copy(colorHex = colorHex))
             return existing.id
         }
-        return categoryDao.insertCategory(
-            TaskCategoryEntity(
-                name = cleanName,
-                colorHex = colorHex,
-                sortOrder = (current.maxOfOrNull { it.sortOrder } ?: 0) + 1
+        return try {
+            categoryDao.insertCategory(
+                TaskCategoryEntity(
+                    ownerId = ownerId,
+                    name = cleanName,
+                    colorHex = colorHex,
+                    sortOrder = (current.maxOfOrNull { it.sortOrder } ?: 0) + 1
+                )
             )
-        )
+        } catch (_: SQLiteConstraintException) {
+            categoryDao.getAllCategoriesOnce(ownerId)
+                .firstOrNull { it.name.equals(cleanName, ignoreCase = true) }?.id ?: -1L
+        }
     }
 
-    suspend fun updateCategory(oldCategory: TaskCategoryEntity, newName: String, newColorHex: Long) {
-        val clean = newName.trim().ifBlank { oldCategory.name }
-        db.withTransaction {
-            categoryDao.updateCategory(oldCategory.copy(name = clean, colorHex = newColorHex))
-            if (clean != oldCategory.name) {
-                taskDao.renameTasksCategory(oldCategory.name, clean)
+    suspend fun createCategoryStrict(name: String, colorHex: Long): Boolean {
+        val cleanName = name.trim()
+        if (cleanName.isBlank()) return false
+        val current = categoryDao.getAllCategoriesOnce(ownerId)
+        if (current.any { it.name.equals(cleanName, ignoreCase = true) }) {
+            return false
+        }
+        return createCategory(cleanName, colorHex) > 0L
+    }
+
+    suspend fun updateCategory(oldCategory: TaskCategoryEntity, newName: String, newColorHex: Long): Boolean {
+        val clean = newName.trim()
+        if (clean.isBlank()) return false
+        val current = categoryDao.getAllCategoriesOnce(ownerId)
+        val collision = current.firstOrNull { it.id != oldCategory.id && it.name.equals(clean, ignoreCase = true) }
+        if (collision != null) return false
+
+        val now = System.currentTimeMillis()
+        return try {
+            db.withTransaction {
+                categoryDao.updateCategory(oldCategory.copy(ownerId = ownerId, name = clean, colorHex = newColorHex))
+                if (clean != oldCategory.name) {
+                    taskDao.renameTasksCategory(ownerId, oldCategory.name, clean, now)
+                }
             }
+            if (clean != oldCategory.name) triggerBackgroundCloudSync()
+            true
+        } catch (_: SQLiteConstraintException) {
+            false
         }
     }
 
     suspend fun moveCategoryOrder(categoryId: Long, delta: Int) {
-        val sorted = categoryDao.getAllCategoriesOnce().sortedBy { it.sortOrder }
+        val sorted = categoryDao.getAllCategoriesOnce(ownerId).sortedBy { it.sortOrder }
         val idx = sorted.indexOfFirst { it.id == categoryId }
         if (idx < 0) return
         val targetIdx = (idx + delta).coerceIn(0, sorted.lastIndex)
@@ -191,39 +254,53 @@ class ZehnYarRepository(
 
     suspend fun deleteCategory(category: TaskCategoryEntity) {
         if (category.name == "عمومی") return
+        val now = System.currentTimeMillis()
         db.withTransaction {
-            taskDao.renameTasksCategory(category.name, "عمومی")
+            taskDao.renameTasksCategory(ownerId, category.name, "عمومی", now)
             categoryDao.deleteCategoryById(category.id)
         }
+        triggerBackgroundCloudSync()
     }
 
-    suspend fun getAllListsOnce(): List<CustomTaskListEntity> = customListDao.getAllListsOnce()
-    suspend fun getAllCategoriesOnce(): List<TaskCategoryEntity> = categoryDao.getAllCategoriesOnce()
+    suspend fun getAllListsOnce(): List<CustomTaskListEntity> = customListDao.getAllListsOnce(ownerId)
+    suspend fun getAllCategoriesOnce(): List<TaskCategoryEntity> = categoryDao.getAllCategoriesOnce(ownerId)
 
     fun observePlanForDate(dateKey: String): Flow<List<DailyPlanSlotEntity>> =
-        planDao.observePlanForDate(dateKey)
+        planDao.observePlanForDate(ownerId, dateKey)
 
     suspend fun getPlanForDateOnce(dateKey: String): List<DailyPlanSlotEntity> =
-        planDao.getPlanForDateOnce(dateKey)
+        planDao.getPlanForDateOnce(ownerId, dateKey)
 
     suspend fun replacePlanForDate(dateKey: String, slots: List<DailyPlanSlotEntity>) {
-        planDao.clearPlanForDate(dateKey)
-        if (slots.isNotEmpty()) {
-            planDao.insertSlots(slots)
+        db.withTransaction {
+            planDao.clearPlanForDate(ownerId, dateKey)
+            if (slots.isNotEmpty()) {
+                planDao.insertSlots(slots.map { it.copy(ownerId = ownerId) })
+            }
         }
     }
 
     suspend fun updatePlanSlot(slot: DailyPlanSlotEntity) {
-        planDao.updateSlot(slot)
+        planDao.updateSlot(slot.copy(ownerId = ownerId))
     }
 
     suspend fun togglePlanSlotCompleted(slot: DailyPlanSlotEntity): TaskCompletionOutcome? {
-        val updated = slot.copy(isCompleted = !slot.isCompleted)
+        val updated = slot.copy(ownerId = ownerId, isCompleted = !slot.isCompleted)
         planDao.updateSlot(updated)
-        return if (updated.isCompleted && updated.taskId != null) {
-            completeTaskByIdDetailed(updated.taskId)
+        val taskId = updated.taskId ?: return null
+        return if (updated.isCompleted) {
+            completeTaskByIdDetailed(taskId)
         } else {
-            null
+            val task = taskDao.getTaskById(taskId)
+            if (task != null && task.ownerId == ownerId && task.status == TaskStatus.DONE.name) {
+                val reactivated = reopenTaskById(task)
+                TaskCompletionOutcome(
+                    completedTask = task.copy(status = TaskStatus.TODO.name),
+                    createdReminders = reactivated
+                )
+            } else {
+                null
+            }
         }
     }
 
@@ -231,17 +308,21 @@ class ZehnYarRepository(
         val now = System.currentTimeMillis()
         val tz = task.scheduledTimeZoneId.ifBlank { prefsRepo.getSnapshot().timeZoneId }
         val toSave = task.copy(
+            ownerId = ownerId,
+            syncId = task.syncId.ifBlank { "t_${UUID.randomUUID()}" },
+            syncState = SyncState.PENDING_UPSERT.name,
+            isDeleted = false,
+            deletedAtUtc = null,
             scheduledTimeZoneId = if (task.scheduledAtUtc != null) tz else task.scheduledTimeZoneId,
             createdAtUtc = now,
             updatedAtUtc = now
         )
         val id = taskDao.insertTask(toSave)
-        val saved = toSave.copy(id = id)
-        firestoreSync?.createTask(saved)
 
         val dateKey = JalaliCalendar.fromUtcMillis(now, tz).toKey()
         trackingDao.insertActivity(
             ActivityLogEntity(
+                ownerId = ownerId,
                 actionType = "TASK_CREATED",
                 title = task.title,
                 entityId = id,
@@ -249,132 +330,184 @@ class ZehnYarRepository(
                 timestampUtc = now
             )
         )
+        triggerBackgroundCloudSync()
         return id
     }
 
     suspend fun updateTask(task: TaskEntity) {
         val tz = prefsRepo.getSnapshot().timeZoneId
         val updated = task.copy(
+            ownerId = ownerId,
+            syncId = task.syncId.ifBlank { "t_${UUID.randomUUID()}" },
+            syncState = SyncState.PENDING_UPSERT.name,
+            isDeleted = false,
             scheduledTimeZoneId = if (task.scheduledAtUtc != null) {
                 task.scheduledTimeZoneId.ifBlank { tz }
-            } else "",
+            } else {
+                ""
+            },
             updatedAtUtc = System.currentTimeMillis()
         )
         taskDao.updateTask(updated)
-        firestoreSync?.updateTask(updated)
+        triggerBackgroundCloudSync()
     }
 
     suspend fun completeTaskById(taskId: Long): TaskEntity? =
         completeTaskByIdDetailed(taskId)?.completedTask
 
-    suspend fun completeTaskByIdDetailed(taskId: Long): TaskCompletionOutcome? {
-        val existing = taskDao.getTaskById(taskId) ?: return null
-        val now = System.currentTimeMillis()
-        val updated = existing.copy(
-            status = TaskStatus.DONE.name,
-            completedAtUtc = now,
-            updatedAtUtc = now
-        )
-        taskDao.updateTask(updated)
-        firestoreSync?.updateTask(updated)
+    suspend fun completeTaskByIdDetailed(taskId: Long): TaskCompletionOutcome? = completionMutex.withLock {
+        val prefs = prefsRepo.getSnapshot()
+        val outcome = db.withTransaction {
+            val existing = taskDao.getTaskById(taskId) ?: return@withTransaction null
+            if (existing.ownerId != ownerId) return@withTransaction null
+            if (existing.status == TaskStatus.DONE.name) return@withTransaction null
 
-        val tz = existing.scheduledTimeZoneId.ifBlank { prefsRepo.getSnapshot().timeZoneId }
-        val dateKey = JalaliCalendar.fromUtcMillis(now, tz).toKey()
-        trackingDao.insertActivity(
-            ActivityLogEntity(
-                actionType = "TASK_COMPLETED",
-                title = existing.title,
-                entityId = existing.id,
-                durationMinutes = existing.estimatedMinutes ?: 15,
-                jalaliDateKey = dateKey,
-                timestampUtc = now
-            )
-        )
+            val now = System.currentTimeMillis()
+            val tz = existing.scheduledTimeZoneId.ifBlank { prefs.timeZoneId }
+            val dateKey = JalaliCalendar.fromUtcMillis(now, tz).toKey()
 
-        // Cancel & deactivate any active reminders belonging to the completed task
-        val existingReminders = reminderDao.getRemindersForTask(taskId)
-        val canceledReminderIds = mutableListOf<Long>()
-        for (rem in existingReminders) {
-            if (rem.isActive) {
-                reminderDao.updateReminder(rem.copy(isActive = false, isFired = true))
-                canceledReminderIds.add(rem.id)
+            val existingReminders = reminderDao.getRemindersForTask(taskId)
+            val canceledReminderIds = mutableListOf<Long>()
+            for (rem in existingReminders) {
+                if (rem.isActive) {
+                    reminderDao.updateReminder(rem.copy(isActive = false, isFired = true))
+                    canceledReminderIds.add(rem.id)
+                }
             }
-        }
 
-        val rule = runCatching { RecurrenceRule.valueOf(existing.recurrenceRule) }
-            .getOrDefault(RecurrenceRule.NONE)
-        var nextSavedTask: TaskEntity? = null
-        val createdReminders = mutableListOf<ReminderEntity>()
+            val rule = runCatching { RecurrenceRule.valueOf(existing.recurrenceRule) }
+                .getOrDefault(RecurrenceRule.NONE)
+            var nextSavedTask: TaskEntity? = null
+            val createdReminders = mutableListOf<ReminderEntity>()
+            var generatedNextId: Long? = existing.generatedNextTaskId
 
-        if (rule != RecurrenceRule.NONE) {
-            val baseTime = existing.scheduledAtUtc ?: now
-            val safeInterval = existing.recurrenceInterval.coerceAtLeast(1)
-            val nextSchedule = JalaliCalendar.addRecurrenceUtc(
-                baseUtcMillis = baseTime,
-                ruleName = rule.name,
-                interval = safeInterval,
-                timeZoneId = tz
-            )
-            val nextEntity = existing.copy(
-                id = 0,
-                status = TaskStatus.TODO.name,
-                scheduledAtUtc = nextSchedule,
-                scheduledTimeZoneId = tz,
-                completedAtUtc = null,
-                createdAtUtc = now,
-                updatedAtUtc = now
-            )
-            val nextId = taskDao.insertTask(nextEntity)
-            val savedNext = nextEntity.copy(id = nextId)
-            nextSavedTask = savedNext
-            firestoreSync?.createTask(savedNext)
-
-            // Carry forward task reminders to the next recurring occurrence
-            for (templateRem in existingReminders) {
-                val nextTrigger = if (templateRem.offsetMinutesBeforeTask != null && templateRem.offsetMinutesBeforeTask >= 0) {
-                    nextSchedule - templateRem.offsetMinutesBeforeTask * 60_000L
-                } else {
-                    JalaliCalendar.addRecurrenceUtc(
-                        baseUtcMillis = templateRem.triggerAtUtc,
+            if (rule != RecurrenceRule.NONE && existing.generatedNextTaskId == null) {
+                val baseTime = existing.scheduledAtUtc ?: now
+                val safeInterval = existing.recurrenceInterval.coerceAtLeast(1)
+                var nextSchedule = JalaliCalendar.addRecurrenceUtc(
+                    baseUtcMillis = baseTime,
+                    ruleName = rule.name,
+                    interval = safeInterval,
+                    timeZoneId = tz
+                )
+                var guard = 0
+                while (nextSchedule <= now + 5_000L && guard < 500) {
+                    nextSchedule = JalaliCalendar.addRecurrenceUtc(
+                        baseUtcMillis = nextSchedule,
                         ruleName = rule.name,
                         interval = safeInterval,
-                        timeZoneId = templateRem.scheduledTimeZoneId.ifBlank { tz }
+                        timeZoneId = tz
                     )
+                    guard++
                 }
-                val nextRem = templateRem.copy(
-                    id = 0,
-                    taskId = nextId,
-                    triggerAtUtc = nextTrigger,
-                    repeatRule = rule.name,
-                    repeatInterval = safeInterval,
-                    scheduledTimeZoneId = tz,
-                    snoozeCount = 0,
-                    isActive = true,
-                    isFired = false,
-                    createdAtUtc = now
-                )
-                val newRemId = reminderDao.insertReminder(nextRem)
-                createdReminders.add(nextRem.copy(id = newRemId))
-            }
-        }
 
-        return TaskCompletionOutcome(
-            completedTask = updated,
-            nextRecurringTask = nextSavedTask,
-            canceledReminderIds = canceledReminderIds,
-            createdReminders = createdReminders
-        )
+                val nextEntity = existing.copy(
+                    id = 0,
+                    ownerId = ownerId,
+                    syncId = "t_${UUID.randomUUID()}",
+                    syncState = SyncState.PENDING_UPSERT.name,
+                    isDeleted = false,
+                    deletedAtUtc = null,
+                    generatedNextTaskId = null,
+                    status = TaskStatus.TODO.name,
+                    scheduledAtUtc = nextSchedule,
+                    scheduledTimeZoneId = tz,
+                    completedAtUtc = null,
+                    createdAtUtc = now,
+                    updatedAtUtc = now
+                )
+                val nextId = taskDao.insertTask(nextEntity)
+                generatedNextId = nextId
+                nextSavedTask = nextEntity.copy(id = nextId)
+
+                for (templateRem in existingReminders) {
+                    val remTz = templateRem.scheduledTimeZoneId.ifBlank { tz }
+                    val nextTrigger = if (templateRem.isLinkedToTaskSchedule()) {
+                        val offsetMs = (templateRem.offsetMinutesBeforeTask ?: 0).coerceAtLeast(0) * 60_000L
+                        nextSchedule - offsetMs
+                    } else {
+                        var candidate = templateRem.effectiveBaseTriggerAtUtc()
+                        var rGuard = 0
+                        while (candidate <= now + 5_000L && rGuard < 500) {
+                            candidate = JalaliCalendar.addRecurrenceUtc(
+                                baseUtcMillis = candidate,
+                                ruleName = rule.name,
+                                interval = safeInterval,
+                                timeZoneId = remTz
+                            )
+                            rGuard++
+                        }
+                        candidate
+                    }
+                    val nextRem = templateRem.copy(
+                        id = 0,
+                        ownerId = ownerId,
+                        taskId = nextId,
+                        triggerAtUtc = nextTrigger,
+                        baseTriggerAtUtc = nextTrigger,
+                        scheduleLinkType = if (templateRem.isLinkedToTaskSchedule()) {
+                            ReminderLinkType.RELATIVE_TO_TASK.name
+                        } else {
+                            ReminderLinkType.INDEPENDENT.name
+                        },
+                        repeatRule = rule.name,
+                        repeatInterval = safeInterval,
+                        scheduledTimeZoneId = tz,
+                        snoozeCount = 0,
+                        isActive = true,
+                        isFired = false,
+                        createdAtUtc = now
+                    )
+                    val newRemId = reminderDao.insertReminder(nextRem)
+                    createdReminders.add(nextRem.copy(id = newRemId))
+                }
+            }
+
+            val updatedCompleted = existing.copy(
+                status = TaskStatus.DONE.name,
+                completedAtUtc = now,
+                updatedAtUtc = now,
+                generatedNextTaskId = generatedNextId,
+                syncState = SyncState.PENDING_UPSERT.name
+            )
+            taskDao.updateTask(updatedCompleted)
+
+            trackingDao.insertActivity(
+                ActivityLogEntity(
+                    ownerId = ownerId,
+                    actionType = "TASK_COMPLETED",
+                    title = existing.title,
+                    entityId = existing.id,
+                    durationMinutes = existing.estimatedMinutes ?: 15,
+                    jalaliDateKey = dateKey,
+                    timestampUtc = now
+                )
+            )
+
+            TaskCompletionOutcome(
+                completedTask = updatedCompleted,
+                nextRecurringTask = nextSavedTask,
+                canceledReminderIds = canceledReminderIds,
+                createdReminders = createdReminders
+            )
+        }
+        if (outcome != null) {
+            triggerBackgroundCloudSync()
+        }
+        outcome
     }
 
     suspend fun reopenTaskById(task: TaskEntity): List<ReminderEntity> {
         val now = System.currentTimeMillis()
         val reopened = task.copy(
+            ownerId = ownerId,
             status = TaskStatus.TODO.name,
             completedAtUtc = null,
-            updatedAtUtc = now
+            updatedAtUtc = now,
+            syncState = SyncState.PENDING_UPSERT.name
         )
         taskDao.updateTask(reopened)
-        firestoreSync?.updateTask(reopened)
+        triggerBackgroundCloudSync()
 
         val reactivated = mutableListOf<ReminderEntity>()
         val rems = reminderDao.getRemindersForTask(task.id)
@@ -397,11 +530,27 @@ class ZehnYarRepository(
     }
 
     suspend fun deleteTaskById(taskId: Long) {
+        val now = System.currentTimeMillis()
         db.withTransaction {
+            val existing = taskDao.getTaskByIdIncludingDeleted(taskId)
             reminderDao.deleteRemindersForTask(taskId)
-            taskDao.deleteTaskById(taskId)
+            memoryDao.deleteBySourceAndEntity(ownerId, "TASK", taskId)
+            if (existing != null) {
+                if (firestoreSync != null && ownerId.isNotBlank()) {
+                    taskDao.updateTask(
+                        existing.copy(
+                            isDeleted = true,
+                            deletedAtUtc = now,
+                            updatedAtUtc = now,
+                            syncState = SyncState.PENDING_DELETE.name
+                        )
+                    )
+                } else {
+                    taskDao.deleteTaskById(taskId)
+                }
+            }
         }
-        firestoreSync?.deleteTask(taskId)
+        triggerBackgroundCloudSync()
     }
 
     /**
@@ -413,7 +562,9 @@ class ZehnYarRepository(
         newZoneId: String,
         fallbackOldZoneId: String = ""
     ): List<ReminderEntity> {
-        val activeTasks = taskDao.getActiveTasksOnce()
+        val now = System.currentTimeMillis()
+        var mutatedTask = false
+        val activeTasks = taskDao.getActiveTasksOnce(ownerId)
         for (task in activeTasks) {
             if (task.scheduledAtUtc == null) continue
             val effectiveOldZone = task.scheduledTimeZoneId.ifBlank { fallbackOldZoneId }
@@ -424,9 +575,11 @@ class ZehnYarRepository(
                     taskDao.updateTask(
                         task.copy(
                             scheduledTimeZoneId = newZoneId,
-                            updatedAtUtc = System.currentTimeMillis()
+                            updatedAtUtc = now,
+                            syncState = SyncState.PENDING_UPSERT.name
                         )
                     )
+                    mutatedTask = true
                 }
             } else if (effectiveOldZone.isNotBlank() && effectiveOldZone != newZoneId) {
                 val remapped = JalaliCalendar.remapWallClockTime(task.scheduledAtUtc, effectiveOldZone, newZoneId)
@@ -434,20 +587,25 @@ class ZehnYarRepository(
                     task.copy(
                         scheduledAtUtc = remapped,
                         scheduledTimeZoneId = newZoneId,
-                        updatedAtUtc = System.currentTimeMillis()
+                        updatedAtUtc = now,
+                        syncState = SyncState.PENDING_UPSERT.name
                     )
                 )
+                mutatedTask = true
             } else if (task.scheduledTimeZoneId.isBlank()) {
                 taskDao.updateTask(
                     task.copy(
                         scheduledTimeZoneId = newZoneId,
-                        updatedAtUtc = System.currentTimeMillis()
+                        updatedAtUtc = now,
+                        syncState = SyncState.PENDING_UPSERT.name
                     )
                 )
+                mutatedTask = true
             }
         }
+        if (mutatedTask) triggerBackgroundCloudSync()
 
-        val activeReminders = reminderDao.getPendingActiveReminders()
+        val activeReminders = reminderDao.getPendingActiveReminders(ownerId)
         val updatedReminders = mutableListOf<ReminderEntity>()
         for (rem in activeReminders) {
             val linkedTask = rem.taskId?.let { taskDao.getTaskById(it) }
@@ -469,8 +627,10 @@ class ZehnYarRepository(
                 }
                 effectiveOldZone.isNotBlank() && effectiveOldZone != newZoneId -> {
                     val remapped = JalaliCalendar.remapWallClockTime(rem.triggerAtUtc, effectiveOldZone, newZoneId)
+                    val remappedBase = JalaliCalendar.remapWallClockTime(rem.effectiveBaseTriggerAtUtc(), effectiveOldZone, newZoneId)
                     val updated = rem.copy(
                         triggerAtUtc = remapped,
+                        baseTriggerAtUtc = remappedBase,
                         scheduledTimeZoneId = newZoneId
                     )
                     reminderDao.updateReminder(updated)
@@ -487,16 +647,19 @@ class ZehnYarRepository(
         return updatedReminders
     }
 
-    suspend fun getActiveTasksOnce(): List<TaskEntity> = taskDao.getActiveTasksOnce()
-    suspend fun getTaskById(id: Long): TaskEntity? = taskDao.getTaskById(id)
-    suspend fun searchTasks(query: String): List<TaskEntity> = taskDao.searchTasks(query)
+    suspend fun getAllTasksOnce(): List<TaskEntity> = taskDao.getAllTasksOnce(ownerId)
+    suspend fun getActiveTasksOnce(): List<TaskEntity> = taskDao.getActiveTasksOnce(ownerId)
+    suspend fun getTaskById(id: Long): TaskEntity? =
+        taskDao.getTaskById(id)?.takeIf { it.ownerId == ownerId }
+    suspend fun searchTasks(query: String): List<TaskEntity> = taskDao.searchTasks(ownerId, query)
     suspend fun getOverdueTasks(nowUtc: Long = System.currentTimeMillis()): List<TaskEntity> =
-        taskDao.getOverdueTasks(nowUtc)
+        taskDao.getOverdueTasks(ownerId, nowUtc)
 
     suspend fun addSubStep(taskId: Long, title: String): Long {
         val current = taskDao.getSubStepsOnce(taskId)
         return taskDao.insertSubStep(
             SubStepEntity(
+                ownerId = ownerId,
                 taskId = taskId,
                 title = title.trim(),
                 orderIndex = current.size
@@ -505,7 +668,7 @@ class ZehnYarRepository(
     }
 
     suspend fun toggleSubStep(step: SubStepEntity) {
-        taskDao.updateSubStep(step.copy(isDone = !step.isDone))
+        taskDao.updateSubStep(step.copy(ownerId = ownerId, isDone = !step.isDone))
     }
 
     suspend fun deleteSubStep(stepId: Long) {
@@ -514,41 +677,144 @@ class ZehnYarRepository(
 
     suspend fun createNote(note: NoteEntity): Long {
         val now = System.currentTimeMillis()
-        val id = noteDao.insertNote(note.copy(createdAtUtc = now, updatedAtUtc = now))
-        firestoreSync?.createNote(note.copy(id = id, createdAtUtc = now, updatedAtUtc = now))
+        val id = noteDao.insertNote(
+            note.copy(
+                ownerId = ownerId,
+                syncId = note.syncId.ifBlank { "n_${UUID.randomUUID()}" },
+                syncState = SyncState.PENDING_UPSERT.name,
+                isDeleted = false,
+                deletedAtUtc = null,
+                createdAtUtc = now,
+                updatedAtUtc = now
+            )
+        )
+        triggerBackgroundCloudSync()
         return id
     }
 
     suspend fun updateNote(note: NoteEntity) {
-        val updated = note.copy(updatedAtUtc = System.currentTimeMillis())
+        val now = System.currentTimeMillis()
+        val previous = noteDao.getNoteById(note.id)
+        val contentOrTitleChanged = previous != null &&
+            (previous.title.trim() != note.title.trim() || previous.content.trim() != note.content.trim())
+        val resolvedSummary = if (contentOrTitleChanged && note.summary == previous?.summary) {
+            ""
+        } else {
+            note.summary
+        }
+        val updated = note.copy(
+            ownerId = ownerId,
+            syncId = note.syncId.ifBlank { "n_${UUID.randomUUID()}" },
+            syncState = SyncState.PENDING_UPSERT.name,
+            isDeleted = false,
+            summary = resolvedSummary,
+            updatedAtUtc = now
+        )
         noteDao.updateNote(updated)
-        firestoreSync?.updateNote(updated)
+        if (contentOrTitleChanged) {
+            val linkedFact = memoryDao.findBySourceAndEntity(ownerId, "NOTE", note.id)
+            if (linkedFact != null) {
+                memoryDao.updateFact(
+                    linkedFact.copy(
+                        factKey = note.title.trim(),
+                        content = note.content.trim().take(200),
+                        lastAccessedUtc = now
+                    )
+                )
+            }
+        }
+        triggerBackgroundCloudSync()
+    }
+
+    suspend fun updateNoteSummaryOnly(
+        noteId: Long,
+        expectedUpdatedAtUtc: Long,
+        summary: String
+    ): Boolean {
+        val cleanSummary = summary.trim()
+        if (cleanSummary.isBlank()) return false
+        val rows = noteDao.updateSummaryIfUnchanged(
+            id = noteId,
+            ownerId = ownerId,
+            summary = cleanSummary,
+            expectedUpdatedAt = expectedUpdatedAtUtc,
+            newUpdatedAt = System.currentTimeMillis()
+        )
+        if (rows > 0) {
+            triggerBackgroundCloudSync()
+            return true
+        }
+        return false
     }
 
     suspend fun deleteNoteById(id: Long) {
-        noteDao.deleteNoteById(id)
-        firestoreSync?.deleteNote(id)
+        val now = System.currentTimeMillis()
+        db.withTransaction {
+            val existing = noteDao.getNoteById(id)
+            memoryDao.deleteBySourceAndEntity(ownerId, "NOTE", id)
+            if (existing != null) {
+                if (firestoreSync != null && ownerId.isNotBlank()) {
+                    noteDao.updateNote(
+                        existing.copy(
+                            isDeleted = true,
+                            deletedAtUtc = now,
+                            updatedAtUtc = now,
+                            syncState = SyncState.PENDING_DELETE.name
+                        )
+                    )
+                } else {
+                    noteDao.deleteNoteById(id)
+                }
+            }
+        }
+        triggerBackgroundCloudSync()
     }
 
-    suspend fun searchNotes(query: String): List<NoteEntity> = noteDao.searchNotes(query)
-    suspend fun getNoteById(id: Long): NoteEntity? = noteDao.getNoteById(id)
+    suspend fun searchNotes(query: String): List<NoteEntity> = noteDao.searchNotes(ownerId, query)
+    suspend fun getNoteById(id: Long): NoteEntity? =
+        noteDao.getNoteById(id)?.takeIf { it.ownerId == ownerId }
 
     suspend fun createReminder(reminder: ReminderEntity): Long {
         val tz = reminder.scheduledTimeZoneId.ifBlank { prefsRepo.getSnapshot().timeZoneId }
-        return reminderDao.insertReminder(reminder.copy(scheduledTimeZoneId = tz))
+        val resolvedBase = if (reminder.baseTriggerAtUtc > 0L) reminder.baseTriggerAtUtc else reminder.triggerAtUtc
+        val resolvedLinkType = reminder.scheduleLinkType.ifBlank {
+            if (reminder.taskId != null && reminder.offsetMinutesBeforeTask != null) {
+                ReminderLinkType.RELATIVE_TO_TASK.name
+            } else {
+                ReminderLinkType.INDEPENDENT.name
+            }
+        }
+        return reminderDao.insertReminder(
+            reminder.copy(
+                ownerId = ownerId,
+                baseTriggerAtUtc = resolvedBase,
+                scheduleLinkType = resolvedLinkType,
+                scheduledTimeZoneId = tz
+            )
+        )
     }
 
-    suspend fun updateReminder(reminder: ReminderEntity) =
-        reminderDao.updateReminder(reminder)
+    suspend fun updateReminder(reminder: ReminderEntity) {
+        val resolvedBase = if (reminder.baseTriggerAtUtc > 0L) reminder.baseTriggerAtUtc else reminder.triggerAtUtc
+        reminderDao.updateReminder(
+            reminder.copy(
+                ownerId = ownerId,
+                baseTriggerAtUtc = resolvedBase
+            )
+        )
+    }
 
     suspend fun getPendingReminders(): List<ReminderEntity> =
-        reminderDao.getPendingActiveReminders()
+        reminderDao.getPendingActiveReminders(ownerId)
+
+    suspend fun getActiveRemindersForOtherOwners(): List<ReminderEntity> =
+        reminderDao.getActiveRemindersForOtherOwners(ownerId)
 
     suspend fun getRemindersForTask(taskId: Long): List<ReminderEntity> =
-        reminderDao.getRemindersForTask(taskId)
+        reminderDao.getRemindersForTask(taskId).filter { it.ownerId == ownerId }
 
     suspend fun getReminderById(id: Long): ReminderEntity? =
-        reminderDao.getReminderById(id)
+        reminderDao.getReminderById(id)?.takeIf { it.ownerId == ownerId }
 
     suspend fun deleteReminderById(id: Long) =
         reminderDao.deleteReminderById(id)
@@ -562,34 +828,61 @@ class ZehnYarRepository(
         sourceType: String = "CONVERSATION",
         linkedEntityId: Long? = null
     ): Long {
+        val cleanKey = key.trim()
+        val cleanContent = content.trim()
+        if (cleanKey.isBlank() || cleanContent.isBlank()) return 0L
         val now = System.currentTimeMillis()
-        return memoryDao.insertFact(
-            MemoryFactEntity(
-                factKey = key.trim(),
-                content = content.trim(),
-                sourceType = sourceType,
-                linkedEntityId = linkedEntityId,
-                createdAtUtc = now,
-                lastAccessedUtc = now
+        val existing = if (linkedEntityId != null) {
+            memoryDao.findBySourceAndEntity(ownerId, sourceType, linkedEntityId)
+        } else {
+            memoryDao.findByKeyAndSource(ownerId, cleanKey, sourceType)
+        }
+        return if (existing != null) {
+            memoryDao.updateFact(
+                existing.copy(
+                    factKey = cleanKey,
+                    content = cleanContent,
+                    lastAccessedUtc = now
+                )
             )
-        )
+            existing.id
+        } else {
+            memoryDao.insertFact(
+                MemoryFactEntity(
+                    ownerId = ownerId,
+                    factKey = cleanKey,
+                    content = cleanContent,
+                    sourceType = sourceType,
+                    linkedEntityId = linkedEntityId,
+                    createdAtUtc = now,
+                    lastAccessedUtc = now
+                )
+            )
+        }
     }
 
     suspend fun searchMemoryFacts(query: String): List<MemoryFactEntity> =
-        memoryDao.searchFacts(query)
+        memoryDao.searchFacts(ownerId, query)
 
     suspend fun getTopMemoryFacts(): List<MemoryFactEntity> =
-        memoryDao.getTopFactsOnce()
+        memoryDao.getTopFactsOnce(ownerId)
 
-    suspend fun deleteMemoryFact(id: Long) = memoryDao.deleteFactById(id)
+    suspend fun deleteMemoryFact(id: Long) = memoryDao.deleteFactById(id, ownerId)
 
     suspend fun addChatMessage(message: ChatMessageEntity): Long =
-        chatDao.insertMessage(message)
+        chatDao.insertMessage(message.copy(ownerId = ownerId))
 
     suspend fun getRecentChatMessages(limit: Int = 10): List<ChatMessageEntity> =
-        chatDao.getRecentMessagesDesc(limit).reversed()
+        chatDao.getRecentMessagesDesc(ownerId, limit).reversed()
 
-    suspend fun clearChatHistory() = chatDao.clearHistory()
+    suspend fun clearChatHistory(clearConversationMemories: Boolean = true) {
+        db.withTransaction {
+            chatDao.clearHistory(ownerId)
+            if (clearConversationMemories) {
+                memoryDao.deleteBySourceType(ownerId, "CONVERSATION")
+            }
+        }
+    }
 
     suspend fun logFocusMinutes(title: String, minutes: Int) {
         val now = System.currentTimeMillis()
@@ -597,6 +890,7 @@ class ZehnYarRepository(
         val dateKey = JalaliCalendar.fromUtcMillis(now, tz).toKey()
         trackingDao.insertActivity(
             ActivityLogEntity(
+                ownerId = ownerId,
                 actionType = "FOCUS_MINUTES",
                 title = title,
                 durationMinutes = minutes,
@@ -607,21 +901,100 @@ class ZehnYarRepository(
     }
 
     suspend fun logAiUsage(log: AiUsageLogEntity) {
-        trackingDao.insertAiUsage(log)
+        trackingDao.insertAiUsage(log.copy(ownerId = ownerId))
     }
 
-    suspend fun applyCloudTasksSnapshot(records: List<FirestoreTaskRecord>) {
-        val remoteIds = mutableSetOf<Long>()
+    fun triggerBackgroundCloudSync() {
+        if (firestoreSync == null || ownerId.isBlank()) return
+        appContext?.let { CloudSyncWorker.enqueue(it) }
+        syncScope.launch {
+            flushPendingCloudSync()
+        }
+    }
+
+    suspend fun flushPendingCloudSync(): Boolean = syncMutex.withLock {
+        flushPendingCloudSyncLocked()
+    }
+
+    private suspend fun flushPendingCloudSyncLocked(): Boolean {
+        val remote = firestoreSync ?: return true
+        if (ownerId.isBlank()) return true
+        var allSucceeded = true
+
+        val pendingTasks = taskDao.getPendingSyncTasks(ownerId)
+        for (task in pendingTasks) {
+            if (task.isDeleted || task.syncState == SyncState.PENDING_DELETE.name) {
+                val res = remote.deleteTask(task.syncId)
+                if (task.syncId.startsWith("legacy-task-")) {
+                    remote.deleteTask("task_${task.id}")
+                }
+                if (res.isSuccess) {
+                    db.withTransaction {
+                        reminderDao.deleteRemindersForTask(task.id)
+                        taskDao.deleteTaskById(task.id)
+                    }
+                } else {
+                    allSucceeded = false
+                }
+            } else {
+                val res = remote.updateTask(task)
+                if (res.isSuccess) {
+                    taskDao.updateSyncState(task.id, SyncState.SYNCED.name)
+                } else {
+                    allSucceeded = false
+                }
+            }
+        }
+
+        val pendingNotes = noteDao.getPendingSyncNotes(ownerId)
+        for (note in pendingNotes) {
+            if (note.isDeleted || note.syncState == SyncState.PENDING_DELETE.name) {
+                val res = remote.deleteNote(note.syncId)
+                if (note.syncId.startsWith("legacy-note-")) {
+                    remote.deleteNote("note_${note.id}")
+                }
+                if (res.isSuccess) {
+                    noteDao.deleteNoteById(note.id)
+                } else {
+                    allSucceeded = false
+                }
+            } else {
+                val res = remote.updateNote(note)
+                if (res.isSuccess) {
+                    noteDao.updateSyncState(note.id, SyncState.SYNCED.name)
+                } else {
+                    allSucceeded = false
+                }
+            }
+        }
+
+        return allSucceeded
+    }
+
+    suspend fun applyCloudTasksSnapshot(records: List<FirestoreTaskRecord>): List<Long> = syncMutex.withLock {
+        val canceledReminderIds = mutableListOf<Long>()
+        val remoteIds = records.map { it.id }.toSet()
+
         for (record in records) {
-            val localId = FirestoreSyncRepository.parseLocalIdFromDocId(record.id, "task_") ?: continue
-            remoteIds.add(localId)
-            val existing = taskDao.getTaskById(localId)
+            if (record.id.isBlank()) continue
+            val existingBySyncId = taskDao.getTaskBySyncIdIncludingDeleted(ownerId, record.id)
+            val legacyCandidate = if (existingBySyncId == null && record.id.startsWith("task_")) {
+                FirestoreSyncRepository.parseLocalIdFromDocId(record.id, "task_")
+                    ?.let { taskDao.getTaskByIdIncludingDeleted(it) }
+                    ?.takeIf { it.ownerId == ownerId }
+            } else null
+            val existing = existingBySyncId ?: legacyCandidate
+
             val remoteUpdated = record.updatedAt?.toDate()?.time ?: System.currentTimeMillis()
             val remoteCreated = record.createdAt?.toDate()?.time ?: remoteUpdated
+
             if (existing == null) {
                 taskDao.insertTask(
                     TaskEntity(
-                        id = localId,
+                        ownerId = ownerId,
+                        syncId = record.id,
+                        syncState = SyncState.SYNCED.name,
+                        isDeleted = false,
                         title = record.title,
                         description = record.description,
                         listType = record.listType,
@@ -639,9 +1012,17 @@ class ZehnYarRepository(
                         updatedAtUtc = remoteUpdated
                     )
                 )
-            } else if (remoteUpdated > existing.updatedAtUtc + 2_000L) {
+            } else if (existing.isDeleted || existing.syncState == SyncState.PENDING_DELETE.name) {
+                // Keep tombstone so offline local deletion is never resurrected
+                continue
+            } else if (
+                remoteUpdated > existing.updatedAtUtc + 2_000L ||
+                (existing.syncState == SyncState.SYNCED.name && existing.syncId != record.id)
+            ) {
                 taskDao.updateTask(
                     existing.copy(
+                        syncId = record.id,
+                        syncState = SyncState.SYNCED.name,
                         title = record.title,
                         description = record.description,
                         listType = record.listType,
@@ -660,28 +1041,53 @@ class ZehnYarRepository(
                 )
             }
         }
-        if (firestoreSync != null) {
-            val localTasks = taskDao.getActiveTasksOnce()
-            for (local in localTasks) {
-                if (local.id !in remoteIds) {
-                    firestoreSync.createTask(local)
+
+        // Propagate remote deletions without resurrecting remotely-deleted items
+        val localAll = taskDao.getAllTasksIncludingDeletedOnce(ownerId)
+        for (local in localAll) {
+            if (!local.isDeleted && local.syncState == SyncState.SYNCED.name) {
+                val presentRemotely = local.syncId in remoteIds ||
+                    (local.syncId.startsWith("legacy-task-") && "task_${local.id}" in remoteIds)
+                if (!presentRemotely) {
+                    val rems = reminderDao.getRemindersForTask(local.id)
+                    rems.forEach { canceledReminderIds.add(it.id) }
+                    db.withTransaction {
+                        reminderDao.deleteRemindersForTask(local.id)
+                        taskDao.deleteTaskById(local.id)
+                    }
                 }
             }
         }
+
+        if (firestoreSync != null) {
+            flushPendingCloudSyncLocked()
+        }
+        canceledReminderIds
     }
 
-    suspend fun applyCloudNotesSnapshot(records: List<FirestoreNoteRecord>) {
-        val remoteIds = mutableSetOf<Long>()
+    suspend fun applyCloudNotesSnapshot(records: List<FirestoreNoteRecord>) = syncMutex.withLock {
+        val remoteIds = records.map { it.id }.toSet()
+
         for (record in records) {
-            val localId = FirestoreSyncRepository.parseLocalIdFromDocId(record.id, "note_") ?: continue
-            remoteIds.add(localId)
-            val existing = noteDao.getNoteById(localId)
+            if (record.id.isBlank()) continue
+            val existingBySyncId = noteDao.getNoteBySyncIdIncludingDeleted(ownerId, record.id)
+            val legacyCandidate = if (existingBySyncId == null && record.id.startsWith("note_")) {
+                FirestoreSyncRepository.parseLocalIdFromDocId(record.id, "note_")
+                    ?.let { noteDao.getNoteById(it) }
+                    ?.takeIf { it.ownerId == ownerId }
+            } else null
+            val existing = existingBySyncId ?: legacyCandidate
+
             val remoteUpdated = record.updatedAt?.toDate()?.time ?: System.currentTimeMillis()
             val remoteCreated = record.createdAt?.toDate()?.time ?: remoteUpdated
+
             if (existing == null) {
                 noteDao.insertNote(
                     NoteEntity(
-                        id = localId,
+                        ownerId = ownerId,
+                        syncId = record.id,
+                        syncState = SyncState.SYNCED.name,
+                        isDeleted = false,
                         title = record.title,
                         content = record.content,
                         category = record.category,
@@ -690,9 +1096,16 @@ class ZehnYarRepository(
                         updatedAtUtc = remoteUpdated
                     )
                 )
-            } else if (remoteUpdated > existing.updatedAtUtc + 2_000L) {
+            } else if (existing.isDeleted || existing.syncState == SyncState.PENDING_DELETE.name) {
+                continue
+            } else if (
+                remoteUpdated > existing.updatedAtUtc + 2_000L ||
+                (existing.syncState == SyncState.SYNCED.name && existing.syncId != record.id)
+            ) {
                 noteDao.updateNote(
                     existing.copy(
+                        syncId = record.id,
+                        syncState = SyncState.SYNCED.name,
                         title = record.title,
                         content = record.content,
                         category = record.category,
@@ -702,20 +1115,67 @@ class ZehnYarRepository(
                 )
             }
         }
-        if (firestoreSync != null) {
-            val localNotes = noteDao.searchNotes("")
-            for (local in localNotes) {
-                if (local.id !in remoteIds) {
-                    firestoreSync.createNote(local)
+
+        val localAll = noteDao.getAllNotesIncludingDeletedOnce(ownerId)
+        for (local in localAll) {
+            if (!local.isDeleted && local.syncState == SyncState.SYNCED.name) {
+                val presentRemotely = local.syncId in remoteIds ||
+                    (local.syncId.startsWith("legacy-note-") && "note_${local.id}" in remoteIds)
+                if (!presentRemotely) {
+                    db.withTransaction {
+                        memoryDao.deleteBySourceAndEntity(ownerId, "NOTE", local.id)
+                        noteDao.deleteNoteById(local.id)
+                    }
                 }
             }
         }
+
+        if (firestoreSync != null) {
+            flushPendingCloudSyncLocked()
+        }
+    }
+
+    suspend fun hasGuestDataToImport(): Boolean {
+        if (ownerId.isBlank()) return false
+        return taskDao.countGuestTasks() > 0 || noteDao.countGuestNotes() > 0
+    }
+
+    suspend fun importGuestDataToCurrentUser(): Int {
+        if (ownerId.isBlank()) return 0
+        var importedCount = 0
+        db.withTransaction {
+            importedCount = taskDao.countGuestTasks() + noteDao.countGuestNotes()
+            if (importedCount == 0) return@withTransaction
+
+            val existingKeys = customListDao.getAllListsOnce(ownerId).map { it.listKey }.toSet()
+            customListDao.getAllListsOnce("").forEach { guestList ->
+                if (!guestList.isDefault && guestList.listKey !in existingKeys) {
+                    customListDao.updateList(guestList.copy(ownerId = ownerId))
+                }
+            }
+            val existingCatNames = categoryDao.getAllCategoriesOnce(ownerId).map { it.name.lowercase() }.toSet()
+            categoryDao.getAllCategoriesOnce("").forEach { guestCat ->
+                if (guestCat.name.lowercase() !in existingCatNames) {
+                    categoryDao.updateCategory(guestCat.copy(ownerId = ownerId))
+                }
+            }
+            taskDao.reassignGuestTasksToOwner(ownerId)
+            taskDao.reassignGuestSubStepsToOwner(ownerId)
+            noteDao.reassignGuestNotesToOwner(ownerId)
+            reminderDao.reassignGuestRemindersToOwner(ownerId)
+            memoryDao.reassignGuestFactsToOwner(ownerId)
+            trackingDao.reassignGuestActivityToOwner(ownerId)
+        }
+        if (importedCount > 0) {
+            triggerBackgroundCloudSync()
+        }
+        return importedCount
     }
 
     suspend fun clearAllUserData() {
-        chatDao.clearHistory()
-        memoryDao.clearAllFacts()
-        trackingDao.clearActivityLogs()
-        trackingDao.clearAiUsageLogs()
+        chatDao.clearHistory(ownerId)
+        memoryDao.clearAllFacts(ownerId)
+        trackingDao.clearActivityLogs(ownerId)
+        trackingDao.clearAiUsageLogs(ownerId)
     }
 }

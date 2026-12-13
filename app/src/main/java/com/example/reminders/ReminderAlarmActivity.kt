@@ -76,6 +76,7 @@ import com.example.core.data.db.TaskPriority
 import com.example.core.data.prefs.ReminderAlertMode
 import com.example.core.data.prefs.UserPreferences
 import com.example.core.data.prefs.UserPreferencesRepository
+import com.example.core.data.repo.ActiveOwnerResolver
 import com.example.core.time.JalaliCalendar
 import com.example.ui.theme.LiquidAmbientBackground
 import com.example.ui.theme.LiquidGlassCard
@@ -189,7 +190,8 @@ class ReminderAlarmActivity : ComponentActivity() {
         isPreviewMode = intent?.getBooleanExtra(ReminderConstants.EXTRA_IS_PREVIEW, false) == true
 
         lifecycleScope.launch {
-            val prefsRepo = UserPreferencesRepository(applicationContext)
+            val activeOwnerId = ActiveOwnerResolver.resolveActiveOwnerId(applicationContext)
+            val prefsRepo = UserPreferencesRepository(applicationContext, activeOwnerId)
             val prefs = withContext(Dispatchers.IO) { prefsRepo.getSnapshot() }
             uiPrefs = prefs
 
@@ -217,7 +219,9 @@ class ReminderAlarmActivity : ComponentActivity() {
             val loaded = withContext(Dispatchers.IO) {
                 val db = AppDatabase.getInstance(applicationContext)
                 val rem: ReminderEntity? = db.reminderDao().getReminderById(activeReminderId)
+                    ?.takeIf { it.ownerId == activeOwnerId }
                 val task: TaskEntity? = rem?.taskId?.let { db.taskDao().getTaskById(it) }
+                    ?.takeIf { it.ownerId == activeOwnerId }
                 val steps: List<SubStepEntity> = task?.let { db.taskDao().getSubStepsOnce(it.id) }.orEmpty()
                 Triple(rem, task, steps)
             }

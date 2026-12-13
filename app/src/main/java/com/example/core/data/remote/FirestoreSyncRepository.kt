@@ -6,6 +6,7 @@ import com.example.R
 import com.example.core.data.db.NoteEntity
 import com.example.core.data.db.TaskEntity
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.Timestamp
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentId
@@ -128,7 +129,7 @@ class FirestoreSyncRepository(context: Context) {
 
     suspend fun createTask(task: TaskEntity): Result<Unit> {
         val uid = runCatching { requireUserId() }.getOrElse { return Result.failure(it) }
-        val docId = docIdForTask(task.id)
+        val docId = docIdForTask(task)
         val path = "users/$uid/tasks/$docId"
         return executeOp(OperationType.CREATE, path) {
             tasksCollection(uid).document(docId).set(buildTaskCreateMap(uid, task)).await()
@@ -137,7 +138,7 @@ class FirestoreSyncRepository(context: Context) {
 
     suspend fun updateTask(task: TaskEntity): Result<Unit> {
         val uid = runCatching { requireUserId() }.getOrElse { return Result.failure(it) }
-        val docId = docIdForTask(task.id)
+        val docId = docIdForTask(task)
         val path = "users/$uid/tasks/$docId"
         return executeOp(OperationType.UPDATE, path) {
             try {
@@ -152,18 +153,20 @@ class FirestoreSyncRepository(context: Context) {
         }
     }
 
-    suspend fun deleteTask(taskId: Long): Result<Unit> {
+    suspend fun deleteTask(docId: String): Result<Unit> {
         val uid = runCatching { requireUserId() }.getOrElse { return Result.failure(it) }
-        val docId = docIdForTask(taskId)
-        val path = "users/$uid/tasks/$docId"
+        val safeDocId = docId.trim().take(128).ifBlank { return Result.success(Unit) }
+        val path = "users/$uid/tasks/$safeDocId"
         return executeOp(OperationType.DELETE, path) {
-            tasksCollection(uid).document(docId).delete().await()
+            tasksCollection(uid).document(safeDocId).delete().await()
         }
     }
 
+    suspend fun deleteTask(taskId: Long): Result<Unit> = deleteTask("task_$taskId")
+
     suspend fun createNote(note: NoteEntity): Result<Unit> {
         val uid = runCatching { requireUserId() }.getOrElse { return Result.failure(it) }
-        val docId = docIdForNote(note.id)
+        val docId = docIdForNote(note)
         val path = "users/$uid/notes/$docId"
         return executeOp(OperationType.CREATE, path) {
             notesCollection(uid).document(docId).set(buildNoteCreateMap(uid, note)).await()
@@ -172,7 +175,7 @@ class FirestoreSyncRepository(context: Context) {
 
     suspend fun updateNote(note: NoteEntity): Result<Unit> {
         val uid = runCatching { requireUserId() }.getOrElse { return Result.failure(it) }
-        val docId = docIdForNote(note.id)
+        val docId = docIdForNote(note)
         val path = "users/$uid/notes/$docId"
         return executeOp(OperationType.UPDATE, path) {
             try {
@@ -187,17 +190,22 @@ class FirestoreSyncRepository(context: Context) {
         }
     }
 
-    suspend fun deleteNote(noteId: Long): Result<Unit> {
+    suspend fun deleteNote(docId: String): Result<Unit> {
         val uid = runCatching { requireUserId() }.getOrElse { return Result.failure(it) }
-        val docId = docIdForNote(noteId)
-        val path = "users/$uid/notes/$docId"
+        val safeDocId = docId.trim().take(128).ifBlank { return Result.success(Unit) }
+        val path = "users/$uid/notes/$safeDocId"
         return executeOp(OperationType.DELETE, path) {
-            notesCollection(uid).document(docId).delete().await()
+            notesCollection(uid).document(safeDocId).delete().await()
         }
     }
 
-    private fun docIdForTask(localId: Long): String = "task_$localId"
-    private fun docIdForNote(localId: Long): String = "note_$localId"
+    suspend fun deleteNote(noteId: Long): Result<Unit> = deleteNote("note_$noteId")
+
+    private fun docIdForTask(task: TaskEntity): String =
+        task.syncId.ifBlank { "task_${task.id}" }.take(128)
+
+    private fun docIdForNote(note: NoteEntity): String =
+        note.syncId.ifBlank { "note_${note.id}" }.take(128)
 
     private fun buildTaskCreateMap(uid: String, task: TaskEntity): Map<String, Any> = buildMap<String, Any?> {
         put("userId", uid)
@@ -226,8 +234,8 @@ class FirestoreSyncRepository(context: Context) {
         put("status", sanitizeStatus(task.status))
         put("category", task.category.trim().take(60).ifBlank { "عمومی" })
         put("fixedEvent", task.isFixedEvent)
-        put("estimatedMinutes", task.estimatedMinutes?.coerceIn(1, 600))
-        put("scheduledAtUtc", task.scheduledAtUtc)
+        put("estimatedMinutes", task.estimatedMinutes?.coerceIn(1, 600) ?: FieldValue.delete())
+        put("scheduledAtUtc", task.scheduledAtUtc ?: FieldValue.delete())
         put("recurrenceRule", sanitizeRecurrenceRule(task.recurrenceRule))
         put("recurrenceInterval", task.recurrenceInterval.coerceIn(1, 365))
         put("scheduledTimeZoneId", task.scheduledTimeZoneId.take(64))
@@ -274,6 +282,13 @@ class FirestoreSyncRepository(context: Context) {
         }
 
     companion object {
+        fun createIfAvailable(context: Context): FirestoreSyncRepository? {
+            val appCtx = context.applicationContext
+            val initialized = runCatching { FirebaseApp.getApps(appCtx).isNotEmpty() }.getOrDefault(false)
+            if (!initialized) return null
+            return runCatching { FirestoreSyncRepository(appCtx) }.getOrNull()
+        }
+
         fun parseLocalIdFromDocId(docId: String, prefix: String): Long? =
             docId.removePrefix(prefix).toLongOrNull()
     }

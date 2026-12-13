@@ -22,6 +22,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -36,6 +37,7 @@ import org.vosk.android.RecognitionListener as VoskRecognitionListener
 import org.vosk.android.SpeechService
 import java.io.File
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicLong
 
 private const val VOICE_TAG = "PersianVoiceManager"
 
@@ -58,6 +60,13 @@ sealed interface TtsPlaybackState {
     data class Error(val messageFa: String) : TtsPlaybackState
 }
 
+private data class PendingNativeTts(
+    val sessionId: Long,
+    val text: String,
+    val messageId: Long,
+    val cloudReason: String?
+)
+
 /**
  * Dual-mode Persian Voice Input:
  * - Online Smart Audio: MediaRecorder -> Gemini Multimodal Audio
@@ -74,6 +83,10 @@ class PersianVoiceManager(
 
     val offlineModelManager = OfflinePersianVoiceModelManager(appContext)
     val offlineModelState: StateFlow<OfflineModelDownloadState> = offlineModelManager.state
+
+    private val voiceSessionCounter = AtomicLong(0L)
+    private val ttsSessionCounter = AtomicLong(0L)
+    private val voskLock = Any()
 
     private var mediaRecorder: MediaRecorder? = null
     private var currentRecordingFile: File? = null
@@ -93,6 +106,7 @@ class PersianVoiceManager(
     private var nativeTts: TextToSpeech? = null
     private var nativeTtsReady: Boolean = false
     private var nativeTtsHasPersian: Boolean = false
+    private var pendingNativeTts: PendingNativeTts? = null
     private var ttsJob: Job? = null
 
     private val _voiceState = MutableStateFlow<VoiceUiState>(VoiceUiState.Idle)
@@ -100,6 +114,14 @@ class PersianVoiceManager(
 
     private val _ttsState = MutableStateFlow<TtsPlaybackState>(TtsPlaybackState.Idle)
     val ttsState: StateFlow<TtsPlaybackState> = _ttsState.asStateFlow()
+
+    private inline fun runOnMain(crossinline block: () -> Unit) {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            block()
+        } else {
+            mainHandler.post { block() }
+        }
+    }
 
     fun isDeviceSpeechRecognitionAvailable(): Boolean =
         runCatching { SpeechRecognizer.isRecognitionAvailable(appContext) }.getOrDefault(false)
@@ -143,8 +165,10 @@ class PersianVoiceManager(
                 if (voskSpeechService != null) {
                     runCatching { voskSpeechService?.stop() }
                 } else {
-                    runCatching { speechRecognizer?.stopListening() }
-                    if (_voiceState.value is VoiceUiState.ListeningDictation) {
+                    val activeRecognizer = speechRecognizer
+                    if (activeRecognizer != null) {
+                        runOnMain { runCatching { activeRecognizer.stopListening() } }
+                    } else {
                         _voiceState.value = VoiceUiState.Idle
                     }
                 }
@@ -154,6 +178,7 @@ class PersianVoiceManager(
     }
 
     fun cancelVoiceInput() {
+        voiceSessionCounter.incrementAndGet()
         stopAudioRecordingInternal(deleteFile = true)
         stopSpeechRecognizerInternal()
         stopVoskInternal()
@@ -171,8 +196,10 @@ class PersianVoiceManager(
     }
 
     private fun startAudioRecording() {
+        val sessionId = voiceSessionCounter.incrementAndGet()
         stopAudioRecordingInternal(deleteFile = true)
         stopSpeechRecognizerInternal()
+        stopVoskInternal()
 
         val outFile = File(appContext.cacheDir, "zehnyar_voice_${System.currentTimeMillis()}.m4a")
         currentRecordingFile = outFile
@@ -194,8 +221,14 @@ class PersianVoiceManager(
                 setMaxDuration(180_000) // 3 min safety cap (< 2MB)
                 setOutputFile(outFile.absolutePath)
                 setOnInfoListener { _, what, _ ->
-                    if (what == MediaRecorder.MEDIA_RECORDER_INFO_MAX_DURATION_REACHED) {
-                        mainHandler.post { stopAndEmitAudioRecording() }
+                    if (what == MediaRecorder.MEDIA_RECORDER_INFO_MAX_DURATION_REACHED &&
+                        sessionId == voiceSessionCounter.get()
+                    ) {
+                        runOnMain {
+                            if (sessionId == voiceSessionCounter.get()) {
+                                stopAndEmitAudioRecording()
+                            }
+                        }
                     }
                 }
                 prepare()
@@ -207,7 +240,7 @@ class PersianVoiceManager(
 
             recordingMeterJob?.cancel()
             recordingMeterJob = scope.launch {
-                while (isActive && _voiceState.value is VoiceUiState.RecordingAudio) {
+                while (isActive && sessionId == voiceSessionCounter.get() && _voiceState.value is VoiceUiState.RecordingAudio) {
                     val elapsed = ((System.currentTimeMillis() - recordingStartMs) / 1000L).toInt()
                     val amp = runCatching {
                         val maxAmp = mediaRecorder?.maxAmplitude ?: 0
@@ -220,7 +253,6 @@ class PersianVoiceManager(
         } catch (e: Exception) {
             Log.e(VOICE_TAG, "Failed to start MediaRecorder", e)
             stopAudioRecordingInternal(deleteFile = true)
-            // Fallback to native SpeechRecognizer if microphone hardware rejected MediaRecorder
             if (isDeviceSpeechRecognitionAvailable()) {
                 startSpeechRecognizerDictation(preferOffline = false)
             } else {
@@ -232,6 +264,7 @@ class PersianVoiceManager(
     }
 
     private fun stopAndEmitAudioRecording() {
+        val sessionId = voiceSessionCounter.get()
         recordingMeterJob?.cancel()
         recordingMeterJob = null
         val file = currentRecordingFile
@@ -246,7 +279,9 @@ class PersianVoiceManager(
 
         if (!stoppedCleanly || file == null || !file.exists() || durationMs < 400L || file.length() < 512L) {
             runCatching { file?.delete() }
-            _voiceState.value = VoiceUiState.Error("پیام صوتی خیلی کوتاه بود؛ کمی بیشتر صحبت کن و دوباره ارسال کن.")
+            if (sessionId == voiceSessionCounter.get()) {
+                _voiceState.value = VoiceUiState.Error("پیام صوتی خیلی کوتاه بود؛ کمی بیشتر صحبت کن و دوباره ارسال کن.")
+            }
             return
         }
 
@@ -254,6 +289,7 @@ class PersianVoiceManager(
             val bytes = withContext(Dispatchers.IO) {
                 runCatching { file.readBytes() }.also { runCatching { file.delete() } }.getOrNull()
             }
+            if (sessionId != voiceSessionCounter.get()) return@launch
             if (bytes == null || bytes.isEmpty()) {
                 _voiceState.value = VoiceUiState.Error("فایل صوتی قابل خواندن نبود.")
             } else {
@@ -275,12 +311,15 @@ class PersianVoiceManager(
     }
 
     private fun startVoskOfflineRecognition(modelPath: String) {
+        val sessionId = voiceSessionCounter.incrementAndGet()
         stopAudioRecordingInternal(deleteFile = true)
         stopSpeechRecognizerInternal()
         stopVoskInternal()
 
-        voskSegments.clear()
-        voskLatestPartial = ""
+        synchronized(voskLock) {
+            voskSegments.clear()
+            voskLatestPartial = ""
+        }
         _voiceState.value = VoiceUiState.ListeningDictation("در حال بارگذاری مدل فارسی آفلاین...")
 
         scope.launch {
@@ -297,6 +336,7 @@ class PersianVoiceManager(
                         }
                     }
                 }
+                if (sessionId != voiceSessionCounter.get()) return@launch
                 val recognizer = Recognizer(loadedModel, 16_000.0f)
                 val service = SpeechService(recognizer, 16_000.0f)
                 voskSpeechService = service
@@ -304,54 +344,83 @@ class PersianVoiceManager(
 
                 service.startListening(object : VoskRecognitionListener {
                     override fun onPartialResult(hypothesis: String?) {
+                        if (sessionId != voiceSessionCounter.get()) return
                         val partial = extractVoskJsonField(hypothesis, "partial")
                         if (partial.isNotBlank()) {
-                            voskLatestPartial = partial
-                            val combined = (voskSegments + partial).joinToString(" ").trim()
-                            _voiceState.value = VoiceUiState.ListeningDictation(combined)
+                            val combined = synchronized(voskLock) {
+                                voskLatestPartial = partial
+                                (voskSegments + partial).joinToString(" ").trim()
+                            }
+                            runOnMain {
+                                if (sessionId == voiceSessionCounter.get()) {
+                                    _voiceState.value = VoiceUiState.ListeningDictation(combined)
+                                }
+                            }
                         }
                     }
 
                     override fun onResult(hypothesis: String?) {
+                        if (sessionId != voiceSessionCounter.get()) return
                         val seg = extractVoskJsonField(hypothesis, "text")
                         if (seg.isNotBlank()) {
-                            voskSegments.add(seg)
-                            voskLatestPartial = ""
-                            _voiceState.value = VoiceUiState.ListeningDictation(voskSegments.joinToString(" ").trim())
+                            val full = synchronized(voskLock) {
+                                voskSegments.add(seg)
+                                voskLatestPartial = ""
+                                voskSegments.joinToString(" ").trim()
+                            }
+                            runOnMain {
+                                if (sessionId == voiceSessionCounter.get()) {
+                                    _voiceState.value = VoiceUiState.ListeningDictation(full)
+                                }
+                            }
                         }
                     }
 
                     override fun onFinalResult(hypothesis: String?) {
-                        val tail = extractVoskJsonField(hypothesis, "text")
-                        if (tail.isNotBlank()) {
-                            voskSegments.add(tail)
-                        } else if (voskSegments.isEmpty() && voskLatestPartial.isNotBlank()) {
-                            voskSegments.add(voskLatestPartial)
+                        if (sessionId != voiceSessionCounter.get()) return
+                        val fullText = synchronized(voskLock) {
+                            val tail = extractVoskJsonField(hypothesis, "text")
+                            if (tail.isNotBlank()) {
+                                voskSegments.add(tail)
+                            } else if (voskSegments.isEmpty() && voskLatestPartial.isNotBlank()) {
+                                voskSegments.add(voskLatestPartial)
+                            }
+                            voskSegments.joinToString(" ").trim()
                         }
-                        val fullText = voskSegments.joinToString(" ").trim()
-                        stopVoskInternal()
-                        _voiceState.value = if (fullText.isNotBlank()) {
-                            VoiceUiState.DictationResult(fullText)
-                        } else {
-                            VoiceUiState.Error("صدایی با کلمات قابل تشخیص دریافت نشد؛ لطفاً واضح‌تر صحبت کن.")
+                        runOnMain {
+                            if (sessionId != voiceSessionCounter.get()) return@runOnMain
+                            stopVoskInternal()
+                            _voiceState.value = if (fullText.isNotBlank()) {
+                                VoiceUiState.DictationResult(fullText)
+                            } else {
+                                VoiceUiState.Error("صدایی با کلمات قابل تشخیص دریافت نشد؛ لطفاً واضح‌تر صحبت کن.")
+                            }
                         }
                     }
 
                     override fun onError(exception: Exception?) {
                         Log.e(VOICE_TAG, "Vosk offline recognition error", exception)
-                        stopVoskInternal()
-                        _voiceState.value = VoiceUiState.Error(
-                            toFriendlyAiErrorFa(exception?.localizedMessage)
-                        )
+                        runOnMain {
+                            if (sessionId != voiceSessionCounter.get()) return@runOnMain
+                            stopVoskInternal()
+                            _voiceState.value = VoiceUiState.Error(
+                                toFriendlyAiErrorFa(exception?.localizedMessage)
+                            )
+                        }
                     }
 
                     override fun onTimeout() {
-                        val fullText = (voskSegments + voskLatestPartial).filter { it.isNotBlank() }.joinToString(" ").trim()
-                        stopVoskInternal()
-                        _voiceState.value = if (fullText.isNotBlank()) {
-                            VoiceUiState.DictationResult(fullText)
-                        } else {
-                            VoiceUiState.Error("صدایی شنیده نشد.")
+                        val fullText = synchronized(voskLock) {
+                            (voskSegments + voskLatestPartial).filter { it.isNotBlank() }.joinToString(" ").trim()
+                        }
+                        runOnMain {
+                            if (sessionId != voiceSessionCounter.get()) return@runOnMain
+                            stopVoskInternal()
+                            _voiceState.value = if (fullText.isNotBlank()) {
+                                VoiceUiState.DictationResult(fullText)
+                            } else {
+                                VoiceUiState.Error("صدایی شنیده نشد.")
+                            }
                         }
                     }
                 })
@@ -359,10 +428,12 @@ class PersianVoiceManager(
                 throw e
             } catch (e: Exception) {
                 Log.e(VOICE_TAG, "Failed to start Vosk offline recognition", e)
-                stopVoskInternal()
-                _voiceState.value = VoiceUiState.Error(
-                    "اجرای موتور آفلاین فارسی ناموفق بود: ${e.localizedMessage ?: "مدل را دوباره بررسی کنید."}"
-                )
+                if (sessionId == voiceSessionCounter.get()) {
+                    stopVoskInternal()
+                    _voiceState.value = VoiceUiState.Error(
+                        "اجرای موتور آفلاین فارسی ناموفق بود: ${e.localizedMessage ?: "مدل را دوباره بررسی کنید."}"
+                    )
+                }
             }
         }
     }
@@ -381,6 +452,7 @@ class PersianVoiceManager(
     }
 
     private fun startSpeechRecognizerDictation(preferOffline: Boolean) {
+        val sessionId = voiceSessionCounter.incrementAndGet()
         if (!isDeviceSpeechRecognitionAvailable()) {
             _voiceState.value = VoiceUiState.Error(
                 if (preferOffline) {
@@ -392,9 +464,11 @@ class PersianVoiceManager(
             return
         }
 
-        mainHandler.post {
+        runOnMain {
+            if (sessionId != voiceSessionCounter.get()) return@runOnMain
             stopSpeechRecognizerInternal()
             stopAudioRecordingInternal(deleteFile = true)
+            stopVoskInternal()
 
             try {
                 val recognizer = SpeechRecognizer.createSpeechRecognizer(appContext)
@@ -403,6 +477,7 @@ class PersianVoiceManager(
 
                 recognizer.setRecognitionListener(object : RecognitionListener {
                     override fun onReadyForSpeech(params: Bundle?) {
+                        if (sessionId != voiceSessionCounter.get()) return
                         _voiceState.value = VoiceUiState.ListeningDictation("")
                     }
 
@@ -412,6 +487,7 @@ class PersianVoiceManager(
                     override fun onEndOfSpeech() {}
 
                     override fun onError(error: Int) {
+                        if (sessionId != voiceSessionCounter.get()) return
                         val msg = when (error) {
                             SpeechRecognizer.ERROR_AUDIO -> "مشکل در دریافت صدا از میکروفون"
                             SpeechRecognizer.ERROR_NO_MATCH -> "گفتار فارسی تشخیص داده نشد؛ لطفاً واضح‌تر صحبت کن یا از حالت «صوت هوشمند» استفاده کن."
@@ -433,6 +509,7 @@ class PersianVoiceManager(
                     }
 
                     override fun onResults(results: Bundle?) {
+                        if (sessionId != voiceSessionCounter.get()) return
                         val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                         val best = matches?.firstOrNull().orEmpty().trim()
                         _voiceState.value = if (best.isNotBlank()) {
@@ -443,6 +520,7 @@ class PersianVoiceManager(
                     }
 
                     override fun onPartialResults(partialResults: Bundle?) {
+                        if (sessionId != voiceSessionCounter.get()) return
                         val partial = partialResults
                             ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                             ?.firstOrNull()
@@ -468,13 +546,15 @@ class PersianVoiceManager(
                 recognizer.startListening(intent)
             } catch (e: Exception) {
                 Log.e(VOICE_TAG, "SpeechRecognizer failed to start", e)
-                _voiceState.value = VoiceUiState.Error("اجرای تشخیص گفتار محلی ناموفق بود.")
+                if (sessionId == voiceSessionCounter.get()) {
+                    _voiceState.value = VoiceUiState.Error("اجرای تشخیص گفتار محلی ناموفق بود.")
+                }
             }
         }
     }
 
     private fun stopSpeechRecognizerInternal() {
-        mainHandler.post {
+        runOnMain {
             runCatching {
                 speechRecognizer?.stopListening()
                 speechRecognizer?.destroy()
@@ -501,22 +581,27 @@ class PersianVoiceManager(
         }
 
         stopSpeaking()
+        val ttsSessionId = ttsSessionCounter.incrementAndGet()
         _ttsState.value = TtsPlaybackState.Loading(messageId)
 
         ttsJob = scope.launch {
             try {
                 val wavBytes = aiRouter.synthesizePersianSpeechWav(text)
-                playWavBytes(wavBytes, messageId)
+                if (ttsSessionId != ttsSessionCounter.get()) return@launch
+                playWavBytes(wavBytes, messageId, ttsSessionId)
             } catch (e: CancellationException) {
                 throw e
             } catch (cloudError: Exception) {
+                if (ttsSessionId != ttsSessionCounter.get()) return@launch
                 Log.w(VOICE_TAG, "Gemini Persian TTS unavailable; trying on-device Persian TTS", cloudError)
-                tryNativePersianTts(text, messageId, cloudError.localizedMessage)
+                tryNativePersianTts(text, messageId, cloudError.localizedMessage, ttsSessionId)
             }
         }
     }
 
     fun stopSpeaking() {
+        ttsSessionCounter.incrementAndGet()
+        pendingNativeTts = null
         ttsJob?.cancel()
         ttsJob = null
         runCatching {
@@ -526,17 +611,21 @@ class PersianVoiceManager(
         mediaPlayer = null
         runCatching { currentTtsFile?.delete() }
         currentTtsFile = null
-        runCatching { nativeTts?.stop() }
+        runOnMain { runCatching { nativeTts?.stop() } }
         if (_ttsState.value !is TtsPlaybackState.Error) {
             _ttsState.value = TtsPlaybackState.Idle
         }
     }
 
-    private suspend fun playWavBytes(wavBytes: ByteArray, messageId: Long) {
+    private suspend fun playWavBytes(wavBytes: ByteArray, messageId: Long, ttsSessionId: Long) {
         val file = withContext(Dispatchers.IO) {
             val f = File(appContext.cacheDir, "zehnyar_tts_${System.currentTimeMillis()}.wav")
             f.writeBytes(wavBytes)
             f
+        }
+        if (ttsSessionId != ttsSessionCounter.get()) {
+            runCatching { file.delete() }
+            return
         }
         currentTtsFile = file
 
@@ -549,16 +638,20 @@ class PersianVoiceManager(
             )
             setDataSource(file.absolutePath)
             setOnCompletionListener {
-                _ttsState.value = TtsPlaybackState.Idle
+                if (ttsSessionId == ttsSessionCounter.get()) {
+                    _ttsState.value = TtsPlaybackState.Idle
+                }
                 runCatching { release() }
-                mediaPlayer = null
+                if (mediaPlayer === this) mediaPlayer = null
                 runCatching { file.delete() }
             }
             setOnErrorListener { mp, what, extra ->
                 Log.e(VOICE_TAG, "MediaPlayer playback error: what=$what extra=$extra")
-                _ttsState.value = TtsPlaybackState.Error("خطا در پخش فایل صوتی پاسخ.")
+                if (ttsSessionId == ttsSessionCounter.get()) {
+                    _ttsState.value = TtsPlaybackState.Error("خطا در پخش فایل صوتی پاسخ.")
+                }
                 runCatching { mp.release() }
-                mediaPlayer = null
+                if (mediaPlayer === mp) mediaPlayer = null
                 runCatching { file.delete() }
                 true
             }
@@ -569,87 +662,118 @@ class PersianVoiceManager(
         _ttsState.value = TtsPlaybackState.Speaking(messageId)
     }
 
-    private fun tryNativePersianTts(text: String, messageId: Long, cloudReason: String?) {
-        val existingTts = nativeTts
-        if (existingTts == null) {
-            nativeTts = TextToSpeech(appContext) { status ->
-                mainHandler.post {
-                    if (status == TextToSpeech.SUCCESS) {
-                        val ttsEngine = nativeTts ?: return@post
-                        val faIran = Locale.forLanguageTag("fa-IR")
-                        val faBase = Locale.forLanguageTag("fa")
-                        val resIran = ttsEngine.setLanguage(faIran)
-                        val okIran = resIran != TextToSpeech.LANG_MISSING_DATA &&
-                            resIran != TextToSpeech.LANG_NOT_SUPPORTED
-                        val okBase = if (!okIran) {
-                            val resBase = ttsEngine.setLanguage(faBase)
-                            resBase != TextToSpeech.LANG_MISSING_DATA &&
-                                resBase != TextToSpeech.LANG_NOT_SUPPORTED
-                        } else true
+    private fun tryNativePersianTts(
+        text: String,
+        messageId: Long,
+        cloudReason: String?,
+        ttsSessionId: Long
+    ) {
+        runOnMain {
+            if (ttsSessionId != ttsSessionCounter.get()) return@runOnMain
+            val existingTts = nativeTts
+            if (existingTts == null) {
+                pendingNativeTts = PendingNativeTts(ttsSessionId, text, messageId, cloudReason)
+                nativeTts = TextToSpeech(appContext) { status ->
+                    runOnMain {
+                        val pending = pendingNativeTts
+                        pendingNativeTts = null
+                        if (pending == null || pending.sessionId != ttsSessionCounter.get()) return@runOnMain
+                        if (status == TextToSpeech.SUCCESS) {
+                            val ttsEngine = nativeTts ?: return@runOnMain
+                            val faIran = Locale.forLanguageTag("fa-IR")
+                            val faBase = Locale.forLanguageTag("fa")
+                            val resIran = ttsEngine.setLanguage(faIran)
+                            val okIran = resIran != TextToSpeech.LANG_MISSING_DATA &&
+                                resIran != TextToSpeech.LANG_NOT_SUPPORTED
+                            val okBase = if (!okIran) {
+                                val resBase = ttsEngine.setLanguage(faBase)
+                                resBase != TextToSpeech.LANG_MISSING_DATA &&
+                                    resBase != TextToSpeech.LANG_NOT_SUPPORTED
+                            } else true
 
-                        nativeTtsReady = true
-                        nativeTtsHasPersian = okIran || okBase
-                        if (nativeTtsHasPersian) {
-                            dispatchNativeTts(ttsEngine, text, messageId)
+                            nativeTtsReady = true
+                            nativeTtsHasPersian = okIran || okBase
+                            if (nativeTtsHasPersian) {
+                                dispatchNativeTts(ttsEngine, pending.text, pending.messageId, pending.sessionId)
+                            } else {
+                                val cleanReason = toFriendlyAiErrorFa(pending.cloudReason)
+                                _ttsState.value = TtsPlaybackState.Error(
+                                    "دستگاه صدای فارسی آفلاین ندارد و سرویس صوتی ابری نیز در دسترس نبود: $cleanReason"
+                                )
+                            }
                         } else {
-                            val cleanReason = toFriendlyAiErrorFa(cloudReason)
                             _ttsState.value = TtsPlaybackState.Error(
-                                "دستگاه صدای فارسی آفلاین ندارد و سرویس صوتی ابری نیز در دسترس نبود: $cleanReason"
+                                "موتور خوانش متن در دسترس نیست؛ لطفاً اتصال اینترنت را برای خوانش فارسی بررسی کن."
                             )
                         }
-                    } else {
-                        _ttsState.value = TtsPlaybackState.Error(
-                            "موتور خوانش متن در دسترس نیست؛ لطفاً اتصال اینترنت را برای خوانش فارسی بررسی کن."
-                        )
                     }
                 }
-            }
-        } else if (nativeTtsReady) {
-            if (nativeTtsHasPersian) {
-                dispatchNativeTts(existingTts, text, messageId)
+            } else if (nativeTtsReady) {
+                if (nativeTtsHasPersian) {
+                    dispatchNativeTts(existingTts, text, messageId, ttsSessionId)
+                } else {
+                    _ttsState.value = TtsPlaybackState.Error(
+                        "برای خوانش متن فارسی روی این دستگاه اتصال اینترنت لازم است (بسته صوتی فارسی روی گوشی نصب نیست)."
+                    )
+                }
             } else {
-                _ttsState.value = TtsPlaybackState.Error(
-                    "برای خوانش متن فارسی روی این دستگاه اتصال اینترنت لازم است (بسته صوتی فارسی روی گوشی نصب نیست)."
-                )
+                pendingNativeTts = PendingNativeTts(ttsSessionId, text, messageId, cloudReason)
             }
-        } else {
-            _ttsState.value = TtsPlaybackState.Idle
         }
     }
 
-    private fun dispatchNativeTts(ttsEngine: TextToSpeech, text: String, messageId: Long) {
+    private fun dispatchNativeTts(
+        ttsEngine: TextToSpeech,
+        text: String,
+        messageId: Long,
+        ttsSessionId: Long
+    ) {
+        val targetUtteranceId = "zehnyar_tts_${ttsSessionId}_$messageId"
         ttsEngine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(utteranceId: String?) {
-                mainHandler.post { _ttsState.value = TtsPlaybackState.Speaking(messageId) }
+                runOnMain {
+                    if (ttsSessionId == ttsSessionCounter.get() && utteranceId == targetUtteranceId) {
+                        _ttsState.value = TtsPlaybackState.Speaking(messageId)
+                    }
+                }
             }
 
             override fun onDone(utteranceId: String?) {
-                mainHandler.post { _ttsState.value = TtsPlaybackState.Idle }
+                runOnMain {
+                    if (ttsSessionId == ttsSessionCounter.get() && utteranceId == targetUtteranceId) {
+                        _ttsState.value = TtsPlaybackState.Idle
+                    }
+                }
             }
 
             @Deprecated("Deprecated in Java")
             override fun onError(utteranceId: String?) {
-                mainHandler.post {
-                    _ttsState.value = TtsPlaybackState.Error("خوانش صوتی متن با خطا متوقف شد.")
+                runOnMain {
+                    if (ttsSessionId == ttsSessionCounter.get() && utteranceId == targetUtteranceId) {
+                        _ttsState.value = TtsPlaybackState.Error("خوانش صوتی متن با خطا متوقف شد.")
+                    }
                 }
             }
         })
-        ttsEngine.speak(text, TextToSpeech.QUEUE_FLUSH, null, "zehnyar_tts_$messageId")
+        ttsEngine.speak(text, TextToSpeech.QUEUE_FLUSH, null, targetUtteranceId)
     }
 
     fun release() {
-        stopVoiceInput()
+        cancelVoiceInput()
         stopSpeaking()
         stopVoskInternal()
         runCatching { voskModel?.close() }
         voskModel = null
         voskModelLoadedPath = null
         offlineModelManager.cancelDownload()
-        runCatching {
-            nativeTts?.stop()
-            nativeTts?.shutdown()
+        runOnMain {
+            runCatching {
+                nativeTts?.stop()
+                nativeTts?.shutdown()
+            }
+            nativeTts = null
+            nativeTtsReady = false
         }
-        nativeTts = null
-        nativeTtsReady = false
+        scope.cancel()
     }
 }

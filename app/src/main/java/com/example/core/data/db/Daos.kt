@@ -9,14 +9,16 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface CustomListDao {
-    @Query("SELECT * FROM custom_task_lists ORDER BY sortOrder ASC, id ASC")
-    fun observeAllLists(): Flow<List<CustomTaskListEntity>>
+    @Query("SELECT * FROM custom_task_lists WHERE ownerId = :ownerId ORDER BY sortOrder ASC, id ASC")
+    fun observeAllLists(ownerId: String): Flow<List<CustomTaskListEntity>>
 
-    @Query("SELECT * FROM custom_task_lists ORDER BY sortOrder ASC, id ASC")
-    suspend fun getAllListsOnce(): List<CustomTaskListEntity>
+    @Query("SELECT * FROM custom_task_lists WHERE ownerId = :ownerId ORDER BY sortOrder ASC, id ASC")
+    suspend fun getAllListsOnce(ownerId: String): List<CustomTaskListEntity>
 
-    @Query("SELECT * FROM custom_task_lists WHERE listKey = :listKey LIMIT 1")
-    suspend fun getListByKey(listKey: String): CustomTaskListEntity?
+    suspend fun getAllListsOnce(): List<CustomTaskListEntity> = getAllListsOnce("")
+
+    @Query("SELECT * FROM custom_task_lists WHERE ownerId = :ownerId AND listKey = :listKey LIMIT 1")
+    suspend fun getListByKey(ownerId: String, listKey: String): CustomTaskListEntity?
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertList(list: CustomTaskListEntity): Long
@@ -36,11 +38,13 @@ interface CustomListDao {
 
 @Dao
 interface TaskCategoryDao {
-    @Query("SELECT * FROM task_categories ORDER BY sortOrder ASC, id ASC")
-    fun observeAllCategories(): Flow<List<TaskCategoryEntity>>
+    @Query("SELECT * FROM task_categories WHERE ownerId = :ownerId ORDER BY sortOrder ASC, id ASC")
+    fun observeAllCategories(ownerId: String): Flow<List<TaskCategoryEntity>>
 
-    @Query("SELECT * FROM task_categories ORDER BY sortOrder ASC, id ASC")
-    suspend fun getAllCategoriesOnce(): List<TaskCategoryEntity>
+    @Query("SELECT * FROM task_categories WHERE ownerId = :ownerId ORDER BY sortOrder ASC, id ASC")
+    suspend fun getAllCategoriesOnce(ownerId: String): List<TaskCategoryEntity>
+
+    suspend fun getAllCategoriesOnce(): List<TaskCategoryEntity> = getAllCategoriesOnce("")
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertCategory(category: TaskCategoryEntity): Long
@@ -60,26 +64,52 @@ interface TaskCategoryDao {
 
 @Dao
 interface TaskDao {
-    @Query("SELECT * FROM tasks ORDER BY CASE WHEN status = 'DONE' THEN 1 ELSE 0 END ASC, CASE priority WHEN 'URGENT' THEN 4 WHEN 'HIGH' THEN 3 WHEN 'MEDIUM' THEN 2 ELSE 1 END DESC, COALESCE(scheduledAtUtc, deadlineUtc, 9999999999999) ASC")
-    fun observeAllTasks(): Flow<List<TaskEntity>>
+    @Query("SELECT * FROM tasks WHERE ownerId = :ownerId AND isDeleted = 0 ORDER BY CASE WHEN status = 'DONE' THEN 1 ELSE 0 END ASC, CASE priority WHEN 'URGENT' THEN 4 WHEN 'HIGH' THEN 3 WHEN 'MEDIUM' THEN 2 ELSE 1 END DESC, COALESCE(scheduledAtUtc, deadlineUtc, 9999999999999) ASC")
+    fun observeAllTasks(ownerId: String): Flow<List<TaskEntity>>
 
-    @Query("SELECT * FROM tasks WHERE status != 'DONE' ORDER BY CASE priority WHEN 'URGENT' THEN 4 WHEN 'HIGH' THEN 3 WHEN 'MEDIUM' THEN 2 ELSE 1 END DESC, COALESCE(scheduledAtUtc, deadlineUtc, 9999999999999) ASC")
-    suspend fun getActiveTasksOnce(): List<TaskEntity>
+    @Query("SELECT * FROM tasks WHERE ownerId = :ownerId AND isDeleted = 0 ORDER BY updatedAtUtc DESC")
+    suspend fun getAllTasksOnce(ownerId: String): List<TaskEntity>
 
-    @Query("SELECT * FROM tasks WHERE id = :id LIMIT 1")
+    @Query("SELECT * FROM tasks WHERE ownerId = :ownerId AND isDeleted = 0 AND status != 'DONE' ORDER BY CASE priority WHEN 'URGENT' THEN 4 WHEN 'HIGH' THEN 3 WHEN 'MEDIUM' THEN 2 ELSE 1 END DESC, COALESCE(scheduledAtUtc, deadlineUtc, 9999999999999) ASC")
+    suspend fun getActiveTasksOnce(ownerId: String): List<TaskEntity>
+
+    suspend fun getActiveTasksOnce(): List<TaskEntity> = getActiveTasksOnce("")
+
+    @Query("SELECT * FROM tasks WHERE ownerId = :ownerId AND syncState != 'SYNCED'")
+    suspend fun getPendingSyncTasks(ownerId: String): List<TaskEntity>
+
+    @Query("SELECT * FROM tasks WHERE ownerId = :ownerId")
+    suspend fun getAllTasksIncludingDeletedOnce(ownerId: String): List<TaskEntity>
+
+    @Query("SELECT * FROM tasks WHERE id = :id AND isDeleted = 0 LIMIT 1")
     suspend fun getTaskById(id: Long): TaskEntity?
 
-    @Query("SELECT * FROM tasks WHERE title LIKE '%' || :query || '%' OR description LIKE '%' || :query || '%' OR category LIKE '%' || :query || '%' OR tagsCsv LIKE '%' || :query || '%' ORDER BY updatedAtUtc DESC")
-    suspend fun searchTasks(query: String): List<TaskEntity>
+    @Query("SELECT * FROM tasks WHERE id = :id LIMIT 1")
+    suspend fun getTaskByIdIncludingDeleted(id: Long): TaskEntity?
 
-    @Query("SELECT * FROM tasks WHERE status != 'DONE' AND ((scheduledAtUtc IS NOT NULL AND scheduledAtUtc < :nowUtc) OR (deadlineUtc IS NOT NULL AND deadlineUtc < :nowUtc))")
-    suspend fun getOverdueTasks(nowUtc: Long): List<TaskEntity>
+    @Query("SELECT * FROM tasks WHERE ownerId = :ownerId AND syncId = :syncId LIMIT 1")
+    suspend fun getTaskBySyncIdIncludingDeleted(ownerId: String, syncId: String): TaskEntity?
 
-    @Query("UPDATE tasks SET listType = :newListKey WHERE listType = :oldListKey")
-    suspend fun reassignTasksListKey(oldListKey: String, newListKey: String)
+    @Query("SELECT COUNT(*) FROM tasks WHERE ownerId = '' AND isDeleted = 0")
+    suspend fun countGuestTasks(): Int
 
-    @Query("UPDATE tasks SET category = :newCategory WHERE category = :oldCategory")
-    suspend fun renameTasksCategory(oldCategory: String, newCategory: String)
+    @Query("UPDATE tasks SET ownerId = :newOwnerId, syncState = 'PENDING_UPSERT' WHERE ownerId = ''")
+    suspend fun reassignGuestTasksToOwner(newOwnerId: String)
+
+    @Query("UPDATE sub_steps SET ownerId = :newOwnerId WHERE ownerId = ''")
+    suspend fun reassignGuestSubStepsToOwner(newOwnerId: String)
+
+    @Query("SELECT * FROM tasks WHERE ownerId = :ownerId AND isDeleted = 0 AND (title LIKE '%' || :query || '%' OR description LIKE '%' || :query || '%' OR category LIKE '%' || :query || '%' OR tagsCsv LIKE '%' || :query || '%') ORDER BY updatedAtUtc DESC")
+    suspend fun searchTasks(ownerId: String, query: String): List<TaskEntity>
+
+    @Query("SELECT * FROM tasks WHERE ownerId = :ownerId AND isDeleted = 0 AND status != 'DONE' AND ((scheduledAtUtc IS NOT NULL AND scheduledAtUtc < :nowUtc) OR (deadlineUtc IS NOT NULL AND deadlineUtc < :nowUtc))")
+    suspend fun getOverdueTasks(ownerId: String, nowUtc: Long): List<TaskEntity>
+
+    @Query("UPDATE tasks SET listType = :newListKey, syncState = 'PENDING_UPSERT', updatedAtUtc = :updatedAt WHERE ownerId = :ownerId AND listType = :oldListKey AND isDeleted = 0")
+    suspend fun reassignTasksListKey(ownerId: String, oldListKey: String, newListKey: String, updatedAt: Long)
+
+    @Query("UPDATE tasks SET category = :newCategory, syncState = 'PENDING_UPSERT', updatedAtUtc = :updatedAt WHERE ownerId = :ownerId AND category = :oldCategory AND isDeleted = 0")
+    suspend fun renameTasksCategory(ownerId: String, oldCategory: String, newCategory: String, updatedAt: Long)
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertTask(task: TaskEntity): Long
@@ -87,14 +117,17 @@ interface TaskDao {
     @Update
     suspend fun updateTask(task: TaskEntity)
 
+    @Query("UPDATE tasks SET syncState = :syncState WHERE id = :id")
+    suspend fun updateSyncState(id: Long, syncState: String)
+
     @Query("DELETE FROM tasks WHERE id = :id")
     suspend fun deleteTaskById(id: Long)
 
-    @Query("SELECT * FROM sub_steps WHERE taskId = :taskId ORDER BY orderIndex ASC, id ASC")
-    fun observeSubSteps(taskId: Long): Flow<List<SubStepEntity>>
+    @Query("SELECT * FROM sub_steps WHERE ownerId = :ownerId AND taskId = :taskId ORDER BY orderIndex ASC, id ASC")
+    fun observeSubSteps(ownerId: String, taskId: Long): Flow<List<SubStepEntity>>
 
-    @Query("SELECT * FROM sub_steps ORDER BY taskId ASC, orderIndex ASC, id ASC")
-    fun observeAllSubSteps(): Flow<List<SubStepEntity>>
+    @Query("SELECT * FROM sub_steps WHERE ownerId = :ownerId ORDER BY taskId ASC, orderIndex ASC, id ASC")
+    fun observeAllSubSteps(ownerId: String): Flow<List<SubStepEntity>>
 
     @Query("SELECT * FROM sub_steps WHERE taskId = :taskId ORDER BY orderIndex ASC")
     suspend fun getSubStepsOnce(taskId: Long): List<SubStepEntity>
@@ -111,14 +144,38 @@ interface TaskDao {
 
 @Dao
 interface NoteDao {
-    @Query("SELECT * FROM notes ORDER BY isPinned DESC, updatedAtUtc DESC")
-    fun observeAllNotes(): Flow<List<NoteEntity>>
+    @Query("SELECT * FROM notes WHERE ownerId = :ownerId AND isDeleted = 0 ORDER BY isPinned DESC, updatedAtUtc DESC")
+    fun observeAllNotes(ownerId: String): Flow<List<NoteEntity>>
 
-    @Query("SELECT * FROM notes WHERE title LIKE '%' || :query || '%' OR content LIKE '%' || :query || '%' OR tagsCsv LIKE '%' || :query || '%' OR category LIKE '%' || :query || '%' ORDER BY updatedAtUtc DESC")
-    suspend fun searchNotes(query: String): List<NoteEntity>
+    @Query("SELECT * FROM notes WHERE ownerId = :ownerId AND isDeleted = 0 AND (title LIKE '%' || :query || '%' OR content LIKE '%' || :query || '%' OR tagsCsv LIKE '%' || :query || '%' OR category LIKE '%' || :query || '%') ORDER BY updatedAtUtc DESC")
+    suspend fun searchNotes(ownerId: String, query: String): List<NoteEntity>
 
-    @Query("SELECT * FROM notes WHERE id = :id LIMIT 1")
+    @Query("SELECT * FROM notes WHERE ownerId = :ownerId")
+    suspend fun getAllNotesIncludingDeletedOnce(ownerId: String): List<NoteEntity>
+
+    @Query("SELECT * FROM notes WHERE ownerId = :ownerId AND syncState != 'SYNCED'")
+    suspend fun getPendingSyncNotes(ownerId: String): List<NoteEntity>
+
+    @Query("SELECT * FROM notes WHERE id = :id AND isDeleted = 0 LIMIT 1")
     suspend fun getNoteById(id: Long): NoteEntity?
+
+    @Query("SELECT * FROM notes WHERE ownerId = :ownerId AND syncId = :syncId LIMIT 1")
+    suspend fun getNoteBySyncIdIncludingDeleted(ownerId: String, syncId: String): NoteEntity?
+
+    @Query("SELECT COUNT(*) FROM notes WHERE ownerId = '' AND isDeleted = 0")
+    suspend fun countGuestNotes(): Int
+
+    @Query("UPDATE notes SET ownerId = :newOwnerId, syncState = 'PENDING_UPSERT' WHERE ownerId = ''")
+    suspend fun reassignGuestNotesToOwner(newOwnerId: String)
+
+    @Query("UPDATE notes SET summary = :summary, syncState = 'PENDING_UPSERT', updatedAtUtc = :newUpdatedAt WHERE id = :id AND ownerId = :ownerId AND isDeleted = 0 AND updatedAtUtc = :expectedUpdatedAt")
+    suspend fun updateSummaryIfUnchanged(
+        id: Long,
+        ownerId: String,
+        summary: String,
+        expectedUpdatedAt: Long,
+        newUpdatedAt: Long
+    ): Int
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertNote(note: NoteEntity): Long
@@ -126,17 +183,25 @@ interface NoteDao {
     @Update
     suspend fun updateNote(note: NoteEntity)
 
+    @Query("UPDATE notes SET syncState = :syncState WHERE id = :id")
+    suspend fun updateSyncState(id: Long, syncState: String)
+
     @Query("DELETE FROM notes WHERE id = :id")
     suspend fun deleteNoteById(id: Long)
 }
 
 @Dao
 interface ReminderDao {
-    @Query("SELECT * FROM reminders ORDER BY isActive DESC, isImportant DESC, CASE priority WHEN 'URGENT' THEN 4 WHEN 'HIGH' THEN 3 WHEN 'MEDIUM' THEN 2 ELSE 1 END DESC, triggerAtUtc ASC")
-    fun observeAllReminders(): Flow<List<ReminderEntity>>
+    @Query("SELECT * FROM reminders WHERE ownerId = :ownerId ORDER BY isActive DESC, isImportant DESC, CASE priority WHEN 'URGENT' THEN 4 WHEN 'HIGH' THEN 3 WHEN 'MEDIUM' THEN 2 ELSE 1 END DESC, triggerAtUtc ASC")
+    fun observeAllReminders(ownerId: String): Flow<List<ReminderEntity>>
 
-    @Query("SELECT * FROM reminders WHERE isActive = 1 AND isFired = 0 ORDER BY triggerAtUtc ASC")
-    suspend fun getPendingActiveReminders(): List<ReminderEntity>
+    @Query("SELECT * FROM reminders WHERE ownerId = :ownerId AND isActive = 1 AND isFired = 0 ORDER BY triggerAtUtc ASC")
+    suspend fun getPendingActiveReminders(ownerId: String): List<ReminderEntity>
+
+    suspend fun getPendingActiveReminders(): List<ReminderEntity> = getPendingActiveReminders("")
+
+    @Query("SELECT * FROM reminders WHERE ownerId != :activeOwnerId AND isActive = 1")
+    suspend fun getActiveRemindersForOtherOwners(activeOwnerId: String): List<ReminderEntity>
 
     @Query("SELECT * FROM reminders WHERE taskId = :taskId ORDER BY triggerAtUtc ASC")
     suspend fun getRemindersForTask(taskId: Long): List<ReminderEntity>
@@ -155,15 +220,18 @@ interface ReminderDao {
 
     @Query("DELETE FROM reminders WHERE taskId = :taskId")
     suspend fun deleteRemindersForTask(taskId: Long)
+
+    @Query("UPDATE reminders SET ownerId = :newOwnerId WHERE ownerId = ''")
+    suspend fun reassignGuestRemindersToOwner(newOwnerId: String)
 }
 
 @Dao
 interface DailyPlanDao {
-    @Query("SELECT * FROM daily_plan_slots WHERE jalaliDateKey = :dateKey ORDER BY startMinuteOfDay ASC")
-    fun observePlanForDate(dateKey: String): Flow<List<DailyPlanSlotEntity>>
+    @Query("SELECT * FROM daily_plan_slots WHERE ownerId = :ownerId AND jalaliDateKey = :dateKey ORDER BY startMinuteOfDay ASC")
+    fun observePlanForDate(ownerId: String, dateKey: String): Flow<List<DailyPlanSlotEntity>>
 
-    @Query("SELECT * FROM daily_plan_slots WHERE jalaliDateKey = :dateKey ORDER BY startMinuteOfDay ASC")
-    suspend fun getPlanForDateOnce(dateKey: String): List<DailyPlanSlotEntity>
+    @Query("SELECT * FROM daily_plan_slots WHERE ownerId = :ownerId AND jalaliDateKey = :dateKey ORDER BY startMinuteOfDay ASC")
+    suspend fun getPlanForDateOnce(ownerId: String, dateKey: String): List<DailyPlanSlotEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertSlots(slots: List<DailyPlanSlotEntity>)
@@ -171,66 +239,87 @@ interface DailyPlanDao {
     @Update
     suspend fun updateSlot(slot: DailyPlanSlotEntity)
 
-    @Query("DELETE FROM daily_plan_slots WHERE jalaliDateKey = :dateKey")
-    suspend fun clearPlanForDate(dateKey: String)
+    @Query("DELETE FROM daily_plan_slots WHERE ownerId = :ownerId AND jalaliDateKey = :dateKey")
+    suspend fun clearPlanForDate(ownerId: String, dateKey: String)
 }
 
 @Dao
 interface MemoryDao {
-    @Query("SELECT * FROM memory_facts ORDER BY lastAccessedUtc DESC LIMIT 50")
-    fun observeRecentFacts(): Flow<List<MemoryFactEntity>>
+    @Query("SELECT * FROM memory_facts WHERE ownerId = :ownerId ORDER BY lastAccessedUtc DESC LIMIT 50")
+    fun observeRecentFacts(ownerId: String): Flow<List<MemoryFactEntity>>
 
-    @Query("SELECT * FROM memory_facts WHERE factKey LIKE '%' || :query || '%' OR content LIKE '%' || :query || '%' ORDER BY lastAccessedUtc DESC LIMIT 15")
-    suspend fun searchFacts(query: String): List<MemoryFactEntity>
+    @Query("SELECT * FROM memory_facts WHERE ownerId = :ownerId AND (factKey LIKE '%' || :query || '%' OR content LIKE '%' || :query || '%') ORDER BY lastAccessedUtc DESC LIMIT 15")
+    suspend fun searchFacts(ownerId: String, query: String): List<MemoryFactEntity>
 
-    @Query("SELECT * FROM memory_facts ORDER BY lastAccessedUtc DESC LIMIT 20")
-    suspend fun getTopFactsOnce(): List<MemoryFactEntity>
+    @Query("SELECT * FROM memory_facts WHERE ownerId = :ownerId ORDER BY lastAccessedUtc DESC LIMIT 20")
+    suspend fun getTopFactsOnce(ownerId: String): List<MemoryFactEntity>
+
+    @Query("SELECT * FROM memory_facts WHERE ownerId = :ownerId AND sourceType = :sourceType AND linkedEntityId = :linkedEntityId LIMIT 1")
+    suspend fun findBySourceAndEntity(ownerId: String, sourceType: String, linkedEntityId: Long): MemoryFactEntity?
+
+    @Query("SELECT * FROM memory_facts WHERE ownerId = :ownerId AND sourceType = :sourceType AND LOWER(TRIM(factKey)) = LOWER(TRIM(:factKey)) LIMIT 1")
+    suspend fun findByKeyAndSource(ownerId: String, factKey: String, sourceType: String): MemoryFactEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertFact(fact: MemoryFactEntity): Long
 
-    @Query("DELETE FROM memory_facts WHERE id = :id")
-    suspend fun deleteFactById(id: Long)
+    @Update
+    suspend fun updateFact(fact: MemoryFactEntity)
 
-    @Query("DELETE FROM memory_facts")
-    suspend fun clearAllFacts()
+    @Query("DELETE FROM memory_facts WHERE id = :id AND ownerId = :ownerId")
+    suspend fun deleteFactById(id: Long, ownerId: String)
+
+    @Query("DELETE FROM memory_facts WHERE ownerId = :ownerId AND sourceType = :sourceType AND linkedEntityId = :linkedEntityId")
+    suspend fun deleteBySourceAndEntity(ownerId: String, sourceType: String, linkedEntityId: Long)
+
+    @Query("DELETE FROM memory_facts WHERE ownerId = :ownerId AND sourceType = :sourceType")
+    suspend fun deleteBySourceType(ownerId: String, sourceType: String)
+
+    @Query("DELETE FROM memory_facts WHERE ownerId = :ownerId")
+    suspend fun clearAllFacts(ownerId: String)
+
+    @Query("UPDATE memory_facts SET ownerId = :newOwnerId WHERE ownerId = ''")
+    suspend fun reassignGuestFactsToOwner(newOwnerId: String)
 }
 
 @Dao
 interface ChatDao {
-    @Query("SELECT * FROM chat_messages ORDER BY timestampUtc ASC, id ASC")
-    fun observeMessages(): Flow<List<ChatMessageEntity>>
+    @Query("SELECT * FROM chat_messages WHERE ownerId = :ownerId ORDER BY timestampUtc ASC, id ASC")
+    fun observeMessages(ownerId: String): Flow<List<ChatMessageEntity>>
 
-    @Query("SELECT * FROM chat_messages ORDER BY timestampUtc DESC, id DESC LIMIT :limit")
-    suspend fun getRecentMessagesDesc(limit: Int = 12): List<ChatMessageEntity>
+    @Query("SELECT * FROM chat_messages WHERE ownerId = :ownerId ORDER BY timestampUtc DESC, id DESC LIMIT :limit")
+    suspend fun getRecentMessagesDesc(ownerId: String, limit: Int = 12): List<ChatMessageEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertMessage(message: ChatMessageEntity): Long
 
-    @Query("DELETE FROM chat_messages")
-    suspend fun clearHistory()
+    @Query("DELETE FROM chat_messages WHERE ownerId = :ownerId")
+    suspend fun clearHistory(ownerId: String)
 }
 
 @Dao
 interface TrackingDao {
-    @Query("SELECT * FROM activity_logs ORDER BY timestampUtc DESC LIMIT 100")
-    fun observeRecentLogs(): Flow<List<ActivityLogEntity>>
+    @Query("SELECT * FROM activity_logs WHERE ownerId = :ownerId ORDER BY timestampUtc DESC LIMIT 100")
+    fun observeRecentLogs(ownerId: String): Flow<List<ActivityLogEntity>>
 
-    @Query("SELECT * FROM activity_logs WHERE jalaliDateKey = :dateKey ORDER BY timestampUtc DESC")
-    suspend fun getLogsForDate(dateKey: String): List<ActivityLogEntity>
+    @Query("SELECT * FROM activity_logs WHERE ownerId = :ownerId AND jalaliDateKey = :dateKey ORDER BY timestampUtc DESC")
+    suspend fun getLogsForDate(ownerId: String, dateKey: String): List<ActivityLogEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertActivity(log: ActivityLogEntity): Long
 
-    @Query("SELECT * FROM ai_usage_logs ORDER BY timestampUtc DESC LIMIT 40")
-    fun observeAiUsageLogs(): Flow<List<AiUsageLogEntity>>
+    @Query("SELECT * FROM ai_usage_logs WHERE ownerId = :ownerId ORDER BY timestampUtc DESC LIMIT 40")
+    fun observeAiUsageLogs(ownerId: String): Flow<List<AiUsageLogEntity>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertAiUsage(log: AiUsageLogEntity): Long
 
-    @Query("DELETE FROM activity_logs")
-    suspend fun clearActivityLogs()
+    @Query("DELETE FROM activity_logs WHERE ownerId = :ownerId")
+    suspend fun clearActivityLogs(ownerId: String)
 
-    @Query("DELETE FROM ai_usage_logs")
-    suspend fun clearAiUsageLogs()
+    @Query("DELETE FROM ai_usage_logs WHERE ownerId = :ownerId")
+    suspend fun clearAiUsageLogs(ownerId: String)
+
+    @Query("UPDATE activity_logs SET ownerId = :newOwnerId WHERE ownerId = ''")
+    suspend fun reassignGuestActivityToOwner(newOwnerId: String)
 }

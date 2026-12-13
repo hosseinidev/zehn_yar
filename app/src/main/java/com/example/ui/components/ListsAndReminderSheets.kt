@@ -56,6 +56,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.core.data.db.RecurrenceRule
+import com.example.core.data.db.ReminderLinkType
 import com.example.core.data.db.TaskEntity
 import com.example.core.data.db.TaskPriority
 import com.example.core.data.prefs.ReminderAlertMode
@@ -445,16 +446,26 @@ private fun ReminderEditorScaffoldContent(
         ) {
             Button(
                 onClick = {
+                    val resolvedTrigger = currentTriggerUtc()
+                    val resolvedLinkType = if (linkedTaskId != null && offsetMinutes != null) {
+                        ReminderLinkType.RELATIVE_TO_TASK.name
+                    } else {
+                        ReminderLinkType.INDEPENDENT.name
+                    }
                     val draft = initialDraft.copy(
                         title = title.trim(),
                         message = message.trim(),
-                        triggerAtUtc = currentTriggerUtc(),
+                        triggerAtUtc = resolvedTrigger,
                         priority = priority,
                         alertMode = alertMode,
                         repeatRule = repeatRule,
                         repeatInterval = repeatInterval,
                         isImportant = isImportant,
-                        offsetMinutesBeforeTask = offsetMinutes
+                        offsetMinutesBeforeTask = offsetMinutes,
+                        isActive = true,
+                        isFired = false,
+                        baseTriggerAtUtc = resolvedTrigger,
+                        scheduleLinkType = resolvedLinkType
                     )
                     onSave(draft, linkedTaskId)
                     onDismiss()

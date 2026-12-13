@@ -66,7 +66,9 @@ fun TrackingScreen(
         uiState.tasks.count { it.status != TaskStatus.DONE.name }
     }
     val totalFocusMinutes = remember(uiState.activityLogs) {
-        uiState.activityLogs.sumOf { it.durationMinutes }
+        uiState.activityLogs
+            .filter { it.actionType == "FOCUS_MINUTES" }
+            .sumOf { it.durationMinutes }
     }
 
     val planSlotsNonBreak = uiState.todayPlanSlots.filter { it.slotType != "BREAK" }
@@ -241,7 +243,7 @@ fun TrackingScreen(
                 } else {
                     items(
                         items = uiState.memoryFacts.take(10),
-                        key = { it.id },
+                        key = { "mem_${it.id}" },
                         contentType = { "memory_fact" }
                     ) { fact ->
                         LiquidGlassCard(
@@ -312,7 +314,7 @@ fun TrackingScreen(
                 } else {
                     items(
                         items = uiState.aiUsageLogs.take(8),
-                        key = { it.id },
+                        key = { "usage_${it.id}" },
                         contentType = { "usage_log" }
                     ) { log ->
                         val statusColor = readableAccentColor(

@@ -379,7 +379,7 @@ fun AssistantScreen(
                     }
                 }
             } else {
-                items(uiState.chatMessages, key = { it.id }) { msg ->
+                items(uiState.chatMessages, key = { "msg_${it.id}" }) { msg ->
                     ChatBubble(
                         message = msg,
                         ttsState = uiState.ttsState,

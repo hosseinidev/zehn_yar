@@ -271,18 +271,26 @@ class AgentCoordinator(
         memory.recordCreatedTasks(finalVerification.createdTaskIds)
 
         val needsMoreInfo = allExecuted.isEmpty() && !finalStructured.followUpQuestionFa.isNullOrBlank()
+        val failedWithoutExecution = !finalVerification.verified && allExecuted.isEmpty() && finalPending == null
         val finalState = when {
-            !finalVerification.verified && allExecuted.isEmpty() -> AgentExecutionState.FAILED
+            failedWithoutExecution -> AgentExecutionState.FAILED
             needsMoreInfo -> AgentExecutionState.NEEDS_MORE_INFO
             else -> AgentExecutionState.SUCCEEDED
         }
         memory.updateState(finalState)
 
         val fullReply = buildString {
-            append(finalStructured.assistantReplyFa)
-            if (finalFindings.isNotEmpty()) {
-                append("\n\n")
-                append(finalFindings.joinToString("\n"))
+            if (failedWithoutExecution) {
+                val honestMessage = finalFindings.distinct().joinToString("\n").ifBlank {
+                    finalVerification.verificationErrorFa ?: "عملیات درخواستی انجام نشد."
+                }
+                append(honestMessage)
+            } else {
+                append(finalStructured.assistantReplyFa)
+                if (finalFindings.isNotEmpty()) {
+                    append("\n\n")
+                    append(finalFindings.joinToString("\n"))
+                }
             }
             if (!finalStructured.followUpQuestionFa.isNullOrBlank()) {
                 append("\n\n")

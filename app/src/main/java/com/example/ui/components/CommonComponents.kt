@@ -256,18 +256,34 @@ fun AdhdFocusTimerDialog(
     onDismiss: () -> Unit,
     onCompleteSession: (minutes: Int) -> Unit
 ) {
-    var totalSeconds by remember { mutableIntStateOf(initialMinutes * 60) }
-    var remainingSeconds by remember { mutableIntStateOf(initialMinutes * 60) }
-    var running by remember { mutableStateOf(true) }
+    var totalSeconds by remember(taskTitle, initialMinutes) { mutableIntStateOf(initialMinutes * 60) }
+    var remainingSeconds by remember(taskTitle, initialMinutes) { mutableIntStateOf(initialMinutes * 60) }
+    var accumulatedElapsedSeconds by remember(taskTitle, initialMinutes) { mutableIntStateOf(0) }
+    var running by remember(taskTitle, initialMinutes) { mutableStateOf(true) }
+    var sessionCompleted by remember(taskTitle, initialMinutes) { mutableStateOf(false) }
 
-    LaunchedEffect(running) {
-        while (running && remainingSeconds > 0) {
-            delay(1_000L)
-            remainingSeconds--
+    fun switchPreset(targetMinutes: Int) {
+        val currentElapsed = (totalSeconds - remainingSeconds).coerceAtLeast(0)
+        if (currentElapsed > 0) {
+            accumulatedElapsedSeconds += currentElapsed
         }
-        if (running && remainingSeconds == 0) {
+        val nextTotal = targetMinutes * 60
+        totalSeconds = nextTotal
+        remainingSeconds = nextTotal
+    }
+
+    LaunchedEffect(running, totalSeconds) {
+        while (running && remainingSeconds > 0 && !sessionCompleted) {
+            delay(1_000L)
+            if (remainingSeconds > 0) {
+                remainingSeconds--
+            }
+        }
+        if (running && remainingSeconds == 0 && !sessionCompleted) {
+            sessionCompleted = true
             running = false
-            onCompleteSession((totalSeconds / 60).coerceAtLeast(1))
+            val totalWorkedSec = accumulatedElapsedSeconds + totalSeconds
+            onCompleteSession(((totalWorkedSec + 30) / 60).coerceAtLeast(1))
             onDismiss()
         }
     }
@@ -275,10 +291,15 @@ fun AdhdFocusTimerDialog(
     val mins = remainingSeconds / 60
     val secs = remainingSeconds % 60
     val clockStr = JalaliCalendar.toPersianDigits("%02d:%02d".format(mins, secs))
+    val activePresetMinutes = (totalSeconds / 60).coerceAtLeast(1)
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("شروع آرام ۵ دقیقه‌ای") },
+        title = {
+            Text(
+                "تمرکز آرام (${JalaliCalendar.toPersianDigits(activePresetMinutes.toString())} دقیقه‌ای)"
+            )
+        },
         text = {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -311,19 +332,18 @@ fun AdhdFocusTimerDialog(
                 ) {
                     FilterChip(
                         selected = totalSeconds == 5 * 60,
-                        onClick = {
-                            totalSeconds = 5 * 60
-                            remainingSeconds = 5 * 60
-                        },
+                        onClick = { switchPreset(5) },
                         label = { Text("۵ دقیقه") }
                     )
                     FilterChip(
                         selected = totalSeconds == 15 * 60,
-                        onClick = {
-                            totalSeconds = 15 * 60
-                            remainingSeconds = 15 * 60
-                        },
+                        onClick = { switchPreset(15) },
                         label = { Text("۱۵ دقیقه") }
+                    )
+                    FilterChip(
+                        selected = totalSeconds == 25 * 60,
+                        onClick = { switchPreset(25) },
+                        label = { Text("۲۵ دقیقه") }
                     )
                 }
             }
@@ -331,9 +351,15 @@ fun AdhdFocusTimerDialog(
         confirmButton = {
             Button(
                 onClick = {
-                    val elapsedMin = ((totalSeconds - remainingSeconds) / 60).coerceAtLeast(1)
-                    onCompleteSession(elapsedMin)
-                    onDismiss()
+                    if (!sessionCompleted) {
+                        sessionCompleted = true
+                        running = false
+                        val currentElapsed = (totalSeconds - remainingSeconds).coerceAtLeast(0)
+                        val totalWorkedSec = accumulatedElapsedSeconds + currentElapsed
+                        val elapsedMin = ((totalWorkedSec + 30) / 60).coerceAtLeast(1)
+                        onCompleteSession(elapsedMin)
+                        onDismiss()
+                    }
                 },
                 modifier = Modifier.heightIn(min = 48.dp)
             ) {

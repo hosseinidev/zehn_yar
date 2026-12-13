@@ -6,6 +6,7 @@ import android.security.keystore.KeyProperties
 import android.util.Base64
 import android.util.Log
 import java.security.KeyStore
+import java.security.MessageDigest
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -21,11 +22,23 @@ private const val GCM_TAG_BITS = 128
 /**
  * Hardware-backed Android Keystore AES-256-GCM vault for encrypting user-supplied API keys at rest.
  * Falls back gracefully in JVM unit test environments (Robolectric) where KeyStore may be unavailable.
+ * Scoped per ownerId so switching accounts cleanly isolates stored API keys.
  */
-class SecureKeyVault(context: Context) {
+class SecureKeyVault(context: Context, ownerId: String = "") {
 
-    private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private val prefsName = if (ownerId.isBlank()) {
+        PREFS_NAME
+    } else {
+        "${PREFS_NAME}_u_${ownerHash(ownerId)}"
+    }
+
+    private val prefs = context.applicationContext.getSharedPreferences(prefsName, Context.MODE_PRIVATE)
     private val memoryCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    private fun ownerHash(ownerId: String): String {
+        val digest = MessageDigest.getInstance("SHA-256").digest(ownerId.toByteArray(Charsets.UTF_8))
+        return digest.take(8).joinToString("") { "%02x".format(it) }
+    }
 
     fun saveSecret(keyName: String, plainValue: String) {
         val cleaned = plainValue.trim()

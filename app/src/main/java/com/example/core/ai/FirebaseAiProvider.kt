@@ -31,6 +31,8 @@ import org.json.JSONObject
 private const val TAG = "FirebaseAiProvider"
 private const val PRIMARY_TIMEOUT_MS = 25_000L
 private const val FALLBACK_TIMEOUT_MS = 35_000L
+private const val DEFAULT_FIREBASE_MODEL = "gemini-4-hydrogen"
+private const val FALLBACK_FIREBASE_MODEL = "gemini-3.5-flash-lite"
 
 private val TRANSIENT_HTTP_REGEX = Regex("\\b(?:429|503|504)\\b")
 private val NON_TRANSIENT_HTTP_REGEX = Regex("\\b(?:400|401|403)\\b")
@@ -162,20 +164,28 @@ class FirebaseAiProvider : AiProvider {
             "max_tokens" in msg || "content generation stopped" in msg
     }
 
+    private fun resolveThinkingLevel(modelId: String): ThinkingLevel {
+        val lower = modelId.lowercase()
+        return if ("lite" in lower || "flash" in lower) ThinkingLevel.MINIMAL else ThinkingLevel.LOW
+    }
+
     override suspend fun generateStructuredReply(request: AiTurnRequest): AiProviderResult {
         val startMs = System.currentTimeMillis()
-        val chosenPrimary = if (request.preferredModelId == "gemini-3.5-flash-lite") {
-            "gemini-3.5-flash-lite"
-        } else {
-            "gemini-4-hydrogen"
-        }
+        val chosenPrimary = request.preferredModelId
+            .trim()
+            .removePrefix("models/")
+            .ifBlank { DEFAULT_FIREBASE_MODEL }
 
-        val primaryModel = if (chosenPrimary == "gemini-3.5-flash-lite") {
-            buildModel("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL, request.systemInstruction)
-        } else {
-            buildModel("gemini-4-hydrogen", ThinkingLevel.LOW, request.systemInstruction)
-        }
-        val fallbackModel = buildModel("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL, request.systemInstruction)
+        val primaryModel = buildModel(
+            chosenPrimary,
+            resolveThinkingLevel(chosenPrimary),
+            request.systemInstruction
+        )
+        val fallbackModel = buildModel(
+            FALLBACK_FIREBASE_MODEL,
+            ThinkingLevel.MINIMAL,
+            request.systemInstruction
+        )
 
         var usedModel = chosenPrimary
         try {
@@ -190,8 +200,9 @@ class FirebaseAiProvider : AiProvider {
                 }
             } catch (e: TimeoutCancellationException) {
                 currentCoroutineContext().ensureActive()
-                Log.w(TAG, "Primary model $chosenPrimary timed out; failing over to gemini-3.5-flash-lite", e)
-                usedModel = "gemini-3.5-flash-lite"
+                if (chosenPrimary == FALLBACK_FIREBASE_MODEL) throw e
+                Log.w(TAG, "Primary model $chosenPrimary timed out; failing over to $FALLBACK_FIREBASE_MODEL", e)
+                usedModel = FALLBACK_FIREBASE_MODEL
                 withTimeout(FALLBACK_TIMEOUT_MS) {
                     val buffer = StringBuilder()
                     fallbackModel.generateContentStream(request.promptWithContext).collect { chunk ->
@@ -210,9 +221,9 @@ class FirebaseAiProvider : AiProvider {
                 if (repairedPartial != null) {
                     repairedPartial
                 } else {
-                    if (!isTransient(e) || chosenPrimary == "gemini-3.5-flash-lite") throw e
-                    Log.w(TAG, "Primary model hit recoverable error; failing over to gemini-3.5-flash-lite", e)
-                    usedModel = "gemini-3.5-flash-lite"
+                    if (!isTransient(e) || chosenPrimary == FALLBACK_FIREBASE_MODEL) throw e
+                    Log.w(TAG, "Primary model $chosenPrimary hit recoverable error; failing over to $FALLBACK_FIREBASE_MODEL", e)
+                    usedModel = FALLBACK_FIREBASE_MODEL
                     withTimeout(FALLBACK_TIMEOUT_MS) {
                         val buffer = StringBuilder()
                         fallbackModel.generateContentStream(request.promptWithContext).collect { chunk ->
@@ -271,19 +282,19 @@ class FirebaseAiProvider : AiProvider {
         request: AiTurnRequest
     ): AiProviderResult {
         val startMs = System.currentTimeMillis()
-        val chosenPrimary = if (request.preferredModelId == "gemini-3.5-flash-lite") {
-            "gemini-3.5-flash-lite"
-        } else {
-            "gemini-4-hydrogen"
-        }
+        val chosenPrimary = request.preferredModelId
+            .trim()
+            .removePrefix("models/")
+            .ifBlank { DEFAULT_FIREBASE_MODEL }
 
-        val primaryModel = if (chosenPrimary == "gemini-3.5-flash-lite") {
-            buildModel("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL, request.systemInstruction, voiceResponseSchema)
-        } else {
-            buildModel("gemini-4-hydrogen", ThinkingLevel.LOW, request.systemInstruction, voiceResponseSchema)
-        }
+        val primaryModel = buildModel(
+            chosenPrimary,
+            resolveThinkingLevel(chosenPrimary),
+            request.systemInstruction,
+            voiceResponseSchema
+        )
         val fallbackModel = buildModel(
-            "gemini-3.5-flash-lite",
+            FALLBACK_FIREBASE_MODEL,
             ThinkingLevel.MINIMAL,
             request.systemInstruction,
             voiceResponseSchema
@@ -314,8 +325,9 @@ class FirebaseAiProvider : AiProvider {
                 }
             } catch (e: TimeoutCancellationException) {
                 currentCoroutineContext().ensureActive()
-                Log.w(TAG, "Audio turn primary timed out; falling back", e)
-                usedModel = "gemini-3.5-flash-lite"
+                if (chosenPrimary == FALLBACK_FIREBASE_MODEL) throw e
+                Log.w(TAG, "Audio turn primary $chosenPrimary timed out; falling back", e)
+                usedModel = FALLBACK_FIREBASE_MODEL
                 withTimeout(FALLBACK_TIMEOUT_MS) {
                     val buffer = StringBuilder()
                     fallbackModel.generateContentStream(audioPrompt).collect { chunk ->
@@ -327,9 +339,9 @@ class FirebaseAiProvider : AiProvider {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                if (!isTransient(e) || chosenPrimary == "gemini-3.5-flash-lite") throw e
-                Log.w(TAG, "Audio turn transient error; falling back", e)
-                usedModel = "gemini-3.5-flash-lite"
+                if (!isTransient(e) || chosenPrimary == FALLBACK_FIREBASE_MODEL) throw e
+                Log.w(TAG, "Audio turn $chosenPrimary transient error; falling back", e)
+                usedModel = FALLBACK_FIREBASE_MODEL
                 withTimeout(FALLBACK_TIMEOUT_MS) {
                     val buffer = StringBuilder()
                     fallbackModel.generateContentStream(audioPrompt).collect { chunk ->

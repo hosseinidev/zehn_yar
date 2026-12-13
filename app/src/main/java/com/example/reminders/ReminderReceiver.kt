@@ -11,6 +11,8 @@ import com.example.core.data.db.TaskPriority
 import com.example.core.data.db.TaskStatus
 import com.example.core.data.prefs.ReminderAlertMode
 import com.example.core.data.prefs.UserPreferencesRepository
+import com.example.core.data.remote.FirestoreSyncRepository
+import com.example.core.data.repo.ActiveOwnerResolver
 import com.example.core.data.repo.ZehnYarRepository
 import com.example.core.time.JalaliCalendar
 import kotlinx.coroutines.CoroutineScope
@@ -37,9 +39,11 @@ class ReminderReceiver : BroadcastReceiver() {
             }
         }.getOrNull()
 
+        val ownerId = ActiveOwnerResolver.resolveActiveOwnerId(appContext)
         val db = AppDatabase.getInstance(appContext)
-        val prefsRepo = UserPreferencesRepository(appContext)
-        val repo = ZehnYarRepository(db, prefsRepo)
+        val prefsRepo = UserPreferencesRepository(appContext, ownerId)
+        val firestoreSync = if (ownerId.isNotBlank()) FirestoreSyncRepository.createIfAvailable(appContext) else null
+        val repo = ZehnYarRepository(db, prefsRepo, firestoreSync, ownerId, appContext)
         val scheduler = ReminderScheduler(appContext)
 
         CoroutineScope(Dispatchers.IO).launch {
@@ -64,13 +68,16 @@ class ReminderReceiver : BroadcastReceiver() {
                             val snoozedUtc = System.currentTimeMillis() + snoozeMins * 60_000L
                             val updated = reminder.copy(
                                 triggerAtUtc = snoozedUtc,
+                                baseTriggerAtUtc = reminder.effectiveBaseTriggerAtUtc(),
                                 snoozeCount = reminder.snoozeCount + 1,
                                 isFired = false,
                                 isActive = true
                             )
                             scheduler.cancelReminder(reminder.id)
                             repo.updateReminder(updated)
-                            scheduler.scheduleReminder(updated, prefs.reminderAlertMode)
+                            val mode = runCatching { ReminderAlertMode.valueOf(updated.alertMode) }
+                                .getOrDefault(prefs.reminderAlertMode)
+                            scheduler.scheduleReminder(updated, mode)
                             dismissNotification(appContext, reminderId.toInt())
                             ReminderAlarmBus.emitDismissed(reminderId)
                         }
@@ -101,7 +108,7 @@ class ReminderReceiver : BroadcastReceiver() {
                                 return@withLock
                             }
 
-                            // Guard against rapid duplicate broadcasts (<15s) for recurring reminders
+                            // Guard against rapid duplicate broadcasts (<15s) for reminders
                             val now = System.currentTimeMillis()
                             val lastFiredAt = recentTriggerTimestamps[reminderId]
                             if (lastFiredAt != null && now - lastFiredAt < 15_000L) {
@@ -125,16 +132,28 @@ class ReminderReceiver : BroadcastReceiver() {
                                 isInQuietHours(tzId, prefs.quietHoursStart, prefs.quietHoursEnd)
                             ) {
                                 val deferredUtc = now + 60 * 60_000L
-                                val deferred = reminder.copy(triggerAtUtc = deferredUtc)
+                                val deferred = reminder.copy(
+                                    triggerAtUtc = deferredUtc,
+                                    baseTriggerAtUtc = reminder.effectiveBaseTriggerAtUtc()
+                                )
                                 repo.updateReminder(deferred)
-                                scheduler.scheduleReminder(deferred, prefs.reminderAlertMode)
+                                val mode = runCatching { ReminderAlertMode.valueOf(deferred.alertMode) }
+                                    .getOrDefault(prefs.reminderAlertMode)
+                                scheduler.scheduleReminder(deferred, mode)
                                 return@withLock
                             }
 
                             recentTriggerTimestamps[reminderId] = now
+                            val delivered = ReminderNotificationPresenter.showReminderNotification(
+                                context = appContext,
+                                reminder = reminder,
+                                linkedTask = linkedTask,
+                                prefs = prefs
+                            )
+
                             if (repeatRule != RecurrenceRule.NONE) {
                                 var nextUtc = JalaliCalendar.addRecurrenceUtc(
-                                    baseUtcMillis = reminder.triggerAtUtc,
+                                    baseUtcMillis = reminder.effectiveBaseTriggerAtUtc(),
                                     ruleName = repeatRule.name,
                                     interval = reminder.repeatInterval.coerceAtLeast(1),
                                     timeZoneId = tzId
@@ -151,21 +170,17 @@ class ReminderReceiver : BroadcastReceiver() {
                                 }
                                 val next = reminder.copy(
                                     triggerAtUtc = nextUtc,
+                                    baseTriggerAtUtc = nextUtc,
                                     isFired = false
                                 )
                                 repo.updateReminder(next)
-                                scheduler.scheduleReminder(next, prefs.reminderAlertMode)
-                            } else {
-                                // Persist fired state before presenting notification to guarantee idempotency
+                                val mode = runCatching { ReminderAlertMode.valueOf(next.alertMode) }
+                                    .getOrDefault(prefs.reminderAlertMode)
+                                scheduler.scheduleReminder(next, mode)
+                            } else if (delivered) {
                                 repo.updateReminder(reminder.copy(isFired = true, isActive = false))
                             }
 
-                            ReminderNotificationPresenter.showReminderNotification(
-                                context = appContext,
-                                reminder = reminder,
-                                linkedTask = linkedTask,
-                                prefs = prefs
-                            )
                             ReminderAlarmBus.emitTriggered(reminder.id)
                         }
                     }

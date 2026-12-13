@@ -394,12 +394,27 @@ object JalaliCalendar {
         targetCalendarDow: Int,
         nowUtcMillis: Long,
         timeZoneId: String = deviceZoneId()
+    ): Int = nextWeekdayOffset(
+        targetCalendarDow = targetCalendarDow,
+        nowUtcMillis = nowUtcMillis,
+        timeZoneId = timeZoneId,
+        forceNextWeek = false
+    )
+
+    fun nextWeekdayOffset(
+        targetCalendarDow: Int,
+        nowUtcMillis: Long,
+        timeZoneId: String = deviceZoneId(),
+        forceNextWeek: Boolean
     ): Int {
         val tz = resolveTimeZone(timeZoneId)
         val cal = Calendar.getInstance(tz).apply { timeInMillis = nowUtcMillis }
         val currentDow = cal.get(Calendar.DAY_OF_WEEK)
         var diff = targetCalendarDow - currentDow
         if (diff <= 0) diff += 7
+        if (forceNextWeek && jalaliDayOfWeekIndex(targetCalendarDow) > jalaliDayOfWeekIndex(currentDow)) {
+            diff += 7
+        }
         return abs(diff)
     }
 }

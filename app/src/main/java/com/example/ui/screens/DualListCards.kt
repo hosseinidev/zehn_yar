@@ -425,7 +425,7 @@ fun ReminderGlassCard(
         .getOrDefault(prefs.reminderAlertMode)
     val repeatRule = runCatching { RecurrenceRule.valueOf(reminder.repeatRule) }.getOrDefault(RecurrenceRule.NONE)
     val isUrgentOrImportant = reminder.isImportant || prio == TaskPriority.URGENT || prio == TaskPriority.HIGH
-    val isOverdueReminder = reminder.isActive && reminder.triggerAtUtc < nowUtc
+    val isOverdueReminder = reminder.isActive && !reminder.isFired && reminder.triggerAtUtc < nowUtc
     val rawAccent = when {
         prio == TaskPriority.URGENT || alertMode == ReminderAlertMode.PERSISTENT_URGENT -> MaterialTheme.colorScheme.error
         isOverdueReminder -> MaterialTheme.colorScheme.error

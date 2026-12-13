@@ -115,9 +115,7 @@ fun DualListsScreen(
         }
     }
 
-    val nowUtc = remember(uiState.tasks, uiState.reminders, prefs.timeZoneId) {
-        System.currentTimeMillis()
-    }
+    val nowUtc = uiState.currentTimeUtc
     var selectedListKey by rememberSaveable(initialShowReminders) {
         mutableStateOf(
             if (initialShowReminders) "__REMINDERS__"
@@ -336,7 +334,7 @@ fun DualListsScreen(
                                         label = { Text("همه دسته‌ها") }
                                     )
                                 }
-                                items(uiState.categories, key = { it.id }) { cat ->
+                                items(uiState.categories, key = { "cat_${it.id}" }) { cat ->
                                     FilterChip(
                                         selected = selectedCategory == cat.name,
                                         onClick = { selectedCategory = cat.name },
@@ -402,7 +400,7 @@ fun DualListsScreen(
             } else {
                 items(
                     items = filteredTasks,
-                    key = { it.id },
+                    key = { "task_${it.id}" },
                     contentType = { "task" }
                 ) { task ->
                     TaskExpandableCard(
