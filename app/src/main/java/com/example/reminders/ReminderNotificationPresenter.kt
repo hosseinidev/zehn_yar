@@ -9,6 +9,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
@@ -22,6 +23,26 @@ import com.example.core.time.JalaliCalendar
 
 object ReminderNotificationPresenter {
 
+    fun canDisplayNotification(context: Context, mode: ReminderAlertMode): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            return false
+        }
+        if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) {
+            return false
+        }
+        ReminderScheduler(context).ensureNotificationChannel(mode)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            val channel = nm?.getNotificationChannel(ReminderConstants.channelIdFor(mode))
+            if (channel != null && channel.importance == NotificationManager.IMPORTANCE_NONE) {
+                return false
+            }
+        }
+        return true
+    }
+
     fun showReminderNotification(
         context: Context,
         reminder: ReminderEntity,
@@ -29,21 +50,18 @@ object ReminderNotificationPresenter {
         prefs: UserPreferences,
         isCatchUp: Boolean = false
     ): Boolean {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) {
+        val mode = runCatching { ReminderAlertMode.valueOf(reminder.alertMode) }
+            .getOrDefault(prefs.reminderAlertMode)
+        if (!canDisplayNotification(context, mode)) {
             return false
         }
 
-        val mode = runCatching { ReminderAlertMode.valueOf(reminder.alertMode) }
-            .getOrDefault(prefs.reminderAlertMode)
         val priorityEnum = runCatching { TaskPriority.valueOf(reminder.priority) }
             .getOrDefault(if (reminder.isImportant) TaskPriority.HIGH else TaskPriority.MEDIUM)
         val taskStatusEnum = linkedTask?.let { t ->
             runCatching { TaskStatus.valueOf(t.status) }.getOrNull()
         }
 
-        ReminderScheduler(context).ensureNotificationChannel(mode)
         val channelId = ReminderConstants.channelIdFor(mode)
         val tzId = reminder.scheduledTimeZoneId.ifBlank { prefs.timeZoneId }
         val dueTimeFa = JalaliCalendar.formatDateTimeFa(

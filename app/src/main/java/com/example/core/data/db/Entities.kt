@@ -128,6 +128,8 @@ data class TaskEntity(
     val ownerId: String = "",
     val syncId: String = "t_${UUID.randomUUID()}",
     val syncState: String = SyncState.PENDING_UPSERT.name,
+    val syncRevision: Long = 1L,
+    val hasSyncedRemotely: Boolean = false,
     val isDeleted: Boolean = false,
     val deletedAtUtc: Long? = null,
     val generatedNextTaskId: Long? = null
@@ -175,6 +177,8 @@ data class NoteEntity(
     val ownerId: String = "",
     val syncId: String = "n_${UUID.randomUUID()}",
     val syncState: String = SyncState.PENDING_UPSERT.name,
+    val syncRevision: Long = 1L,
+    val hasSyncedRemotely: Boolean = false,
     val isDeleted: Boolean = false,
     val deletedAtUtc: Long? = null
 )
@@ -202,6 +206,8 @@ data class ReminderEntity(
     val snoozeCount: Int = 0,
     val isActive: Boolean = true,
     val isFired: Boolean = false,
+    val disabledByTaskCompletion: Boolean = false,
+    val isSnoozed: Boolean = false,
     val createdAtUtc: Long = System.currentTimeMillis(),
     val ownerId: String = "",
     val baseTriggerAtUtc: Long = 0L,

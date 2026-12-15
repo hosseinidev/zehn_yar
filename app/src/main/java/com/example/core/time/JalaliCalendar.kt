@@ -226,6 +226,131 @@ object JalaliCalendar {
     }
 
     /**
+     * Advances a recurring schedule directly past [afterUtcMillis] in O(1) time without bounded
+     * iteration limits, preserving local wall-clock time and Jalali day-of-month semantics.
+     */
+    fun advanceRecurrenceToFutureUtc(
+        baseUtcMillis: Long,
+        ruleName: String,
+        interval: Int = 1,
+        afterUtcMillis: Long,
+        timeZoneId: String = deviceZoneId()
+    ): Long {
+        if (ruleName == "NONE" || interval <= 0) return baseUtcMillis
+        if (baseUtcMillis > afterUtcMillis) return baseUtcMillis
+
+        val safeInterval = interval.coerceAtLeast(1)
+        val tz = resolveTimeZone(timeZoneId)
+
+        return when (ruleName) {
+            "DAILY", "CUSTOM_DAYS" -> {
+                val baseCal = Calendar.getInstance(tz).apply { timeInMillis = baseUtcMillis }
+                val hour = baseCal.get(Calendar.HOUR_OF_DAY)
+                val minute = baseCal.get(Calendar.MINUTE)
+                val stepMs = safeInterval.toLong() * 86_400_000L
+                val approxSteps = ((afterUtcMillis - baseUtcMillis) / stepMs).coerceAtLeast(0L)
+                val safeJumpSteps = (approxSteps - 1L).coerceAtLeast(0L)
+                var remainingDays = safeJumpSteps * safeInterval.toLong()
+                while (remainingDays > 0L) {
+                    val chunk = minOf(remainingDays, 100_000L).toInt()
+                    baseCal.add(Calendar.DAY_OF_YEAR, chunk)
+                    remainingDays -= chunk
+                }
+                baseCal.set(Calendar.HOUR_OF_DAY, hour)
+                baseCal.set(Calendar.MINUTE, minute)
+                baseCal.set(Calendar.SECOND, 0)
+                baseCal.set(Calendar.MILLISECOND, 0)
+
+                var candidate = baseCal.timeInMillis
+                var fineGuard = 0
+                while (candidate <= afterUtcMillis && fineGuard < 8) {
+                    candidate = addRecurrenceUtc(candidate, ruleName, safeInterval, timeZoneId)
+                    fineGuard++
+                }
+                candidate
+            }
+
+            "WEEKLY", "CUSTOM_WEEKS" -> {
+                val baseCal = Calendar.getInstance(tz).apply { timeInMillis = baseUtcMillis }
+                val hour = baseCal.get(Calendar.HOUR_OF_DAY)
+                val minute = baseCal.get(Calendar.MINUTE)
+                val stepMs = 7L * 86_400_000L * safeInterval.toLong()
+                val approxSteps = ((afterUtcMillis - baseUtcMillis) / stepMs).coerceAtLeast(0L)
+                val safeJumpSteps = (approxSteps - 1L).coerceAtLeast(0L)
+                var remainingDays = safeJumpSteps * 7L * safeInterval.toLong()
+                while (remainingDays > 0L) {
+                    val chunk = minOf(remainingDays, 100_000L).toInt()
+                    baseCal.add(Calendar.DAY_OF_YEAR, chunk)
+                    remainingDays -= chunk
+                }
+                baseCal.set(Calendar.HOUR_OF_DAY, hour)
+                baseCal.set(Calendar.MINUTE, minute)
+                baseCal.set(Calendar.SECOND, 0)
+                baseCal.set(Calendar.MILLISECOND, 0)
+
+                var candidate = baseCal.timeInMillis
+                var fineGuard = 0
+                while (candidate <= afterUtcMillis && fineGuard < 8) {
+                    candidate = addRecurrenceUtc(candidate, ruleName, safeInterval, timeZoneId)
+                    fineGuard++
+                }
+                candidate
+            }
+
+            "MONTHLY" -> {
+                val baseCal = Calendar.getInstance(tz).apply { timeInMillis = baseUtcMillis }
+                val hour = baseCal.get(Calendar.HOUR_OF_DAY)
+                val minute = baseCal.get(Calendar.MINUTE)
+                val baseJ = fromUtcMillis(baseUtcMillis, timeZoneId)
+                val afterJ = fromUtcMillis(afterUtcMillis, timeZoneId)
+                val monthDiff = ((afterJ.year - baseJ.year) * 12) + (afterJ.month - baseJ.month)
+                var stepIndex = ((monthDiff / safeInterval) - 1).coerceAtLeast(1)
+                val baseTotalMonths = (baseJ.year * 12) + (baseJ.month - 1)
+
+                var candidate = baseUtcMillis
+                var fineGuard = 0
+                while (fineGuard < 6) {
+                    val targetTotalMonths = baseTotalMonths + (stepIndex * safeInterval)
+                    val targetYear = targetTotalMonths / 12
+                    val targetMonth = (targetTotalMonths % 12) + 1
+                    val maxDay = getJalaliMonthDays(targetYear, targetMonth)
+                    val targetDay = baseJ.day.coerceAtMost(maxDay)
+                    candidate = jalaliDateToUtcMillis(targetYear, targetMonth, targetDay, hour, minute, timeZoneId)
+                    if (candidate > afterUtcMillis) break
+                    stepIndex++
+                    fineGuard++
+                }
+                candidate
+            }
+
+            "CUSTOM_HOURS" -> {
+                val baseCal = Calendar.getInstance(tz).apply { timeInMillis = baseUtcMillis }
+                val stepMs = safeInterval.toLong() * 3_600_000L
+                val approxSteps = ((afterUtcMillis - baseUtcMillis) / stepMs).coerceAtLeast(0L)
+                val safeJumpSteps = (approxSteps - 1L).coerceAtLeast(0L)
+                var remainingHours = safeJumpSteps * safeInterval.toLong()
+                while (remainingHours > 0L) {
+                    val chunk = minOf(remainingHours, 100_000L).toInt()
+                    baseCal.add(Calendar.HOUR_OF_DAY, chunk)
+                    remainingHours -= chunk
+                }
+                baseCal.set(Calendar.SECOND, 0)
+                baseCal.set(Calendar.MILLISECOND, 0)
+
+                var candidate = baseCal.timeInMillis
+                var fineGuard = 0
+                while (candidate <= afterUtcMillis && fineGuard < 8) {
+                    candidate = addRecurrenceUtc(candidate, ruleName, safeInterval, timeZoneId)
+                    fineGuard++
+                }
+                candidate
+            }
+
+            else -> baseUtcMillis
+        }
+    }
+
+    /**
      * Re-anchors an existing local wall-clock schedule when the device timezone changes so
      * a 10:00 AM schedule in the old timezone becomes 10:00 AM local time in the new timezone.
      */

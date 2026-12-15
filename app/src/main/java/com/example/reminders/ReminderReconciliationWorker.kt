@@ -13,7 +13,7 @@ import com.example.core.data.remote.FirestoreSyncRepository
 import com.example.core.data.repo.ActiveOwnerResolver
 import com.example.core.data.repo.ZehnYarRepository
 import com.example.core.time.JalaliCalendar
-import java.util.Calendar
+import kotlinx.coroutines.sync.withLock
 
 object ReminderReconciler {
 
@@ -46,119 +46,188 @@ object ReminderReconciler {
         var catchUpDeliveredCount = 0
         val hourlyCap = prefs.maxRemindersPerHour.coerceIn(1, 5)
 
-        for (rem in pending) {
-            if (!rem.isActive) continue
+        for (candidate in pending) {
+            ReminderLockRegistry.mutexFor(candidate.id).withLock {
+                val rem = repo.getReminderById(candidate.id) ?: return@withLock
+                if (!rem.isActive) return@withLock
 
-            val linkedTask = rem.taskId?.let { repo.getTaskById(it) }
-            if (linkedTask?.status == TaskStatus.DONE.name) {
-                repo.updateReminder(rem.copy(isActive = false, isFired = true))
-                scheduler.cancelReminder(rem.id)
-                reconciledCount++
-                continue
-            }
-
-            val rule = runCatching { RecurrenceRule.valueOf(rem.repeatRule) }
-                .getOrDefault(RecurrenceRule.NONE)
-            val tzId = rem.scheduledTimeZoneId.ifBlank { prefs.timeZoneId }
-            val mode = runCatching { ReminderAlertMode.valueOf(rem.alertMode) }
-                .getOrDefault(prefs.reminderAlertMode)
-
-            if (rem.triggerAtUtc <= nowMillis - 30_000L) {
-                val isUrgentOrImportant = rem.isImportant ||
-                    rem.priority == TaskPriority.URGENT.name ||
-                    rem.priority == TaskPriority.HIGH.name
-                val quietNow = prefs.quietHoursEnabled &&
-                    isInQuietHours(nowMillis, tzId, prefs.quietHoursStart, prefs.quietHoursEnd)
-                val allowedByQuiet = !quietNow || isUrgentOrImportant
-                val allowedByRateCap = catchUpDeliveredCount < hourlyCap || rem.priority == TaskPriority.URGENT.name
-
-                if (rule != RecurrenceRule.NONE) {
-                    if (deliverMissedNotifications &&
-                        !rem.isFired &&
-                        rem.triggerAtUtc >= nowMillis - 12 * 3_600_000L &&
-                        allowedByQuiet &&
-                        allowedByRateCap
-                    ) {
-                        val delivered = ReminderNotificationPresenter.showReminderNotification(
-                            context = context,
-                            reminder = rem,
-                            linkedTask = linkedTask,
-                            prefs = prefs,
-                            isCatchUp = true
+                val linkedTask = rem.taskId?.let { repo.getTaskById(it) }
+                if (linkedTask?.status == TaskStatus.DONE.name) {
+                    repo.updateReminder(
+                        rem.copy(
+                            isActive = false,
+                            isFired = true,
+                            isSnoozed = false,
+                            disabledByTaskCompletion = true
                         )
-                        if (delivered) catchUpDeliveredCount++
-                    }
-                    var nextUtc = rem.effectiveBaseTriggerAtUtc()
-                    var guard = 0
-                    while (nextUtc <= nowMillis + 10_000L && guard < 500) {
-                        nextUtc = JalaliCalendar.addRecurrenceUtc(
-                            baseUtcMillis = nextUtc,
-                            ruleName = rule.name,
-                            interval = rem.repeatInterval.coerceAtLeast(1),
-                            timeZoneId = tzId
-                        )
-                        guard++
-                    }
-                    val advanced = rem.copy(
-                        triggerAtUtc = nextUtc,
-                        baseTriggerAtUtc = nextUtc,
-                        isFired = false
                     )
-                    repo.updateReminder(advanced)
-                    scheduler.scheduleReminder(advanced, mode)
-                } else if (rem.triggerAtUtc >= nowMillis - 7L * 86_400_000L) {
-                    if (deliverMissedNotifications && !rem.isFired) {
-                        if (allowedByQuiet && allowedByRateCap) {
-                            val delivered = ReminderNotificationPresenter.showReminderNotification(
-                                context = context,
-                                reminder = rem,
-                                linkedTask = linkedTask,
-                                prefs = prefs,
-                                isCatchUp = true
-                            )
+                    scheduler.cancelReminder(rem.id)
+                    reconciledCount++
+                    return@withLock
+                }
+
+                val rule = runCatching { RecurrenceRule.valueOf(rem.repeatRule) }
+                    .getOrDefault(RecurrenceRule.NONE)
+                val tzId = rem.scheduledTimeZoneId.ifBlank { prefs.timeZoneId }
+                val mode = runCatching { ReminderAlertMode.valueOf(rem.alertMode) }
+                    .getOrDefault(prefs.reminderAlertMode)
+
+                if (rem.triggerAtUtc <= nowMillis - 30_000L) {
+                    val isUrgentOrImportant = rem.isImportant ||
+                        rem.priority == TaskPriority.URGENT.name ||
+                        rem.priority == TaskPriority.HIGH.name
+                    val quietNow = prefs.quietHoursEnabled &&
+                        ReminderQuietHoursPolicy.isInQuietHours(nowMillis, tzId, prefs.quietHoursStart, prefs.quietHoursEnd)
+                    val allowedByQuiet = !quietNow || isUrgentOrImportant
+                    val allowedByRateCap = catchUpDeliveredCount < hourlyCap || rem.priority == TaskPriority.URGENT.name
+
+                    if (rule != RecurrenceRule.NONE) {
+                        val safeInterval = rem.repeatInterval.coerceAtLeast(1)
+                        val preservedBase = rem.effectiveBaseTriggerAtUtc()
+                        val inCatchUpWindow = rem.triggerAtUtc >= nowMillis - 12 * 3_600_000L
+
+                        if (deliverMissedNotifications && !rem.isFired && inCatchUpWindow) {
+                            if (!allowedByQuiet) {
+                                val deferredUtc = ReminderQuietHoursPolicy.nextAllowedTimeUtc(
+                                    nowMillis = nowMillis,
+                                    tzId = tzId,
+                                    quietStart = prefs.quietHoursStart,
+                                    quietEnd = prefs.quietHoursEnd
+                                )
+                                val deferred = rem.copy(
+                                    triggerAtUtc = deferredUtc,
+                                    baseTriggerAtUtc = preservedBase,
+                                    isSnoozed = true,
+                                    isFired = false
+                                )
+                                repo.updateReminder(deferred)
+                                scheduler.scheduleReminder(deferred, mode)
+                                reconciledCount++
+                                return@withLock
+                            }
+
+                            val delivered = if (allowedByRateCap) {
+                                ReminderNotificationPresenter.showReminderNotification(
+                                    context = context,
+                                    reminder = rem,
+                                    linkedTask = linkedTask,
+                                    prefs = prefs,
+                                    isCatchUp = true
+                                )
+                            } else {
+                                false
+                            }
+
                             if (delivered) {
                                 catchUpDeliveredCount++
-                                repo.updateReminder(rem.copy(isFired = true, isActive = false))
+                            } else if (!allowedByRateCap) {
+                                val deferred = rem.copy(
+                                    triggerAtUtc = nowMillis + 60 * 60_000L,
+                                    baseTriggerAtUtc = preservedBase,
+                                    isSnoozed = true,
+                                    isFired = false
+                                )
+                                repo.updateReminder(deferred)
+                                scheduler.scheduleReminder(deferred, mode)
+                                reconciledCount++
+                                return@withLock
                             } else {
-                                scheduler.scheduleReminder(rem, mode, allowMissedCatchUp = true)
+                                // Notifications are currently blocked by system permission/channel; retain catch-up in DB
+                                // while ensuring the next future cadence alarm is armed in AlarmManager.
+                                val futureWake = if (rem.isSnoozed && preservedBase > nowMillis + 10_000L) {
+                                    preservedBase
+                                } else {
+                                    JalaliCalendar.advanceRecurrenceToFutureUtc(
+                                        baseUtcMillis = preservedBase,
+                                        ruleName = rule.name,
+                                        interval = safeInterval,
+                                        afterUtcMillis = nowMillis + 10_000L,
+                                        timeZoneId = tzId
+                                    )
+                                }
+                                scheduler.scheduleReminder(rem.copy(triggerAtUtc = futureWake), mode)
+                                reconciledCount++
+                                return@withLock
                             }
-                        } else {
-                            // Quiet hours or hourly notification cap active: defer non-urgent catch-up gently
-                            val deferred = rem.copy(
-                                triggerAtUtc = nowMillis + 60 * 60_000L,
-                                baseTriggerAtUtc = rem.effectiveBaseTriggerAtUtc()
-                            )
-                            repo.updateReminder(deferred)
-                            scheduler.scheduleReminder(deferred, mode)
                         }
-                    } else if (!rem.isFired) {
-                        scheduler.scheduleReminder(rem, mode, allowMissedCatchUp = true)
+
+                        val nextUtc = if (rem.isSnoozed && preservedBase > nowMillis + 10_000L) {
+                            preservedBase
+                        } else {
+                            JalaliCalendar.advanceRecurrenceToFutureUtc(
+                                baseUtcMillis = preservedBase,
+                                ruleName = rule.name,
+                                interval = safeInterval,
+                                afterUtcMillis = nowMillis + 10_000L,
+                                timeZoneId = tzId
+                            )
+                        }
+                        val advanced = rem.copy(
+                            triggerAtUtc = nextUtc,
+                            baseTriggerAtUtc = nextUtc,
+                            isSnoozed = false,
+                            isFired = false
+                        )
+                        repo.updateReminder(advanced)
+                        scheduler.scheduleReminder(advanced, mode)
+                    } else if (rem.triggerAtUtc >= nowMillis - 7L * 86_400_000L) {
+                        if (deliverMissedNotifications && !rem.isFired) {
+                            if (allowedByQuiet && allowedByRateCap) {
+                                val delivered = ReminderNotificationPresenter.showReminderNotification(
+                                    context = context,
+                                    reminder = rem,
+                                    linkedTask = linkedTask,
+                                    prefs = prefs,
+                                    isCatchUp = true
+                                )
+                                if (delivered) {
+                                    catchUpDeliveredCount++
+                                    repo.updateReminder(
+                                        rem.copy(
+                                            isFired = true,
+                                            isActive = false,
+                                            isSnoozed = false
+                                        )
+                                    )
+                                } else {
+                                    scheduler.scheduleReminder(rem, mode, allowMissedCatchUp = true)
+                                }
+                            } else {
+                                val deferredUtc = if (!allowedByQuiet) {
+                                    ReminderQuietHoursPolicy.nextAllowedTimeUtc(
+                                        nowMillis = nowMillis,
+                                        tzId = tzId,
+                                        quietStart = prefs.quietHoursStart,
+                                        quietEnd = prefs.quietHoursEnd
+                                    )
+                                } else {
+                                    nowMillis + 60 * 60_000L
+                                }
+                                val deferred = rem.copy(
+                                    triggerAtUtc = deferredUtc,
+                                    baseTriggerAtUtc = rem.effectiveBaseTriggerAtUtc(),
+                                    isSnoozed = true
+                                )
+                                repo.updateReminder(deferred)
+                                scheduler.scheduleReminder(deferred, mode)
+                            }
+                        } else if (!rem.isFired) {
+                            scheduler.scheduleReminder(rem, mode, allowMissedCatchUp = true)
+                        } else {
+                            repo.updateReminder(rem.copy(isActive = false))
+                        }
                     } else {
-                        repo.updateReminder(rem.copy(isActive = false))
+                        repo.updateReminder(rem.copy(isActive = false, isSnoozed = false))
+                        scheduler.cancelReminder(rem.id)
                     }
+                    reconciledCount++
                 } else {
-                    repo.updateReminder(rem.copy(isActive = false))
-                    scheduler.cancelReminder(rem.id)
+                    scheduler.scheduleReminder(rem, mode)
+                    reconciledCount++
                 }
-                reconciledCount++
-            } else {
-                scheduler.scheduleReminder(rem, mode)
-                reconciledCount++
             }
         }
         return reconciledCount
-    }
-
-    private fun isInQuietHours(nowMillis: Long, tzId: String, quietStart: Int, quietEnd: Int): Boolean {
-        val cal = Calendar.getInstance(JalaliCalendar.resolveTimeZone(tzId)).apply {
-            timeInMillis = nowMillis
-        }
-        val hour = cal.get(Calendar.HOUR_OF_DAY)
-        return if (quietStart > quietEnd) {
-            hour >= quietStart || hour < quietEnd
-        } else {
-            hour in quietStart until quietEnd
-        }
     }
 }
 

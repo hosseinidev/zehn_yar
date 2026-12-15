@@ -43,7 +43,8 @@ class AssistantToolExecutor(
     suspend fun executeTools(
         toolCalls: List<AiToolCall>,
         prefs: UserPreferences,
-        nowUtc: Long = System.currentTimeMillis()
+        nowUtc: Long = System.currentTimeMillis(),
+        expectedMemoryEpoch: Long? = null
     ): ToolExecutionReport {
         val executed = mutableListOf<String>()
         val findings = mutableListOf<String>()
@@ -242,40 +243,47 @@ class AssistantToolExecutor(
                 }
 
                 "expand_task" -> {
-                    val target = resolveTask(call, existingActive)
-                    if (target != null) {
-                        val mergedDescription = when {
-                            call.description.isNullOrBlank() -> target.description
-                            target.description.isBlank() -> call.description.trim()
-                            call.description.trim() in target.description -> target.description
-                            else -> "${target.description}\n${call.description.trim()}"
-                        }
-                        val updatedNextStep = call.nextStepHint?.takeIf { it.isNotBlank() } ?: target.nextStepHint
-                        val updatedMinutes = call.estimatedMinutes?.takeIf { it in 5..480 } ?: target.estimatedMinutes
-                        val updatedPriority = call.priority?.let {
-                            runCatching { TaskPriority.valueOf(it).name }.getOrNull()
-                        } ?: target.priority
-                        repo.updateTask(
-                            target.copy(
-                                description = mergedDescription,
-                                nextStepHint = updatedNextStep,
-                                estimatedMinutes = updatedMinutes,
-                                priority = updatedPriority
-                            )
-                        )
-                        val addedCount = call.subSteps.filter { it.isNotBlank() }.distinct().count { step ->
-                            repo.addSubStep(target.id, step)
-                            true
-                        }
-                        executed.add(
-                            if (addedCount > 0) {
-                                "تسک «${target.title}» با ${JalaliCalendar.toPersianDigits(addedCount.toString())} زیرمرحله و جزئیات بسط داده شد"
-                            } else {
-                                "جزئیات تسک «${target.title}» تکمیل شد"
+                    when (val res = resolveTaskMatch(call, existingActive)) {
+                        is TaskResolutionResult.Matched -> {
+                            val target = res.task
+                            val mergedDescription = when {
+                                call.description.isNullOrBlank() -> target.description
+                                target.description.isBlank() -> call.description.trim()
+                                call.description.trim() in target.description -> target.description
+                                else -> "${target.description}\n${call.description.trim()}"
                             }
-                        )
-                    } else {
-                        findings.add("تسکی برای بسط دادن پیدا نشد؛ ابتدا تسک را ثبت کن.")
+                            val updatedNextStep = call.nextStepHint?.takeIf { it.isNotBlank() } ?: target.nextStepHint
+                            val updatedMinutes = call.estimatedMinutes?.takeIf { it in 5..480 } ?: target.estimatedMinutes
+                            val updatedPriority = call.priority?.let {
+                                runCatching { TaskPriority.valueOf(it).name }.getOrNull()
+                            } ?: target.priority
+                            repo.updateTask(
+                                target.copy(
+                                    description = mergedDescription,
+                                    nextStepHint = updatedNextStep,
+                                    estimatedMinutes = updatedMinutes,
+                                    priority = updatedPriority
+                                )
+                            )
+                            val addedCount = call.subSteps.filter { it.isNotBlank() }.distinct().count { step ->
+                                repo.addSubStep(target.id, step)
+                                true
+                            }
+                            executed.add(
+                                if (addedCount > 0) {
+                                    "تسک «${target.title}» با ${JalaliCalendar.toPersianDigits(addedCount.toString())} زیرمرحله و جزئیات بسط داده شد"
+                                } else {
+                                    "جزئیات تسک «${target.title}» تکمیل شد"
+                                }
+                            )
+                        }
+                        is TaskResolutionResult.Ambiguous -> {
+                            val names = res.candidates.take(4).joinToString("، ") { "«${it.title}»" }
+                            findings.add("چند کار مشابه پیدا شد ($names)؛ لطفاً نام دقیق‌تر کار را مشخص کن تا اشتباهی بسط داده نشود.")
+                        }
+                        TaskResolutionResult.NotFound -> {
+                            findings.add("تسکی برای بسط دادن پیدا نشد؛ ابتدا تسک را ثبت کن.")
+                        }
                     }
                 }
 
@@ -295,97 +303,119 @@ class AssistantToolExecutor(
                         key = title,
                         content = content.take(200),
                         sourceType = "NOTE",
-                        linkedEntityId = noteId
+                        linkedEntityId = noteId,
+                        expectedEpoch = expectedMemoryEpoch
                     )
                     executed.add("یادداشت «$title» ذخیره شد")
                 }
 
                 "complete_task" -> {
-                    val target = resolveTask(call, existingActive)
-                    if (target != null) {
-                        val outcome = repo.completeTaskByIdDetailed(target.id)
-                        outcome?.canceledReminderIds?.forEach { reminderScheduler.cancelReminder(it) }
-                        outcome?.createdReminders?.forEach { nextRem ->
-                            val mode = runCatching {
-                                com.example.core.data.prefs.ReminderAlertMode.valueOf(nextRem.alertMode)
-                            }.getOrDefault(prefs.reminderAlertMode)
-                            reminderScheduler.scheduleReminder(nextRem, mode)
+                    when (val res = resolveTaskMatch(call, existingActive)) {
+                        is TaskResolutionResult.Matched -> {
+                            val target = res.task
+                            val outcome = repo.completeTaskByIdDetailed(target.id)
+                            outcome?.canceledReminderIds?.forEach { reminderScheduler.cancelReminder(it) }
+                            outcome?.createdReminders?.forEach { nextRem ->
+                                val mode = runCatching {
+                                    com.example.core.data.prefs.ReminderAlertMode.valueOf(nextRem.alertMode)
+                                }.getOrDefault(prefs.reminderAlertMode)
+                                reminderScheduler.scheduleReminder(nextRem, mode)
+                            }
+                            executed.add("آفرین! تسک «${target.title}» تکمیل شد")
                         }
-                        executed.add("آفرین! تسک «${target.title}» تکمیل شد")
-                    } else {
-                        findings.add("تسک مورد نظر برای تکمیل پیدا نشد.")
+                        is TaskResolutionResult.Ambiguous -> {
+                            val names = res.candidates.take(4).joinToString("، ") { "«${it.title}»" }
+                            findings.add("چند کار مشابه برای تکمیل پیدا شد ($names)؛ لطفاً نام دقیق‌تر را بگو.")
+                        }
+                        TaskResolutionResult.NotFound -> {
+                            findings.add("تسک مورد نظر برای تکمیل پیدا نشد.")
+                        }
                     }
                 }
 
                 "update_task" -> {
-                    val target = resolveTask(call, existingActive)
-                    if (target != null) {
-                        val newSched = computeScheduleUtc(call, nowUtc, prefs.timeZoneId) ?: target.scheduledAtUtc
-                        val newPriority = call.priority?.let {
-                            runCatching { TaskPriority.valueOf(it).name }.getOrNull()
-                        } ?: target.priority
-                        val newList = call.listType?.let {
-                            runCatching { TaskListType.valueOf(it).name }.getOrNull()
-                        } ?: target.listType
-                        val newRule = call.recurrenceRule?.let { parseRecurrenceRule(it).name } ?: target.recurrenceRule
-                        val newInterval = call.recurrenceInterval?.coerceAtLeast(1) ?: target.recurrenceInterval
-                        repo.updateTask(
-                            target.copy(
-                                title = call.title?.takeIf { it.isNotBlank() } ?: target.title,
-                                description = call.description?.takeIf { it.isNotBlank() } ?: target.description,
-                                scheduledAtUtc = newSched,
-                                scheduledTimeZoneId = if (newSched != null) prefs.timeZoneId else target.scheduledTimeZoneId,
-                                estimatedMinutes = call.estimatedMinutes?.takeIf { it in 5..480 } ?: target.estimatedMinutes,
-                                priority = newPriority,
-                                listType = newList,
-                                nextStepHint = call.nextStepHint?.takeIf { it.isNotBlank() } ?: target.nextStepHint,
-                                recurrenceRule = newRule,
-                                recurrenceInterval = newInterval
-                            )
-                        )
-                        call.subSteps.filter { it.isNotBlank() }.distinct().forEach { step ->
-                            repo.addSubStep(target.id, step)
-                        }
-                        if (newSched != null && newSched != target.scheduledAtUtc) {
-                            repo.getRemindersForTask(target.id).forEach { rem ->
-                                if (!rem.isLinkedToTaskSchedule()) return@forEach
-                                val offsetMs = (rem.offsetMinutesBeforeTask ?: 0).coerceAtLeast(0) * 60_000L
-                                val nextTrigger = newSched - offsetMs
-                                val updatedRem = rem.copy(
-                                    triggerAtUtc = nextTrigger,
-                                    baseTriggerAtUtc = nextTrigger,
-                                    repeatRule = newRule,
-                                    repeatInterval = newInterval,
-                                    scheduledTimeZoneId = prefs.timeZoneId,
-                                    isActive = rem.isActive,
-                                    isFired = if (rem.isActive) false else rem.isFired
+                    when (val res = resolveTaskMatch(call, existingActive)) {
+                        is TaskResolutionResult.Matched -> {
+                            val target = res.task
+                            val newSched = computeScheduleUtc(call, nowUtc, prefs.timeZoneId) ?: target.scheduledAtUtc
+                            val newPriority = call.priority?.let {
+                                runCatching { TaskPriority.valueOf(it).name }.getOrNull()
+                            } ?: target.priority
+                            val newList = call.listType?.let {
+                                runCatching { TaskListType.valueOf(it).name }.getOrNull()
+                            } ?: target.listType
+                            val newRule = call.recurrenceRule?.let { parseRecurrenceRule(it).name } ?: target.recurrenceRule
+                            val newInterval = call.recurrenceInterval?.coerceAtLeast(1) ?: target.recurrenceInterval
+                            repo.updateTask(
+                                target.copy(
+                                    title = call.title?.takeIf { it.isNotBlank() } ?: target.title,
+                                    description = call.description?.takeIf { it.isNotBlank() } ?: target.description,
+                                    scheduledAtUtc = newSched,
+                                    scheduledTimeZoneId = if (newSched != null) prefs.timeZoneId else target.scheduledTimeZoneId,
+                                    estimatedMinutes = call.estimatedMinutes?.takeIf { it in 5..480 } ?: target.estimatedMinutes,
+                                    priority = newPriority,
+                                    listType = newList,
+                                    nextStepHint = call.nextStepHint?.takeIf { it.isNotBlank() } ?: target.nextStepHint,
+                                    recurrenceRule = newRule,
+                                    recurrenceInterval = newInterval
                                 )
-                                repo.updateReminder(updatedRem)
-                                reminderScheduler.cancelReminder(updatedRem.id)
-                                if (updatedRem.isActive) {
-                                    val mode = runCatching {
-                                        com.example.core.data.prefs.ReminderAlertMode.valueOf(updatedRem.alertMode)
-                                    }.getOrDefault(prefs.reminderAlertMode)
-                                    reminderScheduler.scheduleReminder(updatedRem, mode)
+                            )
+                            call.subSteps.filter { it.isNotBlank() }.distinct().forEach { step ->
+                                repo.addSubStep(target.id, step)
+                            }
+                            if (newSched != null && newSched != target.scheduledAtUtc) {
+                                repo.getRemindersForTask(target.id).forEach { rem ->
+                                    if (!rem.isLinkedToTaskSchedule()) return@forEach
+                                    val offsetMs = (rem.offsetMinutesBeforeTask ?: 0).coerceAtLeast(0) * 60_000L
+                                    val nextTrigger = newSched - offsetMs
+                                    val updatedRem = rem.copy(
+                                        triggerAtUtc = nextTrigger,
+                                        baseTriggerAtUtc = nextTrigger,
+                                        repeatRule = newRule,
+                                        repeatInterval = newInterval,
+                                        scheduledTimeZoneId = prefs.timeZoneId,
+                                        isActive = rem.isActive,
+                                        isFired = if (rem.isActive) false else rem.isFired
+                                    )
+                                    repo.updateReminder(updatedRem)
+                                    reminderScheduler.cancelReminder(updatedRem.id)
+                                    if (updatedRem.isActive) {
+                                        val mode = runCatching {
+                                            com.example.core.data.prefs.ReminderAlertMode.valueOf(updatedRem.alertMode)
+                                        }.getOrDefault(prefs.reminderAlertMode)
+                                        reminderScheduler.scheduleReminder(updatedRem, mode)
+                                    }
                                 }
                             }
+                            executed.add("تسک «${target.title}» به‌روزرسانی شد")
                         }
-                        executed.add("تسک «${target.title}» به‌روزرسانی شد")
-                    } else {
-                        findings.add("تسک مورد نظر برای ویرایش یا زمان‌بندی پیدا نشد.")
+                        is TaskResolutionResult.Ambiguous -> {
+                            val names = res.candidates.take(4).joinToString("، ") { "«${it.title}»" }
+                            findings.add("چند کار مشابه برای ویرایش پیدا شد ($names)؛ لطفاً نام دقیق‌تر کار را بگو.")
+                        }
+                        TaskResolutionResult.NotFound -> {
+                            findings.add("تسک مورد نظر برای ویرایش یا زمان‌بندی پیدا نشد.")
+                        }
                     }
                 }
 
                 "delete_task" -> {
-                    val target = resolveTask(call, existingActive)
-                    if (target != null) {
-                        pendingConfirm = PendingConfirmationAction(
-                            descriptionFa = "آیا مطمئنی می‌خواهی تسک «${target.title}» حذف شود؟",
-                            toolCall = call,
-                            resolvedTaskId = target.id
-                        )
-                    } else {
-                        findings.add("تسک مورد نظر برای حذف پیدا نشد.")
+                    when (val res = resolveTaskMatch(call, existingActive)) {
+                        is TaskResolutionResult.Matched -> {
+                            val target = res.task
+                            pendingConfirm = PendingConfirmationAction(
+                                descriptionFa = "آیا مطمئنی می‌خواهی تسک «${target.title}» حذف شود؟",
+                                toolCall = call,
+                                resolvedTaskId = target.id
+                            )
+                        }
+                        is TaskResolutionResult.Ambiguous -> {
+                            val names = res.candidates.take(4).joinToString("، ") { "«${it.title}»" }
+                            findings.add("چند کار مشابه پیدا شد ($names)؛ برای جلوگیری از حذف اشتباه، نام دقیق‌تر را بگو.")
+                        }
+                        TaskResolutionResult.NotFound -> {
+                            findings.add("تسک مورد نظر برای حذف پیدا نشد.")
+                        }
                     }
                 }
 
@@ -447,7 +477,12 @@ class AssistantToolExecutor(
                     val key = call.memoryKey?.trim().orEmpty()
                     val value = call.memoryValue?.trim().orEmpty()
                     if (key.isNotBlank() && value.isNotBlank()) {
-                        repo.saveMemoryFact(key, value, "CONVERSATION")
+                        repo.saveMemoryFact(
+                            key = key,
+                            content = value,
+                            sourceType = "CONVERSATION",
+                            expectedEpoch = expectedMemoryEpoch
+                        )
                         executed.add("نکته «$key» در حافظه دستیار ذخیره شد")
                     }
                 }
@@ -471,9 +506,7 @@ class AssistantToolExecutor(
                 }
 
                 "generate_daily_plan" -> {
-                    val refreshedTasks = repo.getActiveTasksOnce()
-                    val plan = plannerEngine.buildAdaptivePlan(refreshedTasks, prefs, nowUtc)
-                    repo.replacePlanForDate(plan.jalaliDateKey, plan.slots)
+                    val plan = repo.rebuildTodayAdaptivePlan(plannerEngine, nowUtc, prefs)
                     val taskSlots = plan.slots.count { it.slotType == "TASK" || it.slotType == "FIXED_EVENT" }
                     executed.add("برنامه امروز با ${JalaliCalendar.toPersianDigits(taskSlots.toString())} فعالیت و استراحت‌های منظم ساخته شد")
                     observations.add("generate_daily_plan: $taskSlots اسلات برای امروز ساخته شد.")
@@ -501,14 +534,57 @@ class AssistantToolExecutor(
         raw?.trim()?.let { r -> runCatching { RecurrenceRule.valueOf(r) }.getOrNull() }
             ?: RecurrenceRule.NONE
 
-    private suspend fun resolveTask(call: AiToolCall, active: List<TaskEntity>): TaskEntity? {
+    private sealed interface TaskResolutionResult {
+        data class Matched(val task: TaskEntity) : TaskResolutionResult
+        data class Ambiguous(val candidates: List<TaskEntity>) : TaskResolutionResult
+        data object NotFound : TaskResolutionResult
+    }
+
+    private suspend fun resolveTaskMatch(call: AiToolCall, active: List<TaskEntity>): TaskResolutionResult {
         call.targetTaskId?.let { id ->
-            active.firstOrNull { it.id == id }?.let { return it }
-            repo.getTaskById(id)?.let { return it }
+            active.firstOrNull { it.id == id }?.let { return TaskResolutionResult.Matched(it) }
+            repo.getTaskById(id)?.let { return TaskResolutionResult.Matched(it) }
         }
-        val query = call.searchQuery?.trim() ?: call.title?.trim() ?: return null
-        return active.firstOrNull { it.title.contains(query, ignoreCase = true) }
-            ?: repo.searchTasks(query).firstOrNull()
+        val rawQuery = (call.searchQuery?.trim() ?: call.title?.trim()).orEmpty()
+        if (rawQuery.isBlank()) return TaskResolutionResult.NotFound
+
+        val normQuery = PersianTextNormalizer.normalizeForSearch(rawQuery)
+        val compactQuery = PersianTextNormalizer.normalizeTokenCompact(rawQuery)
+        val queryTokens = normQuery.split(' ').filter { it.isNotBlank() }
+
+        fun pickTier(matches: List<TaskEntity>): TaskResolutionResult? = when {
+            matches.size == 1 -> TaskResolutionResult.Matched(matches.first())
+            matches.size > 1 -> TaskResolutionResult.Ambiguous(matches)
+            else -> null
+        }
+
+        // Tier 1: Exact normalized title match
+        pickTier(
+            active.filter {
+                val nt = PersianTextNormalizer.normalizeForSearch(it.title)
+                nt == normQuery || PersianTextNormalizer.normalizeTokenCompact(it.title) == compactQuery
+            }
+        )?.let { return it }
+
+        // Tier 2: Whole-token phrase / word-boundary title match (e.g. "پروژه 2" matches "ارسال پروژه 2", not "پروژه 1" or "پروژه 20")
+        if (queryTokens.isNotEmpty()) {
+            val wholeTokenMatches = active.filter { task ->
+                val titleTokens = PersianTextNormalizer.normalizeForSearch(task.title)
+                    .split(Regex("[\\s،.؛:؟!\\-]+"))
+                    .filter { it.isNotBlank() }
+                queryTokens.all { qTok -> titleTokens.any { it == qTok } }
+            }
+            pickTier(wholeTokenMatches)?.let { return it }
+        }
+
+        // Tier 3: Substring title match (title ONLY — never silently match description/category)
+        pickTier(
+            active.filter {
+                PersianTextNormalizer.normalizeForSearch(it.title).contains(normQuery)
+            }
+        )?.let { return it }
+
+        return TaskResolutionResult.NotFound
     }
 
     private fun computeScheduleUtc(call: AiToolCall, nowUtc: Long, tzId: String): Long? {
@@ -518,6 +594,10 @@ class AssistantToolExecutor(
         if (day == null && hour == null) return null
 
         val effectiveDay = when {
+            day == 0 && hour != null && hour in 0..4 -> {
+                val (currentHour, _) = JalaliCalendar.getLocalTimeParts(nowUtc, tzId)
+                if (currentHour >= 5) 1 else 0
+            }
             day != null -> day
             hour != null -> {
                 val todayCandidate = JalaliCalendar.combineDayOffsetAndTime(nowUtc, 0, hour, minute, tzId)

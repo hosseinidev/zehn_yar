@@ -206,7 +206,7 @@ class BugFixesRegressionTest {
         sqliteHelper.writableDatabase.close()
 
         val upgraded = Room.databaseBuilder(context, AppDatabase::class.java, dbName)
-            .addMigrations(AppDatabase.MIGRATION_1_2, AppDatabase.MIGRATION_2_3)
+            .addMigrations(AppDatabase.MIGRATION_1_2, AppDatabase.MIGRATION_2_3, AppDatabase.MIGRATION_3_4)
             .allowMainThreadQueries()
             .build()
         val migratedTasks = upgraded.taskDao().getActiveTasksOnce("")
@@ -215,10 +215,14 @@ class BugFixesRegressionTest {
         assertEquals(1, migratedTasks.size)
         assertEquals("تسک نسخه ۲", migratedTasks.first().title)
         assertTrue(migratedTasks.first().syncId.startsWith("legacy-task-"))
+        assertEquals(1L, migratedTasks.first().syncRevision)
+        assertFalse(migratedTasks.first().hasSyncedRemotely)
         assertEquals(1, migratedNotes.size)
         assertTrue(migratedNotes.first().syncId.startsWith("legacy-note-"))
         assertEquals(1, migratedRems.size)
         assertEquals(987654321L, migratedRems.first().baseTriggerAtUtc)
+        assertFalse(migratedRems.first().isSnoozed)
+        assertFalse(migratedRems.first().disabledByTaskCompletion)
         upgraded.close()
     }
 
@@ -496,13 +500,17 @@ class BugFixesRegressionTest {
         try {
             vm.snoozeReminder(recId, 15)
             waitUntilMain {
-                runBlocking(Dispatchers.IO) { (vm.repo.getReminderById(recId)?.snoozeCount ?: 0) == 1 }
+                !com.example.reminders.ReminderLockRegistry.mutexFor(recId).isLocked &&
+                    runBlocking(Dispatchers.IO) { (vm.repo.getReminderById(recId)?.snoozeCount ?: 0) == 1 }
             }
             val snoozed = runBlocking(Dispatchers.IO) { vm.repo.getReminderById(recId)!! }
             assertEquals(origBase, snoozed.baseTriggerAtUtc)
             assertTrue(snoozed.triggerAtUtc > origBase)
         } finally {
             store.clear()
+            waitUntilMain {
+                !com.example.reminders.ReminderLockRegistry.mutexFor(recId).isLocked
+            }
         }
 
         runBlocking(Dispatchers.IO) {
@@ -715,6 +723,6 @@ class BugFixesRegressionTest {
         composeRule.onNodeWithText("تمرکز آرام (۱۵ دقیقه‌ای)").assertIsDisplayed()
         composeRule.onNodeWithText("ثبت تمرکز").performClick()
         composeRule.waitForIdle()
-        assertNotNull(completedMinutes)
+        assertEquals(0, completedMinutes)
     }
 }

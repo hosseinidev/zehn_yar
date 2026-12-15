@@ -384,7 +384,7 @@ class ExampleRobolectricTest {
         sqliteHelper.writableDatabase.close()
 
         val upgradedDb = androidx.room.Room.databaseBuilder(context, AppDatabase::class.java, dbName)
-            .addMigrations(AppDatabase.MIGRATION_1_2, AppDatabase.MIGRATION_2_3)
+            .addMigrations(AppDatabase.MIGRATION_1_2, AppDatabase.MIGRATION_2_3, AppDatabase.MIGRATION_3_4)
             .allowMainThreadQueries()
             .build()
         val tasks = upgradedDb.taskDao().getActiveTasksOnce()

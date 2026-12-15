@@ -146,7 +146,7 @@ fun AssistantScreen(
                 inputText = ""
             }
             is VoiceUiState.ListeningDictation -> {
-                if (vs.partialText.isNotBlank()) {
+                if (!vs.isLoading && vs.partialText.isNotBlank()) {
                     inputText = vs.partialText
                 }
             }
@@ -593,9 +593,13 @@ fun AssistantScreen(
                     onValueChange = { inputText = it },
                     placeholder = {
                         Text(
-                            text = when (uiState.voiceState) {
+                            text = when (val vs = uiState.voiceState) {
                                 is VoiceUiState.RecordingAudio -> "در حال ضبط صدا... برای ارسال دکمه توقف را بزن"
-                                is VoiceUiState.ListeningDictation -> "در حال شنیدن فارسی..."
+                                is VoiceUiState.ListeningDictation -> if (vs.isLoading) {
+                                    "در حال بارگذاری مدل فارسی آفلاین..."
+                                } else {
+                                    "در حال شنیدن فارسی..."
+                                }
                                 else -> "بگو چه کاری داری..."
                             },
                             color = MaterialTheme.colorScheme.onSurfaceVariant

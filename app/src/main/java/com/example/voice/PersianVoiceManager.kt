@@ -47,7 +47,10 @@ sealed interface VoiceUiState {
         val elapsedSeconds: Int = 0,
         val amplitude: Float = 0f
     ) : VoiceUiState
-    data class ListeningDictation(val partialText: String = "") : VoiceUiState
+    data class ListeningDictation(
+        val partialText: String = "",
+        val isLoading: Boolean = false
+    ) : VoiceUiState
     data class AudioCaptured(val audioBytes: ByteArray, val mimeType: String = "audio/mp4") : VoiceUiState
     data class DictationResult(val text: String) : VoiceUiState
     data class Error(val messageFa: String) : VoiceUiState
@@ -97,6 +100,7 @@ class PersianVoiceManager(
 
     private var voskModel: Model? = null
     private var voskModelLoadedPath: String? = null
+    private var voskLoadJob: Job? = null
     private var voskSpeechService: SpeechService? = null
     private val voskSegments = mutableListOf<String>()
     private var voskLatestPartial: String = ""
@@ -159,18 +163,22 @@ class PersianVoiceManager(
     }
 
     fun stopVoiceInput() {
-        when (_voiceState.value) {
+        when (val current = _voiceState.value) {
             is VoiceUiState.RecordingAudio -> stopAndEmitAudioRecording()
             is VoiceUiState.ListeningDictation -> {
-                if (voskSpeechService != null) {
-                    runCatching { voskSpeechService?.stop() }
-                } else {
-                    val activeRecognizer = speechRecognizer
-                    if (activeRecognizer != null) {
-                        runOnMain { runCatching { activeRecognizer.stopListening() } }
-                    } else {
-                        _voiceState.value = VoiceUiState.Idle
+                val activeVosk = synchronized(voskLock) { voskSpeechService }
+                when {
+                    current.isLoading && activeVosk == null -> cancelVoiceInput()
+                    activeVosk != null -> runCatching { activeVosk.stop() }
+                    speechRecognizer != null -> {
+                        val activeRecognizer = speechRecognizer
+                        if (activeRecognizer != null) {
+                            runOnMain { runCatching { activeRecognizer.stopListening() } }
+                        } else {
+                            cancelVoiceInput()
+                        }
                     }
+                    else -> cancelVoiceInput()
                 }
             }
             else -> cancelVoiceInput()
@@ -320,27 +328,46 @@ class PersianVoiceManager(
             voskSegments.clear()
             voskLatestPartial = ""
         }
-        _voiceState.value = VoiceUiState.ListeningDictation("در حال بارگذاری مدل فارسی آفلاین...")
+        _voiceState.value = VoiceUiState.ListeningDictation(partialText = "", isLoading = true)
 
-        scope.launch {
+        voskLoadJob = scope.launch {
             try {
                 val loadedModel = withContext(Dispatchers.IO) {
+                    if (!isActive || sessionId != voiceSessionCounter.get()) return@withContext null
                     val existing = voskModel
                     if (existing != null && voskModelLoadedPath == modelPath) {
                         existing
                     } else {
                         runCatching { existing?.close() }
-                        Model(modelPath).also {
-                            voskModel = it
+                        val created = Model(modelPath)
+                        if (isActive && sessionId == voiceSessionCounter.get()) {
+                            voskModel = created
                             voskModelLoadedPath = modelPath
+                            created
+                        } else {
+                            runCatching { created.close() }
+                            null
                         }
                     }
                 }
-                if (sessionId != voiceSessionCounter.get()) return@launch
+                if (!isActive || loadedModel == null || sessionId != voiceSessionCounter.get()) {
+                    return@launch
+                }
                 val recognizer = Recognizer(loadedModel, 16_000.0f)
                 val service = SpeechService(recognizer, 16_000.0f)
-                voskSpeechService = service
-                _voiceState.value = VoiceUiState.ListeningDictation("")
+                val attached = synchronized(voskLock) {
+                    if (isActive && sessionId == voiceSessionCounter.get()) {
+                        voskSpeechService = service
+                        true
+                    } else {
+                        false
+                    }
+                }
+                if (!attached) {
+                    runCatching { service.shutdown() }
+                    return@launch
+                }
+                _voiceState.value = VoiceUiState.ListeningDictation(partialText = "", isLoading = false)
 
                 service.startListening(object : VoskRecognitionListener {
                     override fun onPartialResult(hypothesis: String?) {
@@ -439,11 +466,17 @@ class PersianVoiceManager(
     }
 
     private fun stopVoskInternal() {
-        runCatching {
-            voskSpeechService?.stop()
-            voskSpeechService?.shutdown()
+        voskLoadJob?.cancel()
+        voskLoadJob = null
+        synchronized(voskLock) {
+            runCatching {
+                voskSpeechService?.stop()
+                voskSpeechService?.shutdown()
+            }
+            voskSpeechService = null
+            voskSegments.clear()
+            voskLatestPartial = ""
         }
-        voskSpeechService = null
     }
 
     private fun extractVoskJsonField(raw: String?, field: String): String {

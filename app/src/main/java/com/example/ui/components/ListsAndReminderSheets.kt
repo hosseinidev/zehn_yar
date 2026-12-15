@@ -162,6 +162,7 @@ private fun ReminderEditorScaffoldContent(
     var repeatRule by remember { mutableStateOf(initialDraft.repeatRule) }
     var repeatInterval by remember { mutableIntStateOf(initialDraft.repeatInterval.coerceAtLeast(1)) }
     var offsetMinutes by remember { mutableStateOf(initialDraft.offsetMinutesBeforeTask) }
+    var isActive by remember { mutableStateOf(initialDraft.isActive) }
 
     val initTrigger = if (initialDraft.triggerAtUtc > 0L) initialDraft.triggerAtUtc else now + 30 * 60_000L
     val initJalali = remember(initTrigger, tzId) { JalaliCalendar.fromUtcMillis(initTrigger, tzId) }
@@ -383,6 +384,23 @@ private fun ReminderEditorScaffoldContent(
                 Switch(checked = isImportant, onCheckedChange = { isImportant = it })
             }
 
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "وضعیت فعال بودن یادآور",
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.weight(1f)
+                )
+                Switch(
+                    checked = isActive,
+                    onCheckedChange = { isActive = it },
+                    modifier = Modifier.testTag("reminder_editor_active_switch")
+                )
+            }
+
             Text("نوع اعلان و نمایش", style = MaterialTheme.typography.labelLarge)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 ReminderAlertMode.entries.forEach { mode ->
@@ -452,6 +470,11 @@ private fun ReminderEditorScaffoldContent(
                     } else {
                         ReminderLinkType.INDEPENDENT.name
                     }
+                    val scheduleChanged = initialDraft.id <= 0L ||
+                        resolvedTrigger != initialDraft.triggerAtUtc ||
+                        repeatRule != initialDraft.repeatRule ||
+                        repeatInterval != initialDraft.repeatInterval
+                    val reActivated = isActive && !initialDraft.isActive
                     val draft = initialDraft.copy(
                         title = title.trim(),
                         message = message.trim(),
@@ -462,9 +485,14 @@ private fun ReminderEditorScaffoldContent(
                         repeatInterval = repeatInterval,
                         isImportant = isImportant,
                         offsetMinutesBeforeTask = offsetMinutes,
-                        isActive = true,
-                        isFired = false,
-                        baseTriggerAtUtc = resolvedTrigger,
+                        isActive = isActive,
+                        isFired = if (scheduleChanged || reActivated) false else initialDraft.isFired,
+                        isSnoozed = if (scheduleChanged) false else initialDraft.isSnoozed,
+                        baseTriggerAtUtc = if (scheduleChanged || initialDraft.baseTriggerAtUtc <= 0L) {
+                            resolvedTrigger
+                        } else {
+                            initialDraft.baseTriggerAtUtc
+                        },
                         scheduleLinkType = resolvedLinkType
                     )
                     onSave(draft, linkedTaskId)

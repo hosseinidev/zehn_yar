@@ -39,12 +39,11 @@ class SchedulingAgent(
     suspend fun refreshTodayAdaptivePlan(
         prefs: UserPreferences,
         nowUtc: Long = System.currentTimeMillis()
-    ): DailyPlanBuildResult {
-        val active = repo.getActiveTasksOnce()
-        val result = plannerEngine.buildAdaptivePlan(active, prefs, nowUtc)
-        repo.replacePlanForDate(result.jalaliDateKey, result.slots)
-        return result
-    }
+    ): DailyPlanBuildResult = repo.rebuildTodayAdaptivePlan(
+        plannerEngine = plannerEngine,
+        nowUtc = nowUtc,
+        overridePrefs = prefs
+    )
 }
 
 class ReminderAgent(

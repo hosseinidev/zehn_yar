@@ -116,13 +116,15 @@ class AgentCoordinator(
         }
 
         // Standard task / reminder / note / query execution via AiRouter + ExecutionAndValidationLayer
+        val turnEpoch = repo.currentMemoryEpoch()
         val routed = aiRouter.sendTurn(rawMessage, prefs)
         return processRoutedAiTurn(
             userPromptText = rawMessage,
             classification = classification,
             pass1Routed = routed,
             prefs = prefs,
-            nowUtc = nowUtc
+            nowUtc = nowUtc,
+            turnMemoryEpoch = turnEpoch
         )
     }
 
@@ -132,6 +134,7 @@ class AgentCoordinator(
         prefs: UserPreferences,
         nowUtc: Long = System.currentTimeMillis()
     ): Pair<String, AgentTurnOutcome> {
+        val turnEpoch = repo.currentMemoryEpoch()
         memory.updateState(AgentExecutionState.RECEIVED)
         val routed = aiRouter.sendVoiceTurn(audioBytes, mimeType, prefs)
         val transcript = routed.result.structured.transcribedUserTextFa
@@ -157,7 +160,8 @@ class AgentCoordinator(
             classification = classification,
             pass1Routed = routed,
             prefs = prefs,
-            nowUtc = nowUtc
+            nowUtc = nowUtc,
+            turnMemoryEpoch = turnEpoch
         )
     }
 
@@ -165,6 +169,7 @@ class AgentCoordinator(
         prefs: UserPreferences,
         nowUtc: Long = System.currentTimeMillis()
     ): AgentTurnOutcome {
+        val turnEpoch = repo.currentMemoryEpoch()
         val plan = memory.activeProposedPlan
             ?: return AgentTurnOutcome(
                 state = AgentExecutionState.FAILED,
@@ -173,7 +178,12 @@ class AgentCoordinator(
             )
 
         memory.updateState(AgentExecutionState.EXECUTING)
-        val verification = executionLayer.executeAndVerifyProposedPlan(plan, prefs, nowUtc)
+        val verification = executionLayer.executeAndVerifyProposedPlan(
+            plan = plan,
+            prefs = prefs,
+            nowUtc = nowUtc,
+            expectedMemoryEpoch = turnEpoch
+        )
         if (!verification.verified) {
             memory.updateState(AgentExecutionState.FAILED)
             return AgentTurnOutcome(
@@ -212,7 +222,8 @@ class AgentCoordinator(
         classification: IntentClassification,
         pass1Routed: RoutedAiResponse,
         prefs: UserPreferences,
-        nowUtc: Long
+        nowUtc: Long,
+        turnMemoryEpoch: Long = repo.currentMemoryEpoch()
     ): AgentTurnOutcome {
         memory.updateState(AgentExecutionState.EXECUTING)
         val readTools = setOf("search_tasks", "search_notes", "search_user_memory", "get_overdue_tasks")
@@ -222,7 +233,8 @@ class AgentCoordinator(
         val (execReport1, verification1) = executionLayer.executeAndVerifyTools(
             toolCalls = pass1Structured.toolCalls,
             prefs = prefs,
-            nowUtc = nowUtc
+            nowUtc = nowUtc,
+            expectedMemoryEpoch = turnMemoryEpoch
         )
 
         var finalResult = pass1Result
@@ -248,7 +260,12 @@ class AgentCoordinator(
 
             if (pass2Routed != null && pass2Routed.result.providerId != AiProviderId.OFFLINE_NLP) {
                 val followUpCalls = pass2Routed.result.structured.toolCalls.filter { it.toolName !in readTools }
-                val (execReport2, verification2) = executionLayer.executeAndVerifyTools(followUpCalls, prefs, nowUtc)
+                val (execReport2, verification2) = executionLayer.executeAndVerifyTools(
+                    toolCalls = followUpCalls,
+                    prefs = prefs,
+                    nowUtc = nowUtc,
+                    expectedMemoryEpoch = turnMemoryEpoch
+                )
                 allExecuted.addAll(execReport2.executedSummariesFa)
                 if (execReport2.dynamicFindingsFa.isNotEmpty()) {
                     finalFindings = execReport2.dynamicFindingsFa
@@ -290,6 +307,11 @@ class AgentCoordinator(
                 if (finalFindings.isNotEmpty()) {
                     append("\n\n")
                     append(finalFindings.joinToString("\n"))
+                }
+                val partialErr = finalVerification.verificationErrorFa
+                if (!partialErr.isNullOrBlank() && finalFindings.none { partialErr in it }) {
+                    append("\n\n")
+                    append(partialErr)
                 }
             }
             if (!finalStructured.followUpQuestionFa.isNullOrBlank()) {

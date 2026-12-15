@@ -21,7 +21,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ActivityLogEntity::class,
         AiUsageLogEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -183,6 +183,54 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `tasks` ADD COLUMN `syncRevision` INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE `tasks` ADD COLUMN `hasSyncedRemotely` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("UPDATE `tasks` SET `hasSyncedRemotely` = 1 WHERE `syncState` = 'SYNCED'")
+
+                db.execSQL("ALTER TABLE `notes` ADD COLUMN `syncRevision` INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE `notes` ADD COLUMN `hasSyncedRemotely` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("UPDATE `notes` SET `hasSyncedRemotely` = 1 WHERE `syncState` = 'SYNCED'")
+
+                db.execSQL("ALTER TABLE `reminders` ADD COLUMN `disabledByTaskCompletion` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `reminders` ADD COLUMN `isSnoozed` INTEGER NOT NULL DEFAULT 0")
+
+                // Safe legacy scheduleLinkType backfill without destructive offset guessing:
+                // - explicit valid offset >= 0 -> RELATIVE_TO_TASK
+                // - exact trigger timestamp match with scheduledAtUtc -> RELATIVE_TO_TASK (offset = 0)
+                // - all other ambiguous/standalone reminders -> INDEPENDENT
+                db.execSQL(
+                    """
+                    UPDATE `reminders`
+                    SET `scheduleLinkType` = 'RELATIVE_TO_TASK'
+                    WHERE `scheduleLinkType` = '' AND `taskId` IS NOT NULL
+                      AND `offsetMinutesBeforeTask` IS NOT NULL AND `offsetMinutesBeforeTask` >= 0
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    UPDATE `reminders`
+                    SET `scheduleLinkType` = 'RELATIVE_TO_TASK', `offsetMinutesBeforeTask` = 0
+                    WHERE `scheduleLinkType` = '' AND `taskId` IS NOT NULL AND `offsetMinutesBeforeTask` IS NULL
+                      AND EXISTS (
+                          SELECT 1 FROM `tasks`
+                          WHERE `tasks`.`id` = `reminders`.`taskId`
+                            AND `tasks`.`scheduledAtUtc` IS NOT NULL
+                            AND `tasks`.`scheduledAtUtc` = `reminders`.`triggerAtUtc`
+                      )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    UPDATE `reminders`
+                    SET `scheduleLinkType` = 'INDEPENDENT'
+                    WHERE `scheduleLinkType` = ''
+                    """.trimIndent()
+                )
+            }
+        }
+
         @Volatile
         private var INSTANCE: AppDatabase? = null
 
@@ -193,7 +241,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "zehnyar_local.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .build()
                     .also { INSTANCE = it }
             }

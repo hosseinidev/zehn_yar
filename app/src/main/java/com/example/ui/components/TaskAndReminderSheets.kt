@@ -91,7 +91,8 @@ data class ReminderDraft(
     val isFired: Boolean = false,
     val snoozeCount: Int = 0,
     val baseTriggerAtUtc: Long = 0L,
-    val scheduleLinkType: String = ""
+    val scheduleLinkType: String = "",
+    val isSnoozed: Boolean = false
 )
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -189,7 +190,8 @@ fun TaskEditorSheet(
                         isFired = r.isFired,
                         snoozeCount = r.snoozeCount,
                         baseTriggerAtUtc = r.effectiveBaseTriggerAtUtc(),
-                        scheduleLinkType = r.scheduleLinkType
+                        scheduleLinkType = r.scheduleLinkType,
+                        isSnoozed = r.isSnoozed
                     )
                 )
             }
@@ -672,10 +674,13 @@ fun TaskEditorSheet(
                             } else {
                                 d.triggerAtUtc
                             }
+                            val scheduleChanged = resolvedTrigger != d.triggerAtUtc
                             d.copy(
                                 title = d.title.ifBlank { title.trim() },
                                 triggerAtUtc = resolvedTrigger,
-                                baseTriggerAtUtc = if (d.baseTriggerAtUtc > 0L && resolvedTrigger == d.triggerAtUtc) d.baseTriggerAtUtc else resolvedTrigger,
+                                baseTriggerAtUtc = if (!scheduleChanged && d.baseTriggerAtUtc > 0L) d.baseTriggerAtUtc else resolvedTrigger,
+                                isFired = if (scheduleChanged) false else d.isFired,
+                                isSnoozed = if (scheduleChanged) false else d.isSnoozed,
                                 scheduleLinkType = if (isRelative) ReminderLinkType.RELATIVE_TO_TASK.name else ReminderLinkType.INDEPENDENT.name
                             )
                         }

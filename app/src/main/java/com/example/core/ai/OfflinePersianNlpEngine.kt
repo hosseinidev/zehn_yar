@@ -34,7 +34,7 @@ class OfflinePersianNlpEngine : AiProvider {
         nowUtc: Long = System.currentTimeMillis(),
         timeZoneId: String = JalaliCalendar.deviceZoneId()
     ): AiStructuredReply {
-        val normalized = JalaliCalendar.toEnglishDigits(rawInput).trim()
+        val normalized = PersianTextNormalizer.normalizeForParsing(rawInput)
         if (normalized.isBlank()) {
             return AiStructuredReply("پیامت خالی بود؛ هر وقت آماده بودی بگو چه کاری در ذهنت هست.")
         }
@@ -57,6 +57,13 @@ class OfflinePersianNlpEngine : AiProvider {
             return AiStructuredReply(
                 assistantReplyFa = "برنامه امروزت را با توجه به زمان و سطح انرژیت می‌چینم.",
                 toolCalls = listOf(AiToolCall(toolName = "generate_daily_plan"))
+            )
+        }
+
+        if (isNegatedExpandQuery(normalized)) {
+            return AiStructuredReply(
+                assistantReplyFa = "باشه، بدون تغییر یا خرد کردن این کار نگهش داشتم.",
+                toolCalls = emptyList()
             )
         }
 
@@ -94,18 +101,47 @@ class OfflinePersianNlpEngine : AiProvider {
         // Split compound Persian sentences cleanly
         val clauses = splitPersianClauses(normalized)
         val calls = mutableListOf<AiToolCall>()
+        val invalidTimeTokens = mutableListOf<String>()
+        val negatedNoticeClauses = mutableListOf<String>()
         var missingTimeCount = 0
+
+        val completePhrases = listOf(
+            "انجام شد", "انجامش دادم", "انجام دادم",
+            "تموم شد", "تمومش کردم", "تموم کردم",
+            "تمام شد", "تمام کردم",
+            "تکمیل شد", "تکمیلش کن", "تکمیل کن",
+            "تیکش بزن", "تیک بزن", "تیک بخوره"
+        )
+        val deletePhrases = listOf(
+            "حذفش کن", "حذف کن", "پاکش کن", "پاک کن", "دیلیت کن", "بنداز دور", "حذف شود"
+        )
+        val reschedulePhrases = listOf(
+            "به تعویق بنداز", "تعویق بنداز", "عقب بنداز", "بنداز",
+            "تغییر بده", "عوض کن", "منتقل کن", "انتقال بده", "جا به جا کن", "جابجا کن"
+        )
 
         for (clause in clauses) {
             if (clause.length < 3) continue
-            val dayOffset = detectDayOffset(clause, nowUtc, timeZoneId)
-            val (hour24, minute) = detectTime24h(clause)
+            val timeResult = detectTime24hDetailed(clause)
+            if (timeResult.invalidToken != null) {
+                invalidTimeTokens.add(timeResult.invalidToken)
+                continue
+            }
+
+            if (isNegatedModificationClause(clause)) {
+                negatedNoticeClauses.add(clause)
+                continue
+            }
+
+            val hour24 = timeResult.hour24
+            val minute = timeResult.minute
+            val dayOffset = detectDayOffset(clause, nowUtc, timeZoneId, hour24)
             val explicitDuration = detectExplicitDurationMinutes(clause)
             val (recurrenceRule, recurrenceInterval) = detectRecurrence(clause)
             val isReminder = containsAny(clause, listOf("یادم بنداز", "یادآوری", "فراموش نکنم", "یادم نره"))
             val isNote = containsAny(clause, listOf("یادداشت کن", "یادداشت", "ایده دارم", "ایده:", "بنویس"))
-            val isComplete = containsAny(clause, listOf("انجام شد", "تموم شد", "تکمیل شد", "تیک بزن", "تیک بخوره"))
-            val isDelete = containsAny(clause, listOf("حذف کن", "پاک کن", "حذفش کن", "دیلیت کن"))
+            val isComplete = containsAny(clause, completePhrases)
+            val isDelete = containsAny(clause, deletePhrases)
             val isReschedule = !isReminder && !isNote && !isComplete && !isDelete &&
                 isRescheduleOrPostpone(clause)
 
@@ -121,27 +157,15 @@ class OfflinePersianNlpEngine : AiProvider {
 
             when {
                 isComplete -> {
-                    val query = extractActionTargetQuery(
-                        clause,
-                        listOf("انجام شد", "تموم شد", "تکمیل شد", "تیک بزن", "تیک بخوره")
-                    ).ifBlank { shortTitle }
+                    val query = extractActionTargetQuery(clause, completePhrases).ifBlank { shortTitle }
                     calls.add(AiToolCall(toolName = "complete_task", searchQuery = query))
                 }
                 isDelete -> {
-                    val query = extractActionTargetQuery(
-                        clause,
-                        listOf("حذف کن", "پاک کن", "حذفش کن", "دیلیت کن")
-                    ).ifBlank { shortTitle }
+                    val query = extractActionTargetQuery(clause, deletePhrases).ifBlank { shortTitle }
                     calls.add(AiToolCall(toolName = "delete_task", searchQuery = query))
                 }
                 isReschedule -> {
-                    val query = extractActionTargetQuery(
-                        clause,
-                        listOf(
-                            "به تعویق بنداز", "تعویق بنداز", "عقب بنداز", "بنداز",
-                            "تغییر بده", "عوض کن", "منتقل کن", "انتقال بده", "جا به جا کن", "جابجا کن"
-                        )
-                    ).ifBlank { shortTitle }
+                    val query = extractActionTargetQuery(clause, reschedulePhrases).ifBlank { shortTitle }
                     calls.add(
                         AiToolCall(
                             toolName = "update_task",
@@ -214,14 +238,35 @@ class OfflinePersianNlpEngine : AiProvider {
         }
 
         if (calls.isEmpty()) {
+            if (invalidTimeTokens.isNotEmpty()) {
+                val invalidList = invalidTimeTokens.joinToString("، ") { "«$it»" }
+                return AiStructuredReply(
+                    assistantReplyFa = "زمان $invalidList معتبر نیست؛ ساعت باید بین ۰ تا ۲۳ و دقیقه بین ۰ تا ۵۹ باشد، بنابراین موردی ثبت نشد.",
+                    followUpQuestionFa = "لطفاً ساعت صحیح را بگو تا دقیق ثبتش کنم."
+                )
+            }
+            if (negatedNoticeClauses.isNotEmpty()) {
+                return AiStructuredReply(
+                    assistantReplyFa = "متوجه شدم؛ مطابق گفته‌ات هیچ تغییری (تکمیل، حذف یا جابه‌جایی) روی کارها اعمال نکردم."
+                )
+            }
             return AiStructuredReply(
                 assistantReplyFa = "پیامت را شنیدم. اگر دوست داری آن را به عنوان کار یا یادداشت ثبت کنم، با یک جمله کوتاه مثل «فردا ساعت ۱۰ به علی زنگ بزنم» بگو."
             )
         }
 
-        val followUp = if (missingTimeCount > 0) {
-            "برای موردی که زمانش مشخص نیست، دوست داری چه ساعتی یا چه روزی انجامش بدی؟"
-        } else null
+        val followUpParts = mutableListOf<String>()
+        if (invalidTimeTokens.isNotEmpty()) {
+            val invalidList = invalidTimeTokens.joinToString("، ") { "«$it»" }
+            followUpParts.add("زمان $invalidList معتبر نیست (ساعت ۰ تا ۲۳ و دقیقه ۰ تا ۵۹)؛ این بخش ثبت نشد.")
+        }
+        if (negatedNoticeClauses.isNotEmpty()) {
+            followUpParts.add("برای بخش منفی پیام، تغییری در وضعیت کارها اعمال نشد.")
+        }
+        if (missingTimeCount > 0) {
+            followUpParts.add("برای موردی که زمانش مشخص نیست، دوست داری چه ساعتی یا چه روزی انجامش بدی؟")
+        }
+        val followUp = followUpParts.takeIf { it.isNotEmpty() }?.joinToString("\n")
 
         val summary = if (calls.size == 1) {
             val item = calls.first()
@@ -280,12 +325,21 @@ class OfflinePersianNlpEngine : AiProvider {
         return merged
     }
 
-    private fun detectDayOffset(clause: String, nowUtc: Long, timeZoneId: String): Int? {
+    private fun detectDayOffset(
+        clause: String,
+        nowUtc: Long,
+        timeZoneId: String,
+        parsedHour24: Int? = null
+    ): Int? {
         val boundaryLeft = "(?:^|(?<=[\\s،.؛:؟!\\-]))"
         val boundaryRight = "(?=$|[\\s،.؛:؟!\\-])"
         if (Regex("${boundaryLeft}پس[\\s\u200c]*فردا$boundaryRight").containsMatchIn(clause)) return 2
         if (Regex("${boundaryLeft}فردا$boundaryRight").containsMatchIn(clause)) return 1
-        if (Regex("${boundaryLeft}(?:امروز|امشب)$boundaryRight").containsMatchIn(clause)) return 0
+        if (Regex("${boundaryLeft}امشب$boundaryRight").containsMatchIn(clause)) {
+            val (curHour, _) = JalaliCalendar.getLocalTimeParts(nowUtc, timeZoneId)
+            return if (parsedHour24 != null && parsedHour24 in 0..4 && curHour >= 5) 1 else 0
+        }
+        if (Regex("${boundaryLeft}امروز$boundaryRight").containsMatchIn(clause)) return 0
 
         val forceNextWeek = containsAny(clause, listOf("هفته بعد", "هفته آینده", "هفته‌ی بعد", "هفته دیگه"))
         val dow = when {
@@ -307,62 +361,87 @@ class OfflinePersianNlpEngine : AiProvider {
         )
     }
 
-    private fun detectTime24h(clause: String): Pair<Int?, Int?> {
+    private data class ParsedClockTime(
+        val hour24: Int?,
+        val minute: Int?,
+        val invalidToken: String? = null
+    )
+
+    private fun hasWord(text: String, word: String): Boolean =
+        Regex("(?<=^|[\\s،.؛:؟!\\-])$word(?=$|[\\s،.؛:؟!\\-])").containsMatchIn(text)
+
+    private fun containsExplicitPeriodWord(text: String): Boolean =
+        listOf("صبح", "ظهر", "عصر", "بعدازظهر", "بعد از ظهر", "بامداد", "نیمه‌شب", "نیمه شب")
+            .any { it in text } || hasWord(text, "شب") || hasWord(text, "امشب")
+
+    private fun detectTime24hDetailed(clause: String): ParsedClockTime {
         val normalized = normalizeSpokenHourWords(clause)
-        val hasPeriod = containsAny(
-            normalized,
-            listOf("صبح", "ظهر", "عصر", "بعدازظهر", "بعد از ظهر", "شب", "بامداد", "نیمه‌شب", "نیمه شب")
-        )
+        val hasPeriod = containsExplicitPeriodWord(normalized)
         val regex = Regex("(?:ساعت\\s*)?(\\d{1,2})(?::(\\d{2}))?(?:\\s*و\\s*نیم)?")
         val validCandidates = mutableListOf<Triple<Boolean, Int, Int>>() // (isExplicitTarget, hour24, minute)
         for (match in regex.findAll(normalized)) {
             val rawHour = match.groupValues[1].toIntOrNull() ?: continue
+            val rawMinute = match.groupValues[2].toIntOrNull()
             val beforeMatch = normalized.substring(0, match.range.first)
             val afterMatch = normalized.substring(match.range.last + 1)
-            val looksLikeDuration = afterMatch.trimStart().startsWith("دقیقه") ||
-                (afterMatch.trimStart().startsWith("ساعت") && !beforeMatch.trimEnd().endsWith("ساعت"))
+            val afterTrimmed = afterMatch.trimStart()
+            val looksLikeDuration = afterTrimmed.startsWith("دقیقه") ||
+                (afterTrimmed.startsWith("ساعت") && !beforeMatch.trimEnd().endsWith("ساعت"))
+            val periodImmediatelyAfter = listOf(
+                "صبح", "ظهر", "عصر", "بعدازظهر", "بعد از ظهر", "شب", "بامداد", "نیمه‌شب", "نیمه شب"
+            ).any { afterTrimmed.startsWith(it) }
+            val beforeEndsWithSaAt = Regex("ساعت\\s*$").containsMatchIn(beforeMatch)
             val hasExplicitMarker = !looksLikeDuration && (
-                "ساعت" in beforeMatch ||
+                beforeEndsWithSaAt ||
                     "ساعت" in match.value ||
                     match.groupValues[2].isNotBlank() ||
                     "و نیم" in match.value ||
-                    hasPeriod
+                    periodImmediatelyAfter ||
+                    (hasPeriod && rawHour in 0..23 && "ساعت" in beforeMatch.takeLast(16))
                 )
-            if (rawHour in 0..23 && hasExplicitMarker) {
-                var h = rawHour
-                val m = match.groupValues[2].toIntOrNull()
-                    ?: if ("و نیم" in match.value) 30 else 0
+            if (!hasExplicitMarker) continue
 
-                val localContext = (beforeMatch.takeLast(16) + match.value + afterMatch.take(18))
-                when {
-                    ("نیمه‌شب" in localContext || "نیمه شب" in localContext) && h == 12 -> h = 0
-                    ("عصر" in localContext || "بعدازظهر" in localContext || "بعد از ظهر" in localContext) && h in 1..11 -> h += 12
-                    "شب" in localContext -> {
-                        if (h in 6..11) {
-                            h += 12
-                        } else if (h == 12) {
-                            h = 0
-                        }
-                    }
-                    "ظهر" in localContext && h in 1..11 -> h += 12
-                    ("صبح" in localContext || "بامداد" in localContext) && h == 12 -> h = 0
-                }
-                val beforeTrim = beforeMatch.trimEnd()
-                val isTarget = beforeTrim.endsWith("برای") || beforeTrim.endsWith("تا") || beforeTrim.endsWith("برای ساعت")
-                validCandidates.add(Triple(isTarget, h.coerceIn(0, 23), m.coerceIn(0, 59)))
+            if (rawHour !in 0..23 || (rawMinute != null && rawMinute !in 0..59)) {
+                return ParsedClockTime(hour24 = null, minute = null, invalidToken = match.value.trim())
             }
+
+            var h = rawHour
+            val m = rawMinute ?: if ("و نیم" in match.value) 30 else 0
+            val localContext = (beforeMatch.takeLast(16) + match.value + afterMatch.take(18))
+            when {
+                ("نیمه‌شب" in localContext || "نیمه شب" in localContext) && h == 12 -> h = 0
+                ("عصر" in localContext || "بعدازظهر" in localContext || "بعد از ظهر" in localContext) && h in 1..11 -> h += 12
+                hasWord(localContext, "شب") || (
+                    hasWord(normalized, "امشب") &&
+                        "صبح" !in localContext &&
+                        "بامداد" !in localContext &&
+                        "ظهر" !in localContext &&
+                        h in 6..11
+                    ) -> {
+                    if (h in 6..11) {
+                        h += 12
+                    } else if (h == 12) {
+                        h = 0
+                    }
+                }
+                "ظهر" in localContext && h in 1..11 -> h += 12
+                ("صبح" in localContext || "بامداد" in localContext) && h == 12 -> h = 0
+            }
+            val beforeTrim = beforeMatch.trimEnd()
+            val isTarget = beforeTrim.endsWith("برای") || beforeTrim.endsWith("تا") || beforeTrim.endsWith("برای ساعت")
+            validCandidates.add(Triple(isTarget, h.coerceIn(0, 23), m.coerceIn(0, 59)))
         }
         val preferred = validCandidates.lastOrNull { it.first } ?: validCandidates.lastOrNull()
         if (preferred != null) {
-            return preferred.second to preferred.third
+            return ParsedClockTime(preferred.second, preferred.third)
         }
         return when {
-            "نیمه‌شب" in normalized || "نیمه شب" in normalized -> 0 to 0
-            "صبح" in normalized -> 9 to 0
-            "ظهر" in normalized -> 12 to 0
-            "عصر" in normalized || "بعدازظهر" in normalized || "بعد از ظهر" in normalized -> 17 to 0
-            "شب" in normalized -> 21 to 0
-            else -> null to null
+            "نیمه‌شب" in normalized || "نیمه شب" in normalized -> ParsedClockTime(0, 0)
+            "صبح" in normalized -> ParsedClockTime(9, 0)
+            "ظهر" in normalized -> ParsedClockTime(12, 0)
+            "عصر" in normalized || "بعدازظهر" in normalized || "بعد از ظهر" in normalized -> ParsedClockTime(17, 0)
+            hasWord(normalized, "شب") || hasWord(normalized, "امشب") -> ParsedClockTime(21, 0)
+            else -> ParsedClockTime(null, null)
         }
     }
 
@@ -493,8 +572,12 @@ class OfflinePersianNlpEngine : AiProvider {
         }
 
         // Strip temporal / recurrence / duration modifiers from the short title using Persian-aware boundaries
-        core = Regex("(?<=^|\\s|[،.؛:؟!\\-])(?:پس‌فردا|پس فردا|فردا|امروز|امشب)(?=$|\\s|[،.؛:؟!\\-])").replace(core, " ")
-        core = Regex("(?:برای\\s*)?(?:ساعت\\s*)?\\d{1,2}(?::\\d{2})?(?:\\s*و\\s*نیم)?\\s*(?:صبح|ظهر|عصر|بعدازظهر|بعد از ظهر|شب|بامداد)?").replace(core, " ")
+        core = Regex("(?<=^|\\s|[،.؛:؟!\\-])(?:پس[\\s\u200c]*فردا|فردا|امروز|امشب)(?=$|\\s|[،.؛:؟!\\-])").replace(core, " ")
+        core = Regex(
+            "(?:(?:برای\\s*)?ساعت\\s*\\d{1,2}(?::\\d{2})?(?:\\s*و\\s*نیم)?(?:\\s*(?:صبح|ظهر|عصر|بعدازظهر|بعد از ظهر|شب|بامداد|نیمه‌شب|نیمه شب))?|" +
+                "(?:برای\\s*)?\\d{1,2}:\\d{2}(?:\\s*(?:صبح|ظهر|عصر|بعدازظهر|بعد از ظهر|شب|بامداد|نیمه‌شب|نیمه شب))?|" +
+                "(?:برای\\s*)?\\d{1,2}(?:\\s*و\\s*نیم)?\\s+(?:صبح|ظهر|عصر|بعدازظهر|بعد از ظهر|شب|بامداد|نیمه‌شب|نیمه شب))"
+        ).replace(core, " ")
         core = Regex("(?:\\d+\\s*(?:دقیقه|ساعت)(?:\\s*و\\s*نیم)?|نیم ساعت|یه ربع|یک ربع)").replace(core, " ")
         core = Regex("هر\\s*(?:\\d+\\s*)?(?:روز|هفته|ماه|ساعت)").replace(core, " ")
         core = Regex("(?<=^|\\s)(?:صبح|ظهر|عصر|بعدازظهر|بعد از ظهر|شب|بامداد)(?=$|\\s)").replace(core, " ")
@@ -582,16 +665,37 @@ class OfflinePersianNlpEngine : AiProvider {
     private fun isPlanQuery(text: String): Boolean =
         containsAny(text, listOf("برنامه امروز", "برنامه‌ریزی", "برنامه ریزی", "چیکار کنم امروز", "چی کار کنم"))
 
+    private fun isNegatedExpandQuery(text: String): Boolean =
+        containsAny(text, listOf("بسط نده", "خرد نکن", "تقسیم نکن", "جزئیات اضافه نکن"))
+
     private fun isExpandTaskQuery(text: String): Boolean =
         containsAny(text, listOf("بسط بده", "خرد کن", "مراحلشو بنویس", "زیرمرحله", "جزئیات اضافه کن", "کوچیکش کن", "تقسیم کن"))
+
+    private fun isNegatedModificationClause(text: String): Boolean =
+        containsAny(
+            text,
+            listOf(
+                "انجام ندادم", "انجامش ندادم",
+                "تموم نکردم", "تمومش نکردم",
+                "تمام نکردم", "تکمیل نکردم",
+                "تیک نزن", "تیکش نزن", "تیک نخوره",
+                "حذف نکن", "حذفش نکن", "پاک نکن", "پاکش نکن", "دیلیت نکن",
+                "بسط نده", "خرد نکن", "تقسیم نکن",
+                "عقب ننداز", "تعویق ننداز", "منتقل نکن", "انتقال نده",
+                "جابجا نکن", "جا به جا نکن", "تغییر نده", "عوض نکن",
+                "ثبت نکن", "اضافه نکن", "نساز"
+            )
+        )
 
     private fun isRescheduleOrPostpone(text: String): Boolean =
         containsAny(
             text,
             listOf(
-                "بنداز فردا", "بنداز پس‌فردا", "بنداز پس فردا", "بنداز ساعت",
+                "بنداز فردا", "بنداز پس‌فردا", "بنداز پس فردا", "بنداز ساعت", "بنداز برای",
                 "به تعویق بنداز", "تعویق بنداز", "عقب بنداز",
-                "زمانشو عوض کن", "ساعتشو عوض کن", "تغییر بده به", "منتقل کن به", "جابجا کن"
+                "زمانشو عوض کن", "ساعتشو عوض کن", "تاریخشو عوض کن",
+                "تغییر بده به", "منتقل کن به", "انتقال بده به", "انتقال بده فردا",
+                "انتقال بده پس", "جابجا کن", "جا به جا کن"
             )
         )
 
@@ -600,15 +704,19 @@ class OfflinePersianNlpEngine : AiProvider {
         for (phrase in actionPhrases) {
             stripped = stripped.replace(phrase, " ")
         }
-        stripped = Regex("(?<=^|\\s|[،.؛:؟!\\-])(?:پس‌فردا|پس فردا|فردا|امروز|امشب|هفته بعد|هفته آینده)(?=$|\\s|[،.؛:؟!\\-])").replace(stripped, " ")
-        stripped = Regex("(?:برای\\s*|به\\s*)?(?:ساعت\\s*)?\\d{1,2}(?::\\d{2})?(?:\\s*و\\s*نیم)?\\s*(?:صبح|ظهر|عصر|بعدازظهر|بعد از ظهر|شب|بامداد|نیمه‌شب|نیمه شب)?").replace(stripped, " ")
+        stripped = Regex("(?<=^|\\s|[،.؛:؟!\\-])(?:پس[\\s\u200c]*فردا|فردا|امروز|امشب|هفته بعد|هفته آینده)(?=$|\\s|[،.؛:؟!\\-])").replace(stripped, " ")
+        stripped = Regex(
+            "(?:(?:برای\\s*|به\\s*)?ساعت\\s*\\d{1,2}(?::\\d{2})?(?:\\s*و\\s*نیم)?(?:\\s*(?:صبح|ظهر|عصر|بعدازظهر|بعد از ظهر|شب|بامداد|نیمه‌شب|نیمه شب))?|" +
+                "(?:برای\\s*|به\\s*)?\\d{1,2}:\\d{2}(?:\\s*(?:صبح|ظهر|عصر|بعدازظهر|بعد از ظهر|شب|بامداد|نیمه‌شب|نیمه شب))?|" +
+                "(?:برای\\s*|به\\s*)?\\d{1,2}(?:\\s*و\\s*نیم)?\\s+(?:صبح|ظهر|عصر|بعدازظهر|بعد از ظهر|شب|بامداد|نیمه‌شب|نیمه شب))"
+        ).replace(stripped, " ")
         val stopWords = setOf(
             "کار", "تسک", "یادآور", "مورد", "این", "اون", "رو", "را", "به", "از", "برای", "لطفا", "لطفاً", "هم", "دیگه"
         )
         return stripped
             .split(Regex("[\\s،.؛:؟!\\-]+"))
             .map { it.trim() }
-            .filter { it.length > 1 && it !in stopWords }
+            .filter { (it.length > 1 || it.any { ch -> ch.isDigit() }) && it !in stopWords }
             .joinToString(" ")
             .trim()
     }
@@ -621,13 +729,17 @@ class OfflinePersianNlpEngine : AiProvider {
             "کار", "تسک", "رو", "را", "بسط", "بده", "خرد", "کن", "مراحلشو", "مراحلش", "مراحل",
             "بنویس", "جزئیات", "اضافه", "به", "کوچیکش", "تقسیم", "این", "اون", "لطفاً", "لطفا", "بیشتر"
         )
-        val tokens = text.split(Regex("[\\s،.؛:؟!\\-]+")).map { it.trim() }.filter { it.length > 1 && it !in stopWords }
+        val tokens = text.split(Regex("[\\s،.؛:؟!\\-]+"))
+            .map { it.trim() }
+            .filter { (it.length > 1 || it.any { ch -> ch.isDigit() }) && it !in stopWords }
         return tokens.joinToString(" ").ifBlank { text }
     }
 
     private fun extractSearchKeyword(text: String): String {
         val stopWords = listOf("اون", "کاری", "که", "قرار", "بود", "برای", "انجام", "بدم", "چی", "؟", "?")
-        val tokens = text.split(" ").map { it.trim() }.filter { it.length > 1 && it !in stopWords }
+        val tokens = text.split(" ")
+            .map { it.trim() }
+            .filter { (it.length > 1 || it.any { ch -> ch.isDigit() }) && it !in stopWords }
         return tokens.maxByOrNull { it.length } ?: text
     }
 

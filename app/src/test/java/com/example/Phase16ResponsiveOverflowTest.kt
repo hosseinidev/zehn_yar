@@ -52,14 +52,18 @@ class Phase16ResponsiveOverflowTest {
     val composeRule = createComposeRule()
 
     private fun richSampleState(): MainUiState {
-        val now = System.currentTimeMillis()
+        val tehranTz = java.util.TimeZone.getTimeZone("Asia/Tehran")
+        val fixedNow = java.util.Calendar.getInstance(tehranTz).apply {
+            set(2026, java.util.Calendar.DECEMBER, 10, 10, 0, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }.timeInMillis
         val task1 = TaskEntity(
             id = 10L,
             title = "آماده‌سازی گزارش مالی سه‌ماهه و ارسال به حسابداری",
             description = "جداول هزینه و پیش‌بینی نقدینگی بررسی شود",
             listType = TaskListType.PRIMARY_FOCUS.name,
             priority = TaskPriority.URGENT.name,
-            scheduledAtUtc = now + 3_600_000L,
+            scheduledAtUtc = fixedNow + 3_600_000L,
             estimatedMinutes = 45,
             category = "کار و تحصیل"
         )
@@ -68,7 +72,7 @@ class Phase16ResponsiveOverflowTest {
             taskId = 10L,
             title = "یادآوری: ارسال گزارش مالی",
             message = "قبل از پایان ساعت اداری ارسال شود",
-            triggerAtUtc = now + 1_800_000L,
+            triggerAtUtc = fixedNow + 1_800_000L,
             priority = TaskPriority.URGENT.name,
             isImportant = true,
             isActive = true
@@ -109,6 +113,7 @@ class Phase16ResponsiveOverflowTest {
                 fontScale = 1.4f,
                 currentEnergyLevel = EnergyLevel.MEDIUM
             ),
+            currentTimeUtc = fixedNow,
             customLists = listOf(
                 CustomTaskListEntity(1L, TaskListType.PRIMARY_FOCUS.name, "فهرست امروز و تمرکز بسیار مهم", "", 0xFF2563EBL, 0, true),
                 CustomTaskListEntity(2L, TaskListType.BACKLOG_LIFE.name, "فهرست کارهای بعدی و زندگی", "", 0xFF0D9488L, 1, true)

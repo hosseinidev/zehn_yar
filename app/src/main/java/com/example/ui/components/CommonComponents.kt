@@ -45,6 +45,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -253,19 +254,32 @@ fun QuickAddNoteSheet(
 fun AdhdFocusTimerDialog(
     taskTitle: String,
     initialMinutes: Int = 5,
+    clockMillis: () -> Long = { android.os.SystemClock.elapsedRealtime() },
     onDismiss: () -> Unit,
     onCompleteSession: (minutes: Int) -> Unit
 ) {
     var totalSeconds by remember(taskTitle, initialMinutes) { mutableIntStateOf(initialMinutes * 60) }
     var remainingSeconds by remember(taskTitle, initialMinutes) { mutableIntStateOf(initialMinutes * 60) }
-    var accumulatedElapsedSeconds by remember(taskTitle, initialMinutes) { mutableIntStateOf(0) }
+    var accumulatedWorkedMs by remember(taskTitle, initialMinutes) { mutableLongStateOf(0L) }
+    var activeRunStartMs by remember(taskTitle, initialMinutes) { mutableStateOf<Long?>(clockMillis()) }
     var running by remember(taskTitle, initialMinutes) { mutableStateOf(true) }
     var sessionCompleted by remember(taskTitle, initialMinutes) { mutableStateOf(false) }
 
+    fun flushActiveRunMs(): Long {
+        val startedAt = activeRunStartMs
+        val delta = if (startedAt != null) (clockMillis() - startedAt).coerceAtLeast(0L) else 0L
+        if (delta > 0L) {
+            accumulatedWorkedMs += delta
+        }
+        activeRunStartMs = null
+        return accumulatedWorkedMs
+    }
+
     fun switchPreset(targetMinutes: Int) {
-        val currentElapsed = (totalSeconds - remainingSeconds).coerceAtLeast(0)
-        if (currentElapsed > 0) {
-            accumulatedElapsedSeconds += currentElapsed
+        if (sessionCompleted) return
+        if (running) {
+            flushActiveRunMs()
+            activeRunStartMs = clockMillis()
         }
         val nextTotal = targetMinutes * 60
         totalSeconds = nextTotal
@@ -281,9 +295,10 @@ fun AdhdFocusTimerDialog(
         }
         if (running && remainingSeconds == 0 && !sessionCompleted) {
             sessionCompleted = true
+            val workedMs = flushActiveRunMs()
             running = false
-            val totalWorkedSec = accumulatedElapsedSeconds + totalSeconds
-            onCompleteSession(((totalWorkedSec + 30) / 60).coerceAtLeast(1))
+            val completedMinutes = ((workedMs + 15_000L) / 60_000L).toInt().coerceAtLeast(0)
+            onCompleteSession(completedMinutes)
             onDismiss()
         }
     }
@@ -353,10 +368,9 @@ fun AdhdFocusTimerDialog(
                 onClick = {
                     if (!sessionCompleted) {
                         sessionCompleted = true
+                        val workedMs = flushActiveRunMs()
                         running = false
-                        val currentElapsed = (totalSeconds - remainingSeconds).coerceAtLeast(0)
-                        val totalWorkedSec = accumulatedElapsedSeconds + currentElapsed
-                        val elapsedMin = ((totalWorkedSec + 30) / 60).coerceAtLeast(1)
+                        val elapsedMin = ((workedMs + 15_000L) / 60_000L).toInt().coerceAtLeast(0)
                         onCompleteSession(elapsedMin)
                         onDismiss()
                     }
@@ -374,7 +388,16 @@ fun AdhdFocusTimerDialog(
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 OutlinedButton(
-                    onClick = { running = !running },
+                    onClick = {
+                        if (sessionCompleted) return@OutlinedButton
+                        if (running) {
+                            flushActiveRunMs()
+                            running = false
+                        } else {
+                            activeRunStartMs = clockMillis()
+                            running = true
+                        }
+                    },
                     modifier = Modifier.heightIn(min = 48.dp)
                 ) {
                     Icon(
@@ -386,7 +409,11 @@ fun AdhdFocusTimerDialog(
                     Text(if (running) "مکث" else "ادامه")
                 }
                 TextButton(
-                    onClick = onDismiss,
+                    onClick = {
+                        flushActiveRunMs()
+                        running = false
+                        onDismiss()
+                    },
                     modifier = Modifier.heightIn(min = 48.dp)
                 ) {
                     Text("بستن")

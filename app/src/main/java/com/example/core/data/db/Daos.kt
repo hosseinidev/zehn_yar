@@ -34,6 +34,9 @@ interface CustomListDao {
 
     @Query("DELETE FROM custom_task_lists WHERE id = :id")
     suspend fun deleteListById(id: Long)
+
+    @Query("DELETE FROM custom_task_lists WHERE id = :id AND ownerId = :ownerId")
+    suspend fun deleteListByIdForOwner(id: Long, ownerId: String)
 }
 
 @Dao
@@ -60,6 +63,9 @@ interface TaskCategoryDao {
 
     @Query("DELETE FROM task_categories WHERE id = :id")
     suspend fun deleteCategoryById(id: Long)
+
+    @Query("DELETE FROM task_categories WHERE id = :id AND ownerId = :ownerId")
+    suspend fun deleteCategoryByIdForOwner(id: Long, ownerId: String)
 }
 
 @Dao
@@ -93,7 +99,7 @@ interface TaskDao {
     @Query("SELECT COUNT(*) FROM tasks WHERE ownerId = '' AND isDeleted = 0")
     suspend fun countGuestTasks(): Int
 
-    @Query("UPDATE tasks SET ownerId = :newOwnerId, syncState = 'PENDING_UPSERT' WHERE ownerId = ''")
+    @Query("UPDATE tasks SET ownerId = :newOwnerId, syncState = 'PENDING_UPSERT', syncRevision = syncRevision + 1 WHERE ownerId = ''")
     suspend fun reassignGuestTasksToOwner(newOwnerId: String)
 
     @Query("UPDATE sub_steps SET ownerId = :newOwnerId WHERE ownerId = ''")
@@ -105,10 +111,10 @@ interface TaskDao {
     @Query("SELECT * FROM tasks WHERE ownerId = :ownerId AND isDeleted = 0 AND status != 'DONE' AND ((scheduledAtUtc IS NOT NULL AND scheduledAtUtc < :nowUtc) OR (deadlineUtc IS NOT NULL AND deadlineUtc < :nowUtc))")
     suspend fun getOverdueTasks(ownerId: String, nowUtc: Long): List<TaskEntity>
 
-    @Query("UPDATE tasks SET listType = :newListKey, syncState = 'PENDING_UPSERT', updatedAtUtc = :updatedAt WHERE ownerId = :ownerId AND listType = :oldListKey AND isDeleted = 0")
+    @Query("UPDATE tasks SET listType = :newListKey, syncState = 'PENDING_UPSERT', syncRevision = syncRevision + 1, updatedAtUtc = :updatedAt WHERE ownerId = :ownerId AND listType = :oldListKey AND isDeleted = 0")
     suspend fun reassignTasksListKey(ownerId: String, oldListKey: String, newListKey: String, updatedAt: Long)
 
-    @Query("UPDATE tasks SET category = :newCategory, syncState = 'PENDING_UPSERT', updatedAtUtc = :updatedAt WHERE ownerId = :ownerId AND category = :oldCategory AND isDeleted = 0")
+    @Query("UPDATE tasks SET category = :newCategory, syncState = 'PENDING_UPSERT', syncRevision = syncRevision + 1, updatedAtUtc = :updatedAt WHERE ownerId = :ownerId AND category = :oldCategory AND isDeleted = 0")
     suspend fun renameTasksCategory(ownerId: String, oldCategory: String, newCategory: String, updatedAt: Long)
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -119,6 +125,34 @@ interface TaskDao {
 
     @Query("UPDATE tasks SET syncState = :syncState WHERE id = :id")
     suspend fun updateSyncState(id: Long, syncState: String)
+
+    @Query("UPDATE tasks SET hasSyncedRemotely = 1 WHERE id = :id AND ownerId = :ownerId AND syncId = :syncId")
+    suspend fun markTaskRemoteExists(id: Long, ownerId: String, syncId: String): Int
+
+    @Query("UPDATE tasks SET syncState = 'SYNCED', hasSyncedRemotely = 1 WHERE id = :id AND ownerId = :ownerId AND syncId = :syncId AND syncRevision = :expectedRevision AND isDeleted = 0")
+    suspend fun markTaskSyncedIfRevisionMatches(
+        id: Long,
+        ownerId: String,
+        syncId: String,
+        expectedRevision: Long
+    ): Int
+
+    @Query("DELETE FROM tasks WHERE id = :id AND ownerId = :ownerId AND syncRevision = :expectedRevision AND isDeleted = 1")
+    suspend fun deleteTaskTombstoneIfRevisionMatches(
+        id: Long,
+        ownerId: String,
+        expectedRevision: Long
+    ): Int
+
+    @Query("DELETE FROM tasks WHERE id = :id AND ownerId = :ownerId AND syncRevision = :expectedRevision AND isDeleted = 0")
+    suspend fun deleteTaskIfRevisionMatches(
+        id: Long,
+        ownerId: String,
+        expectedRevision: Long
+    ): Int
+
+    @Query("DELETE FROM tasks WHERE id = :id AND ownerId = :ownerId")
+    suspend fun deleteTaskByIdForOwner(id: Long, ownerId: String)
 
     @Query("DELETE FROM tasks WHERE id = :id")
     suspend fun deleteTaskById(id: Long)
@@ -137,6 +171,9 @@ interface TaskDao {
 
     @Update
     suspend fun updateSubStep(step: SubStepEntity)
+
+    @Query("DELETE FROM sub_steps WHERE id = :id AND ownerId = :ownerId")
+    suspend fun deleteSubStepByIdForOwner(id: Long, ownerId: String)
 
     @Query("DELETE FROM sub_steps WHERE id = :id")
     suspend fun deleteSubStepById(id: Long)
@@ -165,10 +202,10 @@ interface NoteDao {
     @Query("SELECT COUNT(*) FROM notes WHERE ownerId = '' AND isDeleted = 0")
     suspend fun countGuestNotes(): Int
 
-    @Query("UPDATE notes SET ownerId = :newOwnerId, syncState = 'PENDING_UPSERT' WHERE ownerId = ''")
+    @Query("UPDATE notes SET ownerId = :newOwnerId, syncState = 'PENDING_UPSERT', syncRevision = syncRevision + 1 WHERE ownerId = ''")
     suspend fun reassignGuestNotesToOwner(newOwnerId: String)
 
-    @Query("UPDATE notes SET summary = :summary, syncState = 'PENDING_UPSERT', updatedAtUtc = :newUpdatedAt WHERE id = :id AND ownerId = :ownerId AND isDeleted = 0 AND updatedAtUtc = :expectedUpdatedAt")
+    @Query("UPDATE notes SET summary = :summary, syncState = 'PENDING_UPSERT', syncRevision = syncRevision + 1, updatedAtUtc = :newUpdatedAt WHERE id = :id AND ownerId = :ownerId AND isDeleted = 0 AND updatedAtUtc = :expectedUpdatedAt")
     suspend fun updateSummaryIfUnchanged(
         id: Long,
         ownerId: String,
@@ -185,6 +222,34 @@ interface NoteDao {
 
     @Query("UPDATE notes SET syncState = :syncState WHERE id = :id")
     suspend fun updateSyncState(id: Long, syncState: String)
+
+    @Query("UPDATE notes SET hasSyncedRemotely = 1 WHERE id = :id AND ownerId = :ownerId AND syncId = :syncId")
+    suspend fun markNoteRemoteExists(id: Long, ownerId: String, syncId: String): Int
+
+    @Query("UPDATE notes SET syncState = 'SYNCED', hasSyncedRemotely = 1 WHERE id = :id AND ownerId = :ownerId AND syncId = :syncId AND syncRevision = :expectedRevision AND isDeleted = 0")
+    suspend fun markNoteSyncedIfRevisionMatches(
+        id: Long,
+        ownerId: String,
+        syncId: String,
+        expectedRevision: Long
+    ): Int
+
+    @Query("DELETE FROM notes WHERE id = :id AND ownerId = :ownerId AND syncRevision = :expectedRevision AND isDeleted = 1")
+    suspend fun deleteNoteTombstoneIfRevisionMatches(
+        id: Long,
+        ownerId: String,
+        expectedRevision: Long
+    ): Int
+
+    @Query("DELETE FROM notes WHERE id = :id AND ownerId = :ownerId AND syncRevision = :expectedRevision AND isDeleted = 0")
+    suspend fun deleteNoteIfRevisionMatches(
+        id: Long,
+        ownerId: String,
+        expectedRevision: Long
+    ): Int
+
+    @Query("DELETE FROM notes WHERE id = :id AND ownerId = :ownerId")
+    suspend fun deleteNoteByIdForOwner(id: Long, ownerId: String)
 
     @Query("DELETE FROM notes WHERE id = :id")
     suspend fun deleteNoteById(id: Long)
@@ -215,8 +280,14 @@ interface ReminderDao {
     @Update
     suspend fun updateReminder(reminder: ReminderEntity)
 
+    @Query("DELETE FROM reminders WHERE id = :id AND ownerId = :ownerId")
+    suspend fun deleteReminderByIdForOwner(id: Long, ownerId: String)
+
     @Query("DELETE FROM reminders WHERE id = :id")
     suspend fun deleteReminderById(id: Long)
+
+    @Query("DELETE FROM reminders WHERE taskId = :taskId AND ownerId = :ownerId")
+    suspend fun deleteRemindersForTaskForOwner(taskId: Long, ownerId: String)
 
     @Query("DELETE FROM reminders WHERE taskId = :taskId")
     suspend fun deleteRemindersForTask(taskId: Long)
@@ -322,4 +393,10 @@ interface TrackingDao {
 
     @Query("UPDATE activity_logs SET ownerId = :newOwnerId WHERE ownerId = ''")
     suspend fun reassignGuestActivityToOwner(newOwnerId: String)
+
+    @Query("SELECT COUNT(*) FROM activity_logs WHERE ownerId = :ownerId AND actionType = :actionType AND entityId = :entityId")
+    suspend fun countActivityForEntity(ownerId: String, actionType: String, entityId: Long): Int
+
+    @Query("DELETE FROM activity_logs WHERE ownerId = :ownerId AND actionType = :actionType AND entityId = :entityId")
+    suspend fun deleteActivityForEntity(ownerId: String, actionType: String, entityId: Long)
 }

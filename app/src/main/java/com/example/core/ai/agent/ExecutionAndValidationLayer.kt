@@ -101,14 +101,15 @@ class ExecutionAndValidationLayer(
     suspend fun executeAndVerifyTools(
         toolCalls: List<AiToolCall>,
         prefs: UserPreferences,
-        nowUtc: Long = System.currentTimeMillis()
+        nowUtc: Long = System.currentTimeMillis(),
+        expectedMemoryEpoch: Long? = null
     ): Pair<ToolExecutionReport, ExecutionVerificationResult> {
         val validation = validateToolCalls(toolCalls)
         val beforeTaskIds = repo.getActiveTasksOnce().map { it.id }.toSet()
         val beforeRemIds = repo.getPendingReminders().map { it.id }.toSet()
         val beforeNoteIds = repo.searchNotes("").map { it.id }.toSet()
 
-        val report = toolExecutor.executeTools(validation.validToolCalls, prefs, nowUtc)
+        val report = toolExecutor.executeTools(validation.validToolCalls, prefs, nowUtc, expectedMemoryEpoch)
 
         val afterTasks = repo.getActiveTasksOnce()
         val afterRems = repo.getPendingReminders()
@@ -143,7 +144,8 @@ class ExecutionAndValidationLayer(
     suspend fun executeAndVerifyProposedPlan(
         plan: ProposedTaskPlan,
         prefs: UserPreferences,
-        nowUtc: Long = System.currentTimeMillis()
+        nowUtc: Long = System.currentTimeMillis(),
+        expectedMemoryEpoch: Long? = null
     ): ExecutionVerificationResult {
         if (plan.steps.isEmpty()) {
             return ExecutionVerificationResult(
@@ -231,7 +233,8 @@ class ExecutionAndValidationLayer(
             key = "هدف: ${plan.goalTitle}",
             content = "${createdTaskIds.size} مرحله برای «${plan.goalTitle}» ثبت شد.",
             sourceType = "CONVERSATION",
-            linkedEntityId = createdTaskIds.firstOrNull()
+            linkedEntityId = createdTaskIds.firstOrNull(),
+            expectedEpoch = expectedMemoryEpoch
         )
 
         val summary = "برنامه «${plan.goalTitle}» با ${JalaliCalendar.toPersianDigits(createdTaskIds.size.toString())} مرحله، پیش‌نیازها و زمان‌بندی در لیست کارها ثبت و راستی‌آزمایی شد."

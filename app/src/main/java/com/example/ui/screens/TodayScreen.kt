@@ -126,8 +126,25 @@ fun TodayScreen(
             base
         }
     }
-    val doneTodayCount = remember(uiState.tasks) {
-        uiState.tasks.count { it.status == TaskStatus.DONE.name }
+    val todayFocusCandidates = remember(
+        uiState.tasks,
+        nowUtc,
+        prefs.timeZoneId,
+        prefs.prioritizeUrgentFirst
+    ) {
+        com.example.planner.AdaptivePlannerEngine.selectTodayFocusCandidates(
+            tasks = uiState.tasks,
+            nowUtc = nowUtc,
+            timeZoneId = prefs.timeZoneId,
+            prioritizeUrgentFirst = prefs.prioritizeUrgentFirst
+        )
+    }
+    val doneTodayCount = remember(uiState.tasks, nowUtc, prefs.timeZoneId) {
+        com.example.planner.AdaptivePlannerEngine.countCompletedToday(
+            tasks = uiState.tasks,
+            nowUtc = nowUtc,
+            timeZoneId = prefs.timeZoneId
+        )
     }
     val overdueTasks = remember(activeTasks, nowUtc) {
         activeTasks.filter {
@@ -140,7 +157,7 @@ fun TodayScreen(
             .filter { it.isActive && !it.isFired && it.triggerAtUtc > nowUtc }
             .sortedBy { it.triggerAtUtc }
     }
-    val nextActionTask = activeTasks.firstOrNull()
+    val nextActionTask = todayFocusCandidates.firstOrNull()
     val nextSubSteps = nextActionTask?.let { uiState.subStepsByTask[it.id].orEmpty() }.orEmpty()
     val nextStepText = nextSubSteps.firstOrNull { !it.isDone }?.title
         ?: nextActionTask?.nextStepHint?.takeIf { it.isNotBlank() }

@@ -18,9 +18,7 @@ import com.example.core.time.JalaliCalendar
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import java.util.Calendar
 import java.util.concurrent.ConcurrentHashMap
 
 class ReminderReceiver : BroadcastReceiver() {
@@ -48,8 +46,7 @@ class ReminderReceiver : BroadcastReceiver() {
 
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                val lock = reminderLocks.computeIfAbsent(reminderId) { Mutex() }
-                lock.withLock {
+                ReminderLockRegistry.mutexFor(reminderId).withLock {
                     val reminder = repo.getReminderById(reminderId) ?: run {
                         scheduler.cancelReminder(reminderId)
                         return@withLock
@@ -70,6 +67,7 @@ class ReminderReceiver : BroadcastReceiver() {
                                 triggerAtUtc = snoozedUtc,
                                 baseTriggerAtUtc = reminder.effectiveBaseTriggerAtUtc(),
                                 snoozeCount = reminder.snoozeCount + 1,
+                                isSnoozed = true,
                                 isFired = false,
                                 isActive = true
                             )
@@ -83,7 +81,13 @@ class ReminderReceiver : BroadcastReceiver() {
                         }
 
                         ReminderConstants.ACTION_COMPLETE -> {
-                            repo.updateReminder(reminder.copy(isActive = false, isFired = true))
+                            repo.updateReminder(
+                                reminder.copy(
+                                    isActive = false,
+                                    isFired = true,
+                                    isSnoozed = false
+                                )
+                            )
                             scheduler.cancelReminder(reminder.id)
                             reminder.taskId?.let { tId ->
                                 val outcome = repo.completeTaskByIdDetailed(tId)
@@ -117,7 +121,14 @@ class ReminderReceiver : BroadcastReceiver() {
 
                             val linkedTask = reminder.taskId?.let { repo.getTaskById(it) }
                             if (linkedTask?.status == TaskStatus.DONE.name) {
-                                repo.updateReminder(reminder.copy(isActive = false, isFired = true))
+                                repo.updateReminder(
+                                    reminder.copy(
+                                        isActive = false,
+                                        isFired = true,
+                                        isSnoozed = false,
+                                        disabledByTaskCompletion = true
+                                    )
+                                )
                                 scheduler.cancelReminder(reminder.id)
                                 return@withLock
                             }
@@ -129,12 +140,19 @@ class ReminderReceiver : BroadcastReceiver() {
 
                             if (prefs.quietHoursEnabled &&
                                 !isUrgentOrImportant &&
-                                isInQuietHours(tzId, prefs.quietHoursStart, prefs.quietHoursEnd)
+                                ReminderQuietHoursPolicy.isInQuietHours(now, tzId, prefs.quietHoursStart, prefs.quietHoursEnd)
                             ) {
-                                val deferredUtc = now + 60 * 60_000L
+                                val deferredUtc = ReminderQuietHoursPolicy.nextAllowedTimeUtc(
+                                    nowMillis = now,
+                                    tzId = tzId,
+                                    quietStart = prefs.quietHoursStart,
+                                    quietEnd = prefs.quietHoursEnd
+                                )
                                 val deferred = reminder.copy(
                                     triggerAtUtc = deferredUtc,
-                                    baseTriggerAtUtc = reminder.effectiveBaseTriggerAtUtc()
+                                    baseTriggerAtUtc = reminder.effectiveBaseTriggerAtUtc(),
+                                    isSnoozed = true,
+                                    isFired = false
                                 )
                                 repo.updateReminder(deferred)
                                 val mode = runCatching { ReminderAlertMode.valueOf(deferred.alertMode) }
@@ -151,37 +169,55 @@ class ReminderReceiver : BroadcastReceiver() {
                                 prefs = prefs
                             )
 
+                            val mode = runCatching { ReminderAlertMode.valueOf(reminder.alertMode) }
+                                .getOrDefault(prefs.reminderAlertMode)
+
                             if (repeatRule != RecurrenceRule.NONE) {
-                                var nextUtc = JalaliCalendar.addRecurrenceUtc(
-                                    baseUtcMillis = reminder.effectiveBaseTriggerAtUtc(),
-                                    ruleName = repeatRule.name,
-                                    interval = reminder.repeatInterval.coerceAtLeast(1),
-                                    timeZoneId = tzId
-                                )
-                                var guard = 0
-                                while (nextUtc <= now + 10_000L && guard < 500) {
-                                    nextUtc = JalaliCalendar.addRecurrenceUtc(
-                                        baseUtcMillis = nextUtc,
+                                val preservedBase = reminder.effectiveBaseTriggerAtUtc()
+                                val safeInterval = reminder.repeatInterval.coerceAtLeast(1)
+                                val nextUtc = if (reminder.isSnoozed && preservedBase > now + 10_000L) {
+                                    preservedBase
+                                } else {
+                                    val oneStep = JalaliCalendar.addRecurrenceUtc(
+                                        baseUtcMillis = preservedBase,
                                         ruleName = repeatRule.name,
-                                        interval = reminder.repeatInterval.coerceAtLeast(1),
+                                        interval = safeInterval,
                                         timeZoneId = tzId
                                     )
-                                    guard++
+                                    JalaliCalendar.advanceRecurrenceToFutureUtc(
+                                        baseUtcMillis = oneStep,
+                                        ruleName = repeatRule.name,
+                                        interval = safeInterval,
+                                        afterUtcMillis = now + 10_000L,
+                                        timeZoneId = tzId
+                                    )
                                 }
-                                val next = reminder.copy(
-                                    triggerAtUtc = nextUtc,
-                                    baseTriggerAtUtc = nextUtc,
-                                    isFired = false
-                                )
-                                repo.updateReminder(next)
-                                val mode = runCatching { ReminderAlertMode.valueOf(next.alertMode) }
-                                    .getOrDefault(prefs.reminderAlertMode)
-                                scheduler.scheduleReminder(next, mode)
-                            } else if (delivered) {
-                                repo.updateReminder(reminder.copy(isFired = true, isActive = false))
-                            }
 
-                            ReminderAlarmBus.emitTriggered(reminder.id)
+                                if (delivered) {
+                                    val next = reminder.copy(
+                                        triggerAtUtc = nextUtc,
+                                        baseTriggerAtUtc = nextUtc,
+                                        isSnoozed = false,
+                                        isFired = false
+                                    )
+                                    repo.updateReminder(next)
+                                    scheduler.scheduleReminder(next, mode)
+                                    ReminderAlarmBus.emitTriggered(reminder.id)
+                                } else {
+                                    // Delivery blocked (permission/channel disabled): preserve missed trigger for reconciler catch-up
+                                    // while waking AlarmManager at the future cadence if still blocked later.
+                                    scheduler.scheduleReminder(reminder.copy(triggerAtUtc = nextUtc), mode)
+                                }
+                            } else if (delivered) {
+                                repo.updateReminder(
+                                    reminder.copy(
+                                        isFired = true,
+                                        isActive = false,
+                                        isSnoozed = false
+                                    )
+                                )
+                                ReminderAlarmBus.emitTriggered(reminder.id)
+                            }
                         }
                     }
                 }
@@ -194,23 +230,12 @@ class ReminderReceiver : BroadcastReceiver() {
         }
     }
 
-    private fun isInQuietHours(tzId: String, quietStart: Int, quietEnd: Int): Boolean {
-        val cal = Calendar.getInstance(JalaliCalendar.resolveTimeZone(tzId))
-        val hour = cal.get(Calendar.HOUR_OF_DAY)
-        return if (quietStart > quietEnd) {
-            hour >= quietStart || hour < quietEnd
-        } else {
-            hour in quietStart until quietEnd
-        }
-    }
-
     private fun dismissNotification(context: Context, id: Int) {
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         nm.cancel(id)
     }
 
     private companion object {
-        private val reminderLocks = ConcurrentHashMap<Long, Mutex>()
         private val recentTriggerTimestamps = ConcurrentHashMap<Long, Long>()
     }
 }

@@ -1,6 +1,6 @@
 package com.example.core.ai.agent
 
-import com.example.core.time.JalaliCalendar
+import com.example.core.ai.PersianTextNormalizer
 
 data class IntentClassification(
     val intent: UserIntentType,
@@ -15,11 +15,8 @@ class IntentUnderstandingAgent {
         rawMessage: String,
         memory: MemoryContextManager
     ): IntentClassification {
-        val normalized = JalaliCalendar.toEnglishDigits(rawMessage)
-            .replace('\u200c', ' ')
-            .replace(Regex("\\s+"), " ")
-            .trim()
-        val lower = normalized.lowercase()
+        val normalized = PersianTextNormalizer.normalizeForSearch(rawMessage)
+        val lower = normalized
 
         if (normalized.isBlank()) {
             return IntentClassification(UserIntentType.PURE_CONVERSATION, normalized, confidence = 1f)
@@ -51,14 +48,40 @@ class IntentUnderstandingAgent {
             return IntentClassification(UserIntentType.COMPLEX_GOAL_OR_PROJECT, normalized)
         }
 
-        // 3. Explicit queries / daily planning / task modification
+        // 3. Explicit queries / daily planning / task modification (including negated mutations)
         if (containsAny(lower, listOf("عقب افتاده", "جا مونده", "چی بود", "کجا بود", "پیدا کن", "جستجو", "جست و جو", "کارهام چیا", "لیست کار"))) {
             return IntentClassification(UserIntentType.QUERY_OR_SEARCH, normalized)
         }
         if (containsAny(lower, listOf("برنامه امروز", "برنامه ریزی امروز", "برنامه ریزی کن", "چیکار کنم امروز"))) {
             return IntentClassification(UserIntentType.DAILY_PLANNING, normalized)
         }
-        if (containsAny(lower, listOf("انجام شد", "تموم شد", "تکمیل شد", "حذف کن", "پاک کن", "بسط بده", "خرد کن", "زیرمرحله"))) {
+        if (containsAny(
+                lower,
+                listOf(
+                    "انجام ندادم", "انجامش ندادم", "تموم نکردم", "تمومش نکردم", "تکمیل نکردم",
+                    "تیک نزن", "حذف نکن", "حذفش نکن", "پاک نکن", "پاکش نکن",
+                    "بسط نده", "خرد نکن", "عقب ننداز", "منتقل نکن", "جابجا نکن",
+                    "ثبت نکن", "اضافه نکن"
+                )
+            )
+        ) {
+            return IntentClassification(UserIntentType.TASK_MODIFICATION, normalized)
+        }
+        if (containsAny(
+                lower,
+                listOf(
+                    "انجام شد", "انجام دادم", "انجامش دادم",
+                    "تموم شد", "تموم کردم", "تمومش کردم",
+                    "تمام شد", "تمام کردم",
+                    "تکمیل شد", "تکمیل کن", "تکمیلش کن",
+                    "تیک بزن", "تیکش بزن", "تیک بخوره",
+                    "حذف کن", "حذفش کن", "پاک کن", "پاکش کن", "دیلیت کن",
+                    "بسط بده", "خرد کن", "زیرمرحله",
+                    "بنداز فردا", "بنداز پس فردا", "به تعویق بنداز", "تعویق بنداز", "عقب بنداز",
+                    "منتقل کن به", "انتقال بده به", "انتقال بده فردا", "جابجا کن", "جا به جا کن"
+                )
+            )
+        ) {
             return IntentClassification(UserIntentType.TASK_MODIFICATION, normalized)
         }
 

@@ -399,7 +399,7 @@ fun ZehnYarAppShell(
                 onSaveScheduleSettings = { tz, ws, we, maxF, brk, pd, tts, autoTz ->
                     viewModel.updateSchedulePreferences(tz, ws, we, maxF, brk, pd, tts, autoTz)
                 },
-                onClearAllLogs = { viewModel.clearChatHistory() }
+                onClearAllLogs = { viewModel.clearAllAssistantMemoryAndChat() }
             )
             return
         }
@@ -495,7 +495,8 @@ fun ZehnYarAppShell(
                 isFired = targetRem.isFired,
                 snoozeCount = targetRem.snoozeCount,
                 baseTriggerAtUtc = targetRem.effectiveBaseTriggerAtUtc(),
-                scheduleLinkType = targetRem.scheduleLinkType
+                scheduleLinkType = targetRem.scheduleLinkType,
+                isSnoozed = targetRem.isSnoozed
             )
         } else {
             ReminderDraft(

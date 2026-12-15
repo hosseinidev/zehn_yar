@@ -59,15 +59,37 @@ data class FirestoreNoteRecord(
     val updatedAt: Timestamp? = null
 )
 
-class FirestoreSyncRepository(context: Context) {
+data class CloudSnapshot<T>(
+    val records: List<T>,
+    val isFromCache: Boolean,
+    val hasPendingWrites: Boolean
+)
+
+class AccountSyncMismatchException(message: String) : IllegalStateException(message)
+
+interface RemoteSyncClient {
+    suspend fun createTask(task: TaskEntity, expectedUid: String): Result<Unit>
+    suspend fun updateTask(task: TaskEntity, expectedUid: String): Result<Unit>
+    suspend fun deleteTask(docId: String, expectedUid: String): Result<Unit>
+    suspend fun createNote(note: NoteEntity, expectedUid: String): Result<Unit>
+    suspend fun updateNote(note: NoteEntity, expectedUid: String): Result<Unit>
+    suspend fun deleteNote(docId: String, expectedUid: String): Result<Unit>
+}
+
+class FirestoreSyncRepository(context: Context) : RemoteSyncClient {
 
     private val firestore: FirebaseFirestore = FirebaseFirestore.getInstance(
         context.applicationContext.getString(R.string.firestore_database_id)
     )
 
-    private fun requireUserId(): String =
-        Firebase.auth.currentUser?.uid
-            ?: throw IllegalStateException("کاربر وارد حساب کاربری نشده است.")
+    private fun requireMatchingUserId(expectedUid: String? = null): String {
+        val activeUid = Firebase.auth.currentUser?.uid
+            ?: throw AccountSyncMismatchException("کاربر وارد حساب کاربری نشده است.")
+        if (!expectedUid.isNullOrBlank() && activeUid != expectedUid) {
+            throw AccountSyncMismatchException("حساب کاربری فعال تغییر کرده است؛ همگام‌سازی حساب قبلی متوقف شد.")
+        }
+        return activeUid
+    }
 
     private fun tasksCollection(uid: String) =
         firestore.collection("users").document(uid).collection("tasks")
@@ -89,17 +111,22 @@ class FirestoreSyncRepository(context: Context) {
         }
     }
 
-    fun observeUserTasks(uid: String): Flow<List<FirestoreTaskRecord>> {
+    fun observeUserTasksWithMetadata(uid: String): Flow<CloudSnapshot<FirestoreTaskRecord>> {
         val path = "users/$uid/tasks"
         return tasksCollection(uid)
             .snapshots(MetadataChanges.INCLUDE)
             .map { snapshot ->
-                snapshot.documents.mapNotNull { doc ->
+                val records = snapshot.documents.mapNotNull { doc ->
                     doc.toObject(
                         FirestoreTaskRecord::class.java,
                         DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
                     )
                 }
+                CloudSnapshot(
+                    records = records,
+                    isFromCache = snapshot.metadata.isFromCache,
+                    hasPendingWrites = snapshot.metadata.hasPendingWrites()
+                )
             }
             .catch { error ->
                 if (error is CancellationException) throw error
@@ -108,17 +135,25 @@ class FirestoreSyncRepository(context: Context) {
             }
     }
 
-    fun observeUserNotes(uid: String): Flow<List<FirestoreNoteRecord>> {
+    fun observeUserTasks(uid: String): Flow<List<FirestoreTaskRecord>> =
+        observeUserTasksWithMetadata(uid).map { it.records }
+
+    fun observeUserNotesWithMetadata(uid: String): Flow<CloudSnapshot<FirestoreNoteRecord>> {
         val path = "users/$uid/notes"
         return notesCollection(uid)
             .snapshots(MetadataChanges.INCLUDE)
             .map { snapshot ->
-                snapshot.documents.mapNotNull { doc ->
+                val records = snapshot.documents.mapNotNull { doc ->
                     doc.toObject(
                         FirestoreNoteRecord::class.java,
                         DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
                     )
                 }
+                CloudSnapshot(
+                    records = records,
+                    isFromCache = snapshot.metadata.isFromCache,
+                    hasPendingWrites = snapshot.metadata.hasPendingWrites()
+                )
             }
             .catch { error ->
                 if (error is CancellationException) throw error
@@ -127,8 +162,14 @@ class FirestoreSyncRepository(context: Context) {
             }
     }
 
-    suspend fun createTask(task: TaskEntity): Result<Unit> {
-        val uid = runCatching { requireUserId() }.getOrElse { return Result.failure(it) }
+    fun observeUserNotes(uid: String): Flow<List<FirestoreNoteRecord>> =
+        observeUserNotesWithMetadata(uid).map { it.records }
+
+    suspend fun createTask(task: TaskEntity): Result<Unit> = createTask(task, task.ownerId)
+
+    override suspend fun createTask(task: TaskEntity, expectedUid: String): Result<Unit> {
+        val uid = runCatching { requireMatchingUserId(expectedUid.ifBlank { task.ownerId }) }
+            .getOrElse { return Result.failure(it) }
         val docId = docIdForTask(task)
         val path = "users/$uid/tasks/$docId"
         return executeOp(OperationType.CREATE, path) {
@@ -136,25 +177,24 @@ class FirestoreSyncRepository(context: Context) {
         }
     }
 
-    suspend fun updateTask(task: TaskEntity): Result<Unit> {
-        val uid = runCatching { requireUserId() }.getOrElse { return Result.failure(it) }
+    suspend fun updateTask(task: TaskEntity): Result<Unit> = updateTask(task, task.ownerId)
+
+    override suspend fun updateTask(task: TaskEntity, expectedUid: String): Result<Unit> {
+        val uid = runCatching { requireMatchingUserId(expectedUid.ifBlank { task.ownerId }) }
+            .getOrElse { return Result.failure(it) }
         val docId = docIdForTask(task)
         val path = "users/$uid/tasks/$docId"
         return executeOp(OperationType.UPDATE, path) {
-            try {
-                tasksCollection(uid).document(docId).update(buildTaskUpdateMap(task)).await()
-            } catch (e: FirebaseFirestoreException) {
-                if (e.code == FirebaseFirestoreException.Code.NOT_FOUND) {
-                    tasksCollection(uid).document(docId).set(buildTaskCreateMap(uid, task)).await()
-                } else {
-                    throw e
-                }
-            }
+            // Never recreate on NOT_FOUND: missing doc means another device deleted it remotely.
+            tasksCollection(uid).document(docId).update(buildTaskUpdateMap(task)).await()
         }
     }
 
-    suspend fun deleteTask(docId: String): Result<Unit> {
-        val uid = runCatching { requireUserId() }.getOrElse { return Result.failure(it) }
+    suspend fun deleteTask(docId: String): Result<Unit> = deleteTask(docId, "")
+
+    override suspend fun deleteTask(docId: String, expectedUid: String): Result<Unit> {
+        val uid = runCatching { requireMatchingUserId(expectedUid) }
+            .getOrElse { return Result.failure(it) }
         val safeDocId = docId.trim().take(128).ifBlank { return Result.success(Unit) }
         val path = "users/$uid/tasks/$safeDocId"
         return executeOp(OperationType.DELETE, path) {
@@ -162,10 +202,13 @@ class FirestoreSyncRepository(context: Context) {
         }
     }
 
-    suspend fun deleteTask(taskId: Long): Result<Unit> = deleteTask("task_$taskId")
+    suspend fun deleteTask(taskId: Long): Result<Unit> = deleteTask("task_$taskId", "")
 
-    suspend fun createNote(note: NoteEntity): Result<Unit> {
-        val uid = runCatching { requireUserId() }.getOrElse { return Result.failure(it) }
+    suspend fun createNote(note: NoteEntity): Result<Unit> = createNote(note, note.ownerId)
+
+    override suspend fun createNote(note: NoteEntity, expectedUid: String): Result<Unit> {
+        val uid = runCatching { requireMatchingUserId(expectedUid.ifBlank { note.ownerId }) }
+            .getOrElse { return Result.failure(it) }
         val docId = docIdForNote(note)
         val path = "users/$uid/notes/$docId"
         return executeOp(OperationType.CREATE, path) {
@@ -173,25 +216,24 @@ class FirestoreSyncRepository(context: Context) {
         }
     }
 
-    suspend fun updateNote(note: NoteEntity): Result<Unit> {
-        val uid = runCatching { requireUserId() }.getOrElse { return Result.failure(it) }
+    suspend fun updateNote(note: NoteEntity): Result<Unit> = updateNote(note, note.ownerId)
+
+    override suspend fun updateNote(note: NoteEntity, expectedUid: String): Result<Unit> {
+        val uid = runCatching { requireMatchingUserId(expectedUid.ifBlank { note.ownerId }) }
+            .getOrElse { return Result.failure(it) }
         val docId = docIdForNote(note)
         val path = "users/$uid/notes/$docId"
         return executeOp(OperationType.UPDATE, path) {
-            try {
-                notesCollection(uid).document(docId).update(buildNoteUpdateMap(note)).await()
-            } catch (e: FirebaseFirestoreException) {
-                if (e.code == FirebaseFirestoreException.Code.NOT_FOUND) {
-                    notesCollection(uid).document(docId).set(buildNoteCreateMap(uid, note)).await()
-                } else {
-                    throw e
-                }
-            }
+            // Never recreate on NOT_FOUND: missing doc means another device deleted it remotely.
+            notesCollection(uid).document(docId).update(buildNoteUpdateMap(note)).await()
         }
     }
 
-    suspend fun deleteNote(docId: String): Result<Unit> {
-        val uid = runCatching { requireUserId() }.getOrElse { return Result.failure(it) }
+    suspend fun deleteNote(docId: String): Result<Unit> = deleteNote(docId, "")
+
+    override suspend fun deleteNote(docId: String, expectedUid: String): Result<Unit> {
+        val uid = runCatching { requireMatchingUserId(expectedUid) }
+            .getOrElse { return Result.failure(it) }
         val safeDocId = docId.trim().take(128).ifBlank { return Result.success(Unit) }
         val path = "users/$uid/notes/$safeDocId"
         return executeOp(OperationType.DELETE, path) {
@@ -199,7 +241,7 @@ class FirestoreSyncRepository(context: Context) {
         }
     }
 
-    suspend fun deleteNote(noteId: Long): Result<Unit> = deleteNote("note_$noteId")
+    suspend fun deleteNote(noteId: Long): Result<Unit> = deleteNote("note_$noteId", "")
 
     private fun docIdForTask(task: TaskEntity): String =
         task.syncId.ifBlank { "task_${task.id}" }.take(128)

@@ -309,4 +309,49 @@ class AdaptivePlannerEngine {
         EnergyLevel.MEDIUM -> 30
         EnergyLevel.HIGH -> 45
     }
+
+    companion object {
+        fun selectTodayFocusCandidates(
+            tasks: List<TaskEntity>,
+            nowUtc: Long,
+            timeZoneId: String,
+            prioritizeUrgentFirst: Boolean
+        ): List<TaskEntity> {
+            val todayEnd = JalaliCalendar.endOfDayUtcMillis(nowUtc, timeZoneId)
+            val eligible = tasks.filter { task ->
+                if (task.status == TaskStatus.DONE.name) return@filter false
+                val sched = task.scheduledAtUtc
+                sched == null || sched <= todayEnd
+            }
+            return eligible.sortedWith(
+                compareByDescending<TaskEntity> {
+                    val t = it.scheduledAtUtc ?: it.deadlineUtc
+                    t != null && t <= todayEnd
+                }
+                    .thenByDescending {
+                        if (prioritizeUrgentFirst) {
+                            runCatching { TaskPriority.valueOf(it.priority).weight }.getOrDefault(2)
+                        } else {
+                            0
+                        }
+                    }
+                    .thenBy { it.scheduledAtUtc ?: Long.MAX_VALUE }
+                    .thenBy { it.deadlineUtc ?: Long.MAX_VALUE }
+            )
+        }
+
+        fun countCompletedToday(
+            tasks: List<TaskEntity>,
+            nowUtc: Long,
+            timeZoneId: String
+        ): Int {
+            val todayStart = JalaliCalendar.startOfDayUtcMillis(nowUtc, timeZoneId)
+            val todayEnd = JalaliCalendar.endOfDayUtcMillis(nowUtc, timeZoneId)
+            return tasks.count { task ->
+                if (task.status != TaskStatus.DONE.name) return@count false
+                val doneAt = task.completedAtUtc ?: task.updatedAtUtc
+                doneAt in todayStart..todayEnd
+            }
+        }
+    }
 }

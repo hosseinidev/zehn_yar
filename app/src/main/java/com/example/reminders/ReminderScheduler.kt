@@ -25,6 +25,10 @@ import com.example.MainActivity
 import com.example.R
 import com.example.core.data.db.ReminderEntity
 import com.example.core.data.prefs.ReminderAlertMode
+import com.example.core.time.JalaliCalendar
+import kotlinx.coroutines.sync.Mutex
+import java.util.Calendar
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 object ReminderConstants {
@@ -64,6 +68,42 @@ data class ReminderCapabilities(
 ) {
     val isFullyReadyForLockScreen: Boolean
         get() = postNotificationsGranted && exactAlarmsAllowed
+}
+
+object ReminderLockRegistry {
+    private val locks = ConcurrentHashMap<Long, Mutex>()
+    fun mutexFor(reminderId: Long): Mutex = locks.computeIfAbsent(reminderId) { Mutex() }
+}
+
+object ReminderQuietHoursPolicy {
+    fun isInQuietHours(nowMillis: Long, tzId: String, quietStart: Int, quietEnd: Int): Boolean {
+        if (quietStart == quietEnd) return false
+        val cal = Calendar.getInstance(JalaliCalendar.resolveTimeZone(tzId)).apply {
+            timeInMillis = nowMillis
+        }
+        val hour = cal.get(Calendar.HOUR_OF_DAY)
+        return if (quietStart > quietEnd) {
+            hour >= quietStart || hour < quietEnd
+        } else {
+            hour in quietStart until quietEnd
+        }
+    }
+
+    fun nextAllowedTimeUtc(nowMillis: Long, tzId: String, quietStart: Int, quietEnd: Int): Long {
+        if (!isInQuietHours(nowMillis, tzId, quietStart, quietEnd)) return nowMillis
+        val tz = JalaliCalendar.resolveTimeZone(tzId)
+        val cal = Calendar.getInstance(tz).apply {
+            timeInMillis = nowMillis
+            set(Calendar.HOUR_OF_DAY, quietEnd.coerceIn(0, 23))
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        if (cal.timeInMillis <= nowMillis) {
+            cal.add(Calendar.DAY_OF_YEAR, 1)
+        }
+        return cal.timeInMillis
+    }
 }
 
 class ReminderScheduler(private val context: Context) {

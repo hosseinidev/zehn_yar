@@ -41,6 +41,7 @@ import com.example.core.data.prefs.UserPreferences
 import com.example.core.data.prefs.UserPreferencesRepository
 import com.example.core.data.remote.FirestoreSyncRepository
 import com.example.core.data.remote.toFriendlyFirestoreMessageFa
+import com.example.core.data.repo.ReminderDraftSpec
 import com.example.core.data.repo.ZehnYarRepository
 import com.example.core.time.JalaliCalendar
 import com.example.planner.AdaptivePlannerEngine
@@ -48,6 +49,7 @@ import com.example.reminders.ReminderAlarmActivity
 import com.example.reminders.ReminderAlarmBus
 import com.example.reminders.ReminderCapabilities
 import com.example.reminders.ReminderConstants
+import com.example.reminders.ReminderLockRegistry
 import com.example.reminders.ReminderNotificationPresenter
 import com.example.reminders.ReminderReceiver
 import com.example.reminders.ReminderReconciler
@@ -74,6 +76,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 data class MainUiState(
@@ -224,26 +227,34 @@ class MainViewModel(
 
         if (firestoreSync != null && userId.isNotBlank()) {
             viewModelScope.launch {
-                firestoreSync.observeUserTasks(userId)
+                firestoreSync.observeUserTasksWithMetadata(userId)
                     .catch { e ->
                         if (e is CancellationException) throw e
                         cloudSyncError.value = toFriendlyFirestoreMessageFa(e)
                     }
-                    .collect { cloudTasks ->
+                    .collect { snapshot ->
                         cloudSyncError.value = null
-                        val canceledReminderIds = repo.applyCloudTasksSnapshot(cloudTasks)
+                        val canceledReminderIds = repo.applyCloudTasksSnapshot(
+                            records = snapshot.records,
+                            isFromCache = snapshot.isFromCache,
+                            hasPendingWrites = snapshot.hasPendingWrites
+                        )
                         canceledReminderIds.forEach { reminderScheduler.cancelReminder(it) }
                     }
             }
             viewModelScope.launch {
-                firestoreSync.observeUserNotes(userId)
+                firestoreSync.observeUserNotesWithMetadata(userId)
                     .catch { e ->
                         if (e is CancellationException) throw e
                         cloudSyncError.value = toFriendlyFirestoreMessageFa(e)
                     }
-                    .collect { cloudNotes ->
+                    .collect { snapshot ->
                         cloudSyncError.value = null
-                        repo.applyCloudNotesSnapshot(cloudNotes)
+                        repo.applyCloudNotesSnapshot(
+                            records = snapshot.records,
+                            isFromCache = snapshot.isFromCache,
+                            hasPendingWrites = snapshot.hasPendingWrites
+                        )
                     }
             }
         }
@@ -628,22 +639,12 @@ class MainViewModel(
 
     private suspend fun recalculateTodayPlanQuietly(
         overridePrefs: UserPreferences? = null
-    ): com.example.planner.DailyPlanBuildResult {
-        val prefs = overridePrefs ?: prefsRepo.getSnapshot()
-        val now = System.currentTimeMillis()
-        val allTasks = repo.getAllTasksOnce()
-        val dateKey = JalaliCalendar.fromUtcMillis(now, prefs.timeZoneId).toKey()
-        val existingSlots = repo.getPlanForDateOnce(dateKey)
-
-        val result = plannerEngine.buildAdaptivePlan(
-            tasks = allTasks,
-            prefs = prefs,
-            nowUtc = now,
-            existingSlots = existingSlots
+    ): com.example.planner.DailyPlanBuildResult =
+        repo.rebuildTodayAdaptivePlan(
+            plannerEngine = plannerEngine,
+            nowUtc = System.currentTimeMillis(),
+            overridePrefs = overridePrefs
         )
-        repo.replacePlanForDate(result.jalaliDateKey, result.slots)
-        return result
-    }
 
     fun togglePlanSlot(slot: DailyPlanSlotEntity) {
         viewModelScope.launch {
@@ -729,59 +730,14 @@ class MainViewModel(
             val prefs = prefsRepo.getSnapshot()
             val cleanTitle = title.trim()
             val tz = prefs.timeZoneId
-            val taskId: Long
-
-            if (existingTask == null) {
-                taskId = repo.createTask(
-                    TaskEntity(
-                        title = cleanTitle,
-                        description = description.trim(),
-                        listType = listKey.ifBlank { TaskListType.PRIMARY_FOCUS.name },
-                        priority = priority.name,
-                        status = TaskStatus.TODO.name,
-                        scheduledAtUtc = scheduledAtUtc,
-                        estimatedMinutes = estimatedMinutes,
-                        isFixedEvent = isFixedEvent && scheduledAtUtc != null,
-                        category = category.ifBlank { "عمومی" },
-                        recurrenceRule = recurrenceRule.name,
-                        recurrenceInterval = recurrenceInterval.coerceAtLeast(1),
-                        scheduledTimeZoneId = if (scheduledAtUtc != null) tz else "",
-                        nextStepHint = nextStepHint.trim()
-                    )
-                )
-            } else {
-                taskId = existingTask.id
-                repo.updateTask(
-                    existingTask.copy(
-                        title = cleanTitle,
-                        description = description.trim(),
-                        listType = listKey.ifBlank { existingTask.listType },
-                        priority = priority.name,
-                        scheduledAtUtc = scheduledAtUtc,
-                        estimatedMinutes = estimatedMinutes,
-                        isFixedEvent = isFixedEvent && scheduledAtUtc != null,
-                        category = category.ifBlank { "عمومی" },
-                        recurrenceRule = recurrenceRule.name,
-                        recurrenceInterval = recurrenceInterval.coerceAtLeast(1),
-                        scheduledTimeZoneId = if (scheduledAtUtc != null) tz else "",
-                        nextStepHint = nextStepHint.trim()
-                    )
-                )
-            }
-
-            // Reconcile attached reminders in-place so existing IDs, notification identity, snoozeCount, and paused states are preserved
-            val previousRems = repo.getRemindersForTask(taskId)
-            val previousById = previousRems.associateBy { it.id }
-            val retainedIds = mutableSetOf<Long>()
+            val now = System.currentTimeMillis()
 
             val draftsToPersist = if (reminderDrafts.isNotEmpty()) {
                 reminderDrafts
-            } else if (existingTask == null && scheduledAtUtc != null && scheduledAtUtc > System.currentTimeMillis() + 30_000L) {
-                // Convenient default reminder linked relatively to the task when creating a new scheduled task
+            } else if (existingTask == null && scheduledAtUtc != null && scheduledAtUtc > now + 30_000L) {
                 val leadMin = prefs.reminderLeadMinutes.coerceIn(0, 120)
                 val leadMs = leadMin * 60_000L
                 val candidate = scheduledAtUtc - leadMs
-                val now = System.currentTimeMillis()
                 val (trigger, resolvedOffset) = if (candidate > now + 45_000L) {
                     candidate to leadMin
                 } else {
@@ -805,76 +761,62 @@ class MainViewModel(
                 emptyList()
             }
 
-            draftsToPersist.forEach { d ->
-                val resolvedLinkType = d.scheduleLinkType.ifBlank {
-                    if (d.offsetMinutesBeforeTask != null) {
-                        ReminderLinkType.RELATIVE_TO_TASK.name
-                    } else {
-                        ReminderLinkType.INDEPENDENT.name
-                    }
-                }
-                val existingRem = d.id.takeIf { it > 0L }?.let { previousById[it] }
-                if (existingRem != null) {
-                    retainedIds.add(existingRem.id)
-                    val newRuleName = d.repeatRule.name
-                    val newInterval = d.repeatInterval.coerceAtLeast(1)
-                    val scheduleChanged = existingRem.triggerAtUtc != d.triggerAtUtc ||
-                        existingRem.repeatRule != newRuleName ||
-                        existingRem.repeatInterval != newInterval ||
-                        existingRem.scheduledTimeZoneId != tz
-                    val updatedEntity = existingRem.copy(
-                        title = "یادآوری: ${d.title.ifBlank { cleanTitle }}",
-                        message = d.message.ifBlank { prefs.customReminderMessage },
-                        triggerAtUtc = d.triggerAtUtc,
-                        baseTriggerAtUtc = if (scheduleChanged) d.triggerAtUtc else existingRem.effectiveBaseTriggerAtUtc(),
-                        repeatRule = newRuleName,
-                        repeatInterval = newInterval,
-                        priority = d.priority.name,
-                        alertMode = d.alertMode.name,
-                        offsetMinutesBeforeTask = d.offsetMinutesBeforeTask,
-                        scheduleLinkType = resolvedLinkType,
-                        scheduledTimeZoneId = tz,
-                        isImportant = d.isImportant,
-                        isActive = if (scheduleChanged) true else existingRem.isActive,
-                        isFired = if (scheduleChanged) false else existingRem.isFired
-                    )
-                    reminderScheduler.cancelReminder(existingRem.id)
-                    repo.updateReminder(updatedEntity)
-                    reminderScheduler.ensureNotificationChannel(d.alertMode)
-                    if (updatedEntity.isActive && !updatedEntity.isFired) {
-                        reminderScheduler.scheduleReminder(updatedEntity, d.alertMode)
-                    }
-                } else {
-                    val remEntity = ReminderEntity(
-                        taskId = taskId,
-                        title = "یادآوری: ${d.title.ifBlank { cleanTitle }}",
-                        message = d.message.ifBlank { prefs.customReminderMessage },
-                        triggerAtUtc = d.triggerAtUtc,
-                        baseTriggerAtUtc = d.triggerAtUtc,
-                        repeatRule = d.repeatRule.name,
-                        repeatInterval = d.repeatInterval.coerceAtLeast(1),
-                        priority = d.priority.name,
-                        alertMode = d.alertMode.name,
-                        offsetMinutesBeforeTask = d.offsetMinutesBeforeTask,
-                        scheduleLinkType = resolvedLinkType,
-                        scheduledTimeZoneId = tz,
-                        isImportant = d.isImportant
-                    )
-                    val newRemId = repo.createReminder(remEntity)
-                    retainedIds.add(newRemId)
-                    reminderScheduler.ensureNotificationChannel(d.alertMode)
-                    repo.getReminderById(newRemId)?.let {
-                        reminderScheduler.scheduleReminder(it, d.alertMode)
-                    }
-                }
+            val taskDraft = TaskEntity(
+                id = existingTask?.id ?: 0L,
+                ownerId = userId,
+                syncId = existingTask?.syncId.orEmpty(),
+                title = cleanTitle,
+                description = description.trim(),
+                listType = listKey.ifBlank { existingTask?.listType ?: TaskListType.PRIMARY_FOCUS.name },
+                priority = priority.name,
+                status = existingTask?.status ?: TaskStatus.TODO.name,
+                scheduledAtUtc = scheduledAtUtc,
+                estimatedMinutes = estimatedMinutes,
+                isFixedEvent = isFixedEvent && scheduledAtUtc != null,
+                category = category.ifBlank { "عمومی" },
+                recurrenceRule = recurrenceRule.name,
+                recurrenceInterval = recurrenceInterval.coerceAtLeast(1),
+                scheduledTimeZoneId = if (scheduledAtUtc != null) tz else "",
+                nextStepHint = nextStepHint.trim(),
+                completedAtUtc = existingTask?.completedAtUtc
+            )
+
+            val specs = draftsToPersist.map { d ->
+                ReminderDraftSpec(
+                    id = d.id,
+                    title = d.title,
+                    message = d.message,
+                    triggerAtUtc = d.triggerAtUtc,
+                    repeatRule = d.repeatRule,
+                    repeatInterval = d.repeatInterval.coerceAtLeast(1),
+                    priority = d.priority,
+                    alertMode = d.alertMode,
+                    isImportant = d.isImportant,
+                    offsetMinutesBeforeTask = d.offsetMinutesBeforeTask,
+                    isActive = d.isActive,
+                    isFired = d.isFired,
+                    snoozeCount = d.snoozeCount,
+                    baseTriggerAtUtc = d.baseTriggerAtUtc,
+                    scheduleLinkType = d.scheduleLinkType,
+                    isSnoozed = d.isSnoozed
+                )
             }
 
-            previousRems.filter { it.id !in retainedIds }.forEach { removed ->
-                reminderScheduler.cancelReminder(removed.id)
-                repo.deleteReminderById(removed.id)
+            val outcome = repo.saveTaskAndRemindersInTransaction(
+                existingTask = existingTask,
+                taskDraft = taskDraft,
+                reminderDrafts = specs,
+                prefs = prefs
+            )
+            outcome.canceledReminderIds.forEach { reminderScheduler.cancelReminder(it) }
+            outcome.remindersToSchedule.forEach { savedRem ->
+                val mode = runCatching { ReminderAlertMode.valueOf(savedRem.alertMode) }
+                    .getOrDefault(prefs.reminderAlertMode)
+                reminderScheduler.ensureNotificationChannel(mode)
+                reminderScheduler.scheduleReminder(savedRem, mode)
             }
 
-            statusBanner.value = if (existingTask == null) {
+            statusBanner.value = if (outcome.isNewTask) {
                 "کار «$cleanTitle» ثبت شد."
             } else {
                 "تغییرات «$cleanTitle» ذخیره شد."
@@ -887,6 +829,7 @@ class MainViewModel(
         viewModelScope.launch {
             val prefs = prefsRepo.getSnapshot()
             val tz = prefs.timeZoneId
+            val now = System.currentTimeMillis()
             val cleanTitle = draft.title.trim()
             val formattedTitle = if (cleanTitle.startsWith("یادآوری:")) cleanTitle else "یادآوری: $cleanTitle"
             val resolvedLinkType = if (linkedTaskId != null && draft.offsetMinutesBeforeTask != null) {
@@ -894,105 +837,160 @@ class MainViewModel(
             } else {
                 ReminderLinkType.INDEPENDENT.name
             }
-            val entity = if (existing != null) {
-                existing.copy(
-                    taskId = linkedTaskId,
-                    title = formattedTitle,
-                    message = draft.message.ifBlank { prefs.customReminderMessage },
-                    triggerAtUtc = draft.triggerAtUtc,
-                    baseTriggerAtUtc = draft.triggerAtUtc,
-                    repeatRule = draft.repeatRule.name,
-                    repeatInterval = draft.repeatInterval.coerceAtLeast(1),
-                    priority = draft.priority.name,
-                    alertMode = draft.alertMode.name,
-                    offsetMinutesBeforeTask = draft.offsetMinutesBeforeTask,
-                    scheduleLinkType = resolvedLinkType,
-                    scheduledTimeZoneId = tz,
-                    isImportant = draft.isImportant,
-                    isActive = true,
-                    isFired = false
-                )
-            } else {
-                ReminderEntity(
-                    taskId = linkedTaskId,
-                    title = formattedTitle,
-                    message = draft.message.ifBlank { prefs.customReminderMessage },
-                    triggerAtUtc = draft.triggerAtUtc,
-                    baseTriggerAtUtc = draft.triggerAtUtc,
-                    repeatRule = draft.repeatRule.name,
-                    repeatInterval = draft.repeatInterval.coerceAtLeast(1),
-                    priority = draft.priority.name,
-                    alertMode = draft.alertMode.name,
-                    offsetMinutesBeforeTask = draft.offsetMinutesBeforeTask,
-                    scheduleLinkType = resolvedLinkType,
-                    scheduledTimeZoneId = tz,
-                    isImportant = draft.isImportant,
-                    isActive = true,
-                    isFired = false
-                )
+
+            val performSave: suspend () -> Unit = {
+                val current = existing?.let { repo.getReminderById(it.id) ?: it }
+                val newInterval = draft.repeatInterval.coerceAtLeast(1)
+                val scheduleChanged = current == null ||
+                    current.triggerAtUtc != draft.triggerAtUtc ||
+                    current.repeatRule != draft.repeatRule.name ||
+                    current.repeatInterval != newInterval ||
+                    current.scheduledTimeZoneId != tz
+
+                val expiredNonRecurring = draft.repeatRule == RecurrenceRule.NONE &&
+                    draft.triggerAtUtc <= now - 30_000L
+                val tryingToReEnableExpired = current != null && !current.isActive && draft.isActive && expiredNonRecurring
+                val resolvedActive = if (tryingToReEnableExpired) false else draft.isActive
+                val resolvedFired = if (scheduleChanged || (resolvedActive && current != null && !current.isActive)) {
+                    false
+                } else {
+                    current?.isFired ?: draft.isFired
+                }
+                val resolvedBase = if (scheduleChanged || current == null) {
+                    draft.triggerAtUtc
+                } else {
+                    current.effectiveBaseTriggerAtUtc()
+                }
+                val resolvedSnoozed = if (scheduleChanged) false else (current?.isSnoozed ?: draft.isSnoozed)
+                val resolvedDisabledByDone = if (resolvedActive) {
+                    false
+                } else {
+                    current?.disabledByTaskCompletion ?: false
+                }
+
+                val entity = if (current != null) {
+                    current.copy(
+                        taskId = linkedTaskId,
+                        title = formattedTitle,
+                        message = draft.message.ifBlank { prefs.customReminderMessage },
+                        triggerAtUtc = draft.triggerAtUtc,
+                        baseTriggerAtUtc = resolvedBase,
+                        repeatRule = draft.repeatRule.name,
+                        repeatInterval = newInterval,
+                        priority = draft.priority.name,
+                        alertMode = draft.alertMode.name,
+                        offsetMinutesBeforeTask = draft.offsetMinutesBeforeTask,
+                        scheduleLinkType = resolvedLinkType,
+                        scheduledTimeZoneId = tz,
+                        isImportant = draft.isImportant,
+                        isActive = resolvedActive,
+                        isFired = resolvedFired,
+                        isSnoozed = resolvedSnoozed,
+                        disabledByTaskCompletion = resolvedDisabledByDone
+                    )
+                } else {
+                    ReminderEntity(
+                        taskId = linkedTaskId,
+                        title = formattedTitle,
+                        message = draft.message.ifBlank { prefs.customReminderMessage },
+                        triggerAtUtc = draft.triggerAtUtc,
+                        baseTriggerAtUtc = draft.triggerAtUtc,
+                        repeatRule = draft.repeatRule.name,
+                        repeatInterval = newInterval,
+                        priority = draft.priority.name,
+                        alertMode = draft.alertMode.name,
+                        offsetMinutesBeforeTask = draft.offsetMinutesBeforeTask,
+                        scheduleLinkType = resolvedLinkType,
+                        scheduledTimeZoneId = tz,
+                        isImportant = draft.isImportant,
+                        isActive = resolvedActive,
+                        isFired = resolvedFired,
+                        isSnoozed = false,
+                        disabledByTaskCompletion = false
+                    )
+                }
+
+                val savedId = if (current != null) {
+                    reminderScheduler.cancelReminder(current.id)
+                    repo.updateReminder(entity)
+                    current.id
+                } else {
+                    repo.createReminder(entity)
+                }
+                reminderScheduler.ensureNotificationChannel(draft.alertMode)
+                val savedEntity = repo.getReminderById(savedId)
+                if (savedEntity != null && savedEntity.isActive && !savedEntity.isFired) {
+                    reminderScheduler.scheduleReminder(savedEntity, draft.alertMode)
+                }
+                statusBanner.value = when {
+                    tryingToReEnableExpired -> "زمان این یادآور گذشته است؛ برای فعال‌سازی تاریخ و ساعت جدید انتخاب کن."
+                    current != null -> "یادآور ویرایش شد."
+                    else -> "یادآور با موفقیت تنظیم شد."
+                }
             }
 
-            val savedId = if (existing != null) {
-                reminderScheduler.cancelReminder(existing.id)
-                repo.updateReminder(entity)
-                existing.id
+            if (existing != null) {
+                ReminderLockRegistry.mutexFor(existing.id).withLock { performSave() }
             } else {
-                repo.createReminder(entity)
+                performSave()
             }
-            reminderScheduler.ensureNotificationChannel(draft.alertMode)
-            repo.getReminderById(savedId)?.let { reminderScheduler.scheduleReminder(it, draft.alertMode) }
-            statusBanner.value = if (existing != null) "یادآور ویرایش شد." else "یادآور با موفقیت تنظیم شد."
         }
     }
 
     fun toggleReminderActive(reminder: ReminderEntity) {
         viewModelScope.launch {
-            val nextActive = !reminder.isActive
-            if (!nextActive) {
-                repo.updateReminder(reminder.copy(isActive = false))
-                reminderScheduler.cancelReminder(reminder.id)
-                return@launch
-            }
+            ReminderLockRegistry.mutexFor(reminder.id).withLock {
+                val current = repo.getReminderById(reminder.id) ?: return@withLock
+                val nextActive = !current.isActive
+                if (!nextActive) {
+                    repo.updateReminder(
+                        current.copy(
+                            isActive = false,
+                            disabledByTaskCompletion = false
+                        )
+                    )
+                    reminderScheduler.cancelReminder(current.id)
+                    return@withLock
+                }
 
-            val prefs = prefsRepo.getSnapshot()
-            val now = System.currentTimeMillis()
-            val rule = runCatching { RecurrenceRule.valueOf(reminder.repeatRule) }
-                .getOrDefault(RecurrenceRule.NONE)
-            val tzId = reminder.scheduledTimeZoneId.ifBlank { prefs.timeZoneId }
+                val prefs = prefsRepo.getSnapshot()
+                val now = System.currentTimeMillis()
+                val rule = runCatching { RecurrenceRule.valueOf(current.repeatRule) }
+                    .getOrDefault(RecurrenceRule.NONE)
+                val tzId = current.scheduledTimeZoneId.ifBlank { prefs.timeZoneId }
 
-            if (rule == RecurrenceRule.NONE && reminder.triggerAtUtc <= now - 30_000L) {
-                statusBanner.value = "زمان این یادآور گذشته است؛ برای فعال‌سازی تاریخ و ساعت جدید انتخاب کن."
-                return@launch
-            }
+                if (rule == RecurrenceRule.NONE && current.triggerAtUtc <= now - 30_000L) {
+                    statusBanner.value = "زمان این یادآور گذشته است؛ برای فعال‌سازی تاریخ و ساعت جدید انتخاب کن."
+                    return@withLock
+                }
 
-            var targetTrigger = reminder.triggerAtUtc
-            var targetBase = reminder.effectiveBaseTriggerAtUtc()
-            if (rule != RecurrenceRule.NONE && targetTrigger <= now + 10_000L) {
-                var nextUtc = targetBase
-                var guard = 0
-                while (nextUtc <= now + 10_000L && guard < 500) {
-                    nextUtc = JalaliCalendar.addRecurrenceUtc(
-                        baseUtcMillis = nextUtc,
+                var targetTrigger = current.triggerAtUtc
+                var targetBase = current.effectiveBaseTriggerAtUtc()
+                if (rule != RecurrenceRule.NONE && targetTrigger <= now + 10_000L) {
+                    val advanced = JalaliCalendar.advanceRecurrenceToFutureUtc(
+                        baseUtcMillis = targetBase,
                         ruleName = rule.name,
-                        interval = reminder.repeatInterval.coerceAtLeast(1),
+                        interval = current.repeatInterval.coerceAtLeast(1),
+                        afterUtcMillis = now + 10_000L,
                         timeZoneId = tzId
                     )
-                    guard++
+                    targetTrigger = advanced
+                    targetBase = advanced
                 }
-                targetTrigger = nextUtc
-                targetBase = nextUtc
-            }
 
-            val updated = reminder.copy(
-                triggerAtUtc = targetTrigger,
-                baseTriggerAtUtc = targetBase,
-                isActive = true,
-                isFired = false
-            )
-            repo.updateReminder(updated)
-            val mode = runCatching { ReminderAlertMode.valueOf(updated.alertMode) }
-                .getOrDefault(prefs.reminderAlertMode)
-            reminderScheduler.scheduleReminder(updated, mode)
+                val updated = current.copy(
+                    triggerAtUtc = targetTrigger,
+                    baseTriggerAtUtc = targetBase,
+                    isActive = true,
+                    isFired = false,
+                    isSnoozed = false,
+                    disabledByTaskCompletion = false
+                )
+                repo.updateReminder(updated)
+                val mode = runCatching { ReminderAlertMode.valueOf(updated.alertMode) }
+                    .getOrDefault(prefs.reminderAlertMode)
+                reminderScheduler.scheduleReminder(updated, mode)
+            }
         }
     }
 
@@ -1173,21 +1171,25 @@ class MainViewModel(
         val attached = repo.getRemindersForTask(taskId)
         for (rem in attached) {
             if (!rem.isLinkedToTaskSchedule()) continue
-            val offsetMs = (rem.offsetMinutesBeforeTask ?: 0).coerceAtLeast(0) * 60_000L
-            val nextTrigger = newTaskUtc - offsetMs
-            val updated = rem.copy(
-                triggerAtUtc = nextTrigger,
-                baseTriggerAtUtc = nextTrigger,
-                scheduledTimeZoneId = prefs.timeZoneId,
-                isActive = rem.isActive,
-                isFired = if (rem.isActive) false else rem.isFired
-            )
-            repo.updateReminder(updated)
-            reminderScheduler.cancelReminder(updated.id)
-            if (updated.isActive) {
-                val mode = runCatching { ReminderAlertMode.valueOf(updated.alertMode) }
-                    .getOrDefault(prefs.reminderAlertMode)
-                reminderScheduler.scheduleReminder(updated, mode)
+            ReminderLockRegistry.mutexFor(rem.id).withLock {
+                val current = repo.getReminderById(rem.id) ?: return@withLock
+                val offsetMs = (current.offsetMinutesBeforeTask ?: 0).coerceAtLeast(0) * 60_000L
+                val nextTrigger = newTaskUtc - offsetMs
+                val updated = current.copy(
+                    triggerAtUtc = nextTrigger,
+                    baseTriggerAtUtc = nextTrigger,
+                    scheduledTimeZoneId = prefs.timeZoneId,
+                    isActive = current.isActive,
+                    isFired = if (current.isActive) false else current.isFired,
+                    isSnoozed = false
+                )
+                repo.updateReminder(updated)
+                reminderScheduler.cancelReminder(updated.id)
+                if (updated.isActive) {
+                    val mode = runCatching { ReminderAlertMode.valueOf(updated.alertMode) }
+                        .getOrDefault(prefs.reminderAlertMode)
+                    reminderScheduler.scheduleReminder(updated, mode)
+                }
             }
         }
     }
@@ -1336,49 +1338,62 @@ class MainViewModel(
 
     fun snoozeReminder(reminderId: Long, minutes: Int) {
         viewModelScope.launch {
-            val reminder = repo.getReminderById(reminderId) ?: return@launch
-            val safeMins = minutes.coerceIn(1, 240)
-            val updated = reminder.copy(
-                triggerAtUtc = System.currentTimeMillis() + safeMins * 60_000L,
-                baseTriggerAtUtc = reminder.effectiveBaseTriggerAtUtc(),
-                snoozeCount = reminder.snoozeCount + 1,
-                isActive = true,
-                isFired = false
-            )
-            repo.updateReminder(updated)
-            val mode = runCatching { ReminderAlertMode.valueOf(updated.alertMode) }
-                .getOrDefault(prefsRepo.getSnapshot().reminderAlertMode)
-            reminderScheduler.scheduleReminder(updated, mode)
-            context.sendBroadcast(
-                Intent(context, ReminderReceiver::class.java).apply {
-                    action = ReminderConstants.ACTION_DISMISS
-                    putExtra(ReminderConstants.EXTRA_REMINDER_ID, reminderId)
-                }
-            )
-            ReminderAlarmBus.emitDismissed(reminderId)
-            statusBanner.value = "یادآوری ${JalaliCalendar.toPersianDigits(safeMins.toString())} دقیقه به تعویق افتاد."
+            ReminderLockRegistry.mutexFor(reminderId).withLock {
+                val reminder = repo.getReminderById(reminderId) ?: return@withLock
+                val safeMins = minutes.coerceIn(1, 240)
+                val updated = reminder.copy(
+                    triggerAtUtc = System.currentTimeMillis() + safeMins * 60_000L,
+                    baseTriggerAtUtc = reminder.effectiveBaseTriggerAtUtc(),
+                    snoozeCount = reminder.snoozeCount + 1,
+                    isActive = true,
+                    isFired = false,
+                    isSnoozed = true,
+                    disabledByTaskCompletion = false
+                )
+                repo.updateReminder(updated)
+                val mode = runCatching { ReminderAlertMode.valueOf(updated.alertMode) }
+                    .getOrDefault(prefsRepo.getSnapshot().reminderAlertMode)
+                reminderScheduler.scheduleReminder(updated, mode)
+                context.sendBroadcast(
+                    Intent(context, ReminderReceiver::class.java).apply {
+                        action = ReminderConstants.ACTION_DISMISS
+                        putExtra(ReminderConstants.EXTRA_REMINDER_ID, reminderId)
+                    }
+                )
+                ReminderAlarmBus.emitDismissed(reminderId)
+                statusBanner.value = "یادآوری ${JalaliCalendar.toPersianDigits(safeMins.toString())} دقیقه به تعویق افتاد."
+            }
         }
     }
 
     fun completeReminderById(reminderId: Long) {
         viewModelScope.launch {
-            val reminder = repo.getReminderById(reminderId) ?: return@launch
-            repo.updateReminder(reminder.copy(isActive = false, isFired = true))
-            reminderScheduler.cancelReminder(reminderId)
-            reminder.taskId?.let { tId ->
-                val outcome = repo.completeTaskByIdDetailed(tId)
-                if (outcome != null) {
-                    applyCompletionReminderChanges(outcome, prefsRepo.getSnapshot().reminderAlertMode)
+            ReminderLockRegistry.mutexFor(reminderId).withLock {
+                val reminder = repo.getReminderById(reminderId) ?: return@withLock
+                repo.updateReminder(
+                    reminder.copy(
+                        isActive = false,
+                        isFired = true,
+                        isSnoozed = false,
+                        disabledByTaskCompletion = false
+                    )
+                )
+                reminderScheduler.cancelReminder(reminderId)
+                reminder.taskId?.let { tId ->
+                    val outcome = repo.completeTaskByIdDetailed(tId)
+                    if (outcome != null) {
+                        applyCompletionReminderChanges(outcome, prefsRepo.getSnapshot().reminderAlertMode)
+                    }
                 }
+                context.sendBroadcast(
+                    Intent(context, ReminderReceiver::class.java).apply {
+                        action = ReminderConstants.ACTION_DISMISS
+                        putExtra(ReminderConstants.EXTRA_REMINDER_ID, reminderId)
+                    }
+                )
+                ReminderAlarmBus.emitDismissed(reminderId)
+                statusBanner.value = "یادآوری و کار مرتبط با آن تکمیل شد."
             }
-            context.sendBroadcast(
-                Intent(context, ReminderReceiver::class.java).apply {
-                    action = ReminderConstants.ACTION_DISMISS
-                    putExtra(ReminderConstants.EXTRA_REMINDER_ID, reminderId)
-                }
-            )
-            ReminderAlarmBus.emitDismissed(reminderId)
-            statusBanner.value = "یادآوری و کار مرتبط با آن تکمیل شد."
         }
     }
 
@@ -1400,6 +1415,10 @@ class MainViewModel(
     }
 
     fun logQuickFocusSession(title: String, minutes: Int = 15) {
+        if (minutes <= 0) {
+            statusBanner.value = "برای ثبت زمان تمرکز، حداقل ۱ دقیقه فعالیت واقعی لازم است."
+            return
+        }
         viewModelScope.launch {
             repo.logFocusMinutes(title, minutes)
             statusBanner.value = "آفرین! ${JalaliCalendar.toPersianDigits(minutes.toString())} دقیقه تمرکز ثبت شد."
@@ -1414,8 +1433,21 @@ class MainViewModel(
         agentCoordinator.memory.clearPlanningState()
         proposedPlanFlow.value = null
         clarificationFlow.value = null
+        pendingConfirm.value = null
         agentStateFlow.value = AgentExecutionState.RECEIVED
         viewModelScope.launch { repo.clearChatHistory() }
+    }
+
+    fun clearAllAssistantMemoryAndChat() {
+        agentCoordinator.memory.clearPlanningState()
+        proposedPlanFlow.value = null
+        clarificationFlow.value = null
+        pendingConfirm.value = null
+        agentStateFlow.value = AgentExecutionState.RECEIVED
+        viewModelScope.launch {
+            repo.clearAssistantHistoryAndAllMemory()
+            statusBanner.value = "تاریخچه گفتگو و حافظه محلی دستیار پاک‌سازی شد."
+        }
     }
 
     fun updateDualListNames(l1Title: String, l1Sub: String, l2Title: String, l2Sub: String) {
