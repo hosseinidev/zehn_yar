@@ -19,9 +19,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         MemoryFactEntity::class,
         ChatMessageEntity::class,
         ActivityLogEntity::class,
-        AiUsageLogEntity::class
+        AiUsageLogEntity::class,
+        NotificationDeliveryLogEntity::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -34,6 +35,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun memoryDao(): MemoryDao
     abstract fun chatDao(): ChatDao
     abstract fun trackingDao(): TrackingDao
+    abstract fun notificationDeliveryLogDao(): NotificationDeliveryLogDao
 
     companion object {
         val MIGRATION_1_2 = object : Migration(1, 2) {
@@ -231,6 +233,87 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // 1. Add remotePresenceUnknown and legacyRemoteDocId to tasks & notes non-destructively
+                db.execSQL("ALTER TABLE `tasks` ADD COLUMN `remotePresenceUnknown` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `tasks` ADD COLUMN `legacyRemoteDocId` TEXT NOT NULL DEFAULT ''")
+                db.execSQL(
+                    """
+                    UPDATE `tasks`
+                    SET `remotePresenceUnknown` = 1
+                    WHERE `ownerId` != '' AND `syncState` != 'SYNCED' AND `hasSyncedRemotely` = 0
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    UPDATE `tasks`
+                    SET `legacyRemoteDocId` = 'task_' || `id`
+                    WHERE `syncId` LIKE 'legacy-task-%' AND `legacyRemoteDocId` = ''
+                    """.trimIndent()
+                )
+
+                db.execSQL("ALTER TABLE `notes` ADD COLUMN `remotePresenceUnknown` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `notes` ADD COLUMN `legacyRemoteDocId` TEXT NOT NULL DEFAULT ''")
+                db.execSQL(
+                    """
+                    UPDATE `notes`
+                    SET `remotePresenceUnknown` = 1
+                    WHERE `ownerId` != '' AND `syncState` != 'SYNCED' AND `hasSyncedRemotely` = 0
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    UPDATE `notes`
+                    SET `legacyRemoteDocId` = 'note_' || `id`
+                    WHERE `syncId` LIKE 'legacy-note-%' AND `legacyRemoteDocId` = ''
+                    """.trimIndent()
+                )
+
+                // 2. Lossless deduplication before enforcing UNIQUE (ownerId, syncId) indices
+                db.execSQL("UPDATE `tasks` SET `syncId` = 'legacy-task-' || `id` || '-' || `createdAtUtc` WHERE `syncId` = ''")
+                db.execSQL(
+                    """
+                    UPDATE `tasks`
+                    SET `syncId` = `syncId` || '-dup-' || `id`
+                    WHERE `id` NOT IN (
+                        SELECT MAX(`id`) FROM `tasks` GROUP BY `ownerId`, `syncId`
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("DROP INDEX IF EXISTS `index_tasks_ownerId_syncId`")
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_tasks_ownerId_syncId` ON `tasks` (`ownerId`, `syncId`)")
+
+                db.execSQL("UPDATE `notes` SET `syncId` = 'legacy-note-' || `id` || '-' || `createdAtUtc` WHERE `syncId` = ''")
+                db.execSQL(
+                    """
+                    UPDATE `notes`
+                    SET `syncId` = `syncId` || '-dup-' || `id`
+                    WHERE `id` NOT IN (
+                        SELECT MAX(`id`) FROM `notes` GROUP BY `ownerId`, `syncId`
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("DROP INDEX IF EXISTS `index_notes_ownerId_syncId`")
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_notes_ownerId_syncId` ON `notes` (`ownerId`, `syncId`)")
+
+                // 3. Durable 60-minute sliding window log for notification rate limiting
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `notification_delivery_logs` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `ownerId` TEXT NOT NULL DEFAULT '',
+                        `reminderId` INTEGER NOT NULL,
+                        `deliveredAtUtc` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_notification_delivery_logs_ownerId_deliveredAtUtc` ON `notification_delivery_logs` (`ownerId`, `deliveredAtUtc`)"
+                )
+            }
+        }
+
         @Volatile
         private var INSTANCE: AppDatabase? = null
 
@@ -241,7 +324,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "zehnyar_local.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                     .build()
                     .also { INSTANCE = it }
             }

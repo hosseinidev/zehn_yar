@@ -134,3 +134,63 @@ test("Cross-user isolation blocks Bob from Alice tasks and notes", async () => {
     })
   );
 });
+
+test("FIX-10 owner can set and clear completedAtUtc, syncRevision, and tombstone fields cleanly", async () => {
+  const rulesPkgDir = require.resolve("@firebase/rules-unit-testing");
+  const firebaseCompat = require(require.resolve("firebase/compat/app", { paths: [rulesPkgDir] })).default;
+  require(require.resolve("firebase/compat/firestore", { paths: [rulesPkgDir] }));
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const created = new Date(Date.now() - 10000);
+  const completedAt = Date.now() - 2000;
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("tasks").doc("task_done_sync").set({
+      userId: ALICE_UID,
+      title: "کار تکمیل‌شده همگام‌سازی",
+      listType: "PRIMARY_FOCUS",
+      priority: "HIGH",
+      status: "DONE",
+      completedAtUtc: completedAt,
+      syncRevision: 1,
+      isDeleted: false,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Reopen clears completedAtUtc via FieldValue.delete()
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("tasks").doc("task_done_sync").update({
+      status: "TODO",
+      completedAtUtc: firebaseCompat.firestore.FieldValue.delete(),
+      syncRevision: 2,
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Non-integer completedAtUtc or invalid syncRevision < 1 must be rejected
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("tasks").doc("task_bad_completed").set({
+      userId: ALICE_UID,
+      title: "کار نامعتبر",
+      listType: "PRIMARY_FOCUS",
+      priority: "MEDIUM",
+      status: "DONE",
+      completedAtUtc: "invalid_timestamp",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("notes").doc("note_bad_rev").set({
+      userId: ALICE_UID,
+      title: "یادداشت",
+      content: "متن",
+      category: "ایده",
+      syncRevision: 0,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+});

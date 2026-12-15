@@ -211,7 +211,10 @@ class MainActivity : ComponentActivity() {
                             deepLinkRescheduleMode = false
                         },
                         onSignOut = {
-                            scope.launch { signOutUser(context) }
+                            scope.launch {
+                                vm.teardownSessionForSignOut()
+                                signOutUser(context)
+                            }
                         }
                     )
                 }
@@ -273,9 +276,13 @@ fun ZehnYarAppShell(
                 Lifecycle.Event.ON_START -> ReminderAlarmBus.setAppForeground(true)
                 Lifecycle.Event.ON_RESUME -> {
                     ReminderAlarmBus.setAppForeground(true)
+                    val prevPostGranted = viewModel.uiState.value.reminderCapabilities.postNotificationsGranted
                     viewModel.refreshClockTick()
                     viewModel.refreshDeviceTimeZoneIfNeeded()
-                    viewModel.refreshReminderCapabilities()
+                    val nowCaps = viewModel.refreshReminderCapabilities()
+                    if (!prevPostGranted && nowCaps.postNotificationsGranted) {
+                        viewModel.reconcileMissedRemindersCatchUp()
+                    }
                 }
                 Lifecycle.Event.ON_STOP -> ReminderAlarmBus.setAppForeground(false)
                 else -> Unit
@@ -336,8 +343,11 @@ fun ZehnYarAppShell(
 
     val notifPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
-    ) { _ ->
+    ) { granted ->
         viewModel.refreshReminderCapabilities()
+        if (granted) {
+            viewModel.reconcileMissedRemindersCatchUp()
+        }
     }
 
     fun ensureNotificationPermissionIfNeeded() {

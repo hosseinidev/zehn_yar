@@ -65,11 +65,7 @@ fun TrackingScreen(
     val openTasksCount = remember(uiState.tasks) {
         uiState.tasks.count { it.status != TaskStatus.DONE.name }
     }
-    val totalFocusMinutes = remember(uiState.activityLogs) {
-        uiState.activityLogs
-            .filter { it.actionType == "FOCUS_MINUTES" }
-            .sumOf { it.durationMinutes }
-    }
+    val totalFocusMinutes = uiState.totalFocusMinutes
 
     val planSlotsNonBreak = uiState.todayPlanSlots.filter { it.slotType != "BREAK" }
     val planDoneCount = planSlotsNonBreak.count { it.isCompleted }

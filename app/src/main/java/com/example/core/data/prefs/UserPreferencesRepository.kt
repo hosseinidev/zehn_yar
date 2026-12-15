@@ -12,6 +12,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStoreFile
 import com.example.core.data.db.EnergyLevel
 import com.example.core.data.db.TaskPriority
+import com.example.core.security.KeyVaultEncryptionException
 import com.example.core.security.SecureKeyVault
 import com.example.core.time.JalaliCalendar
 import kotlinx.coroutines.Dispatchers
@@ -98,12 +99,15 @@ data class UserPreferences(
 
 class UserPreferencesRepository(
     private val context: Context,
-    val ownerId: String = ""
+    val ownerId: String = "",
+    private val vault: SecureKeyVault = SecureKeyVault(context, ownerId)
 ) {
-
-    private val vault = SecureKeyVault(context, ownerId)
     private val dataStore: DataStore<Preferences>
         get() = getOrCreateDataStore(context, ownerId)
+
+    fun clearInMemorySecrets() {
+        vault.clearMemoryCache()
+    }
 
     private object Keys {
         val LANGUAGE = stringPreferencesKey("language")
@@ -159,12 +163,12 @@ class UserPreferencesRepository(
     val preferencesFlow: Flow<UserPreferences> = dataStore.data.map { p ->
         val openRouterKey = vault.getSecret(SecureKeyVault.KEY_OPENROUTER).ifBlank {
             p[Keys.OPENROUTER_KEY_LEGACY].orEmpty().also { legacy ->
-                if (legacy.isNotBlank()) vault.saveSecret(SecureKeyVault.KEY_OPENROUTER, legacy)
+                if (legacy.isNotBlank()) runCatching { vault.saveSecret(SecureKeyVault.KEY_OPENROUTER, legacy) }
             }
         }
         val nvidiaKey = vault.getSecret(SecureKeyVault.KEY_NVIDIA).ifBlank {
             p[Keys.NVIDIA_KEY_LEGACY].orEmpty().also { legacy ->
-                if (legacy.isNotBlank()) vault.saveSecret(SecureKeyVault.KEY_NVIDIA, legacy)
+                if (legacy.isNotBlank()) runCatching { vault.saveSecret(SecureKeyVault.KEY_NVIDIA, legacy) }
             }
         }
         val geminiDirectKey = vault.getSecret(SecureKeyVault.KEY_GEMINI_DIRECT)
@@ -375,10 +379,27 @@ class UserPreferencesRepository(
         localOllamaEnabled: Boolean,
         localOllamaUrl: String,
         localOllamaModelId: String
-    ) {
-        vault.saveSecret(SecureKeyVault.KEY_GEMINI_DIRECT, geminiDirectApiKey)
-        vault.saveSecret(SecureKeyVault.KEY_OPENROUTER, openRouterApiKey)
-        vault.saveSecret(SecureKeyVault.KEY_NVIDIA, nvidiaApiKey)
+    ): Result<Unit> {
+        // Save encrypted secrets atomically first; never fall back to plaintext or overwrite valid keys on failure
+        try {
+            val prevGemini = vault.getSecret(SecureKeyVault.KEY_GEMINI_DIRECT)
+            val prevOpenRouter = vault.getSecret(SecureKeyVault.KEY_OPENROUTER)
+            try {
+                vault.saveSecret(SecureKeyVault.KEY_GEMINI_DIRECT, geminiDirectApiKey)
+                vault.saveSecret(SecureKeyVault.KEY_OPENROUTER, openRouterApiKey)
+                vault.saveSecret(SecureKeyVault.KEY_NVIDIA, nvidiaApiKey)
+            } catch (e: Exception) {
+                runCatching { vault.saveSecret(SecureKeyVault.KEY_GEMINI_DIRECT, prevGemini) }
+                runCatching { vault.saveSecret(SecureKeyVault.KEY_OPENROUTER, prevOpenRouter) }
+                throw e
+            }
+        } catch (e: KeyVaultEncryptionException) {
+            return Result.failure(e)
+        } catch (e: Exception) {
+            return Result.failure(
+                KeyVaultEncryptionException("ذخیره‌سازی امن کلیدهای API ناموفق بود؛ تنظیمات تغییر نکرد.", e)
+            )
+        }
 
         dataStore.edit {
             it[Keys.ACTIVE_PROVIDER] = activeProvider.name
@@ -397,6 +418,7 @@ class UserPreferencesRepository(
             it[Keys.OLLAMA_URL] = localOllamaUrl.trim().ifBlank { "http://10.0.2.2:11434" }
             it[Keys.OLLAMA_MODEL] = localOllamaModelId.trim().ifBlank { "qwen2.5:7b" }
         }
+        return Result.success(Unit)
     }
 
     companion object {

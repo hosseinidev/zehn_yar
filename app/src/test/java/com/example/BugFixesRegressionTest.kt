@@ -206,7 +206,7 @@ class BugFixesRegressionTest {
         sqliteHelper.writableDatabase.close()
 
         val upgraded = Room.databaseBuilder(context, AppDatabase::class.java, dbName)
-            .addMigrations(AppDatabase.MIGRATION_1_2, AppDatabase.MIGRATION_2_3, AppDatabase.MIGRATION_3_4)
+            .addMigrations(AppDatabase.MIGRATION_1_2, AppDatabase.MIGRATION_2_3, AppDatabase.MIGRATION_3_4, AppDatabase.MIGRATION_4_5)
             .allowMainThreadQueries()
             .build()
         val migratedTasks = upgraded.taskDao().getActiveTasksOnce("")
@@ -228,8 +228,32 @@ class BugFixesRegressionTest {
 
     @Test
     fun `BUG-01 BUG-03 BUG-04 BUG-06 owner isolation scopes prefs vault repos tombstones and guest import`() = runBlocking {
-        val vaultA = SecureKeyVault(context, "user_alpha")
-        val vaultB = SecureKeyVault(context, "user_beta")
+        val testKey = javax.crypto.KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+        val testCrypto = object : com.example.core.security.KeyVaultCrypto {
+            override fun encrypt(plainText: String): String {
+                val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+                cipher.init(javax.crypto.Cipher.ENCRYPT_MODE, testKey)
+                val iv = cipher.iv
+                val cipherBytes = cipher.doFinal(plainText.toByteArray(Charsets.UTF_8))
+                val combined = ByteArray(1 + iv.size + cipherBytes.size)
+                combined[0] = iv.size.toByte()
+                System.arraycopy(iv, 0, combined, 1, iv.size)
+                System.arraycopy(cipherBytes, 0, combined, 1 + iv.size, cipherBytes.size)
+                return "AESGCM:" + android.util.Base64.encodeToString(combined, android.util.Base64.NO_WRAP)
+            }
+
+            override fun decrypt(stored: String): String {
+                val combined = android.util.Base64.decode(stored.removePrefix("AESGCM:"), android.util.Base64.NO_WRAP)
+                val ivLen = combined[0].toInt() and 0xFF
+                val iv = combined.copyOfRange(1, 1 + ivLen)
+                val cipherBytes = combined.copyOfRange(1 + ivLen, combined.size)
+                val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+                cipher.init(javax.crypto.Cipher.DECRYPT_MODE, testKey, javax.crypto.spec.GCMParameterSpec(128, iv))
+                return String(cipher.doFinal(cipherBytes), Charsets.UTF_8)
+            }
+        }
+        val vaultA = SecureKeyVault(context, "user_alpha", testCrypto)
+        val vaultB = SecureKeyVault(context, "user_beta", testCrypto)
         vaultA.saveSecret(SecureKeyVault.KEY_OPENROUTER, "sk-alpha-123")
         vaultB.saveSecret(SecureKeyVault.KEY_OPENROUTER, "sk-beta-999")
         assertEquals("sk-alpha-123", vaultA.getSecret(SecureKeyVault.KEY_OPENROUTER))

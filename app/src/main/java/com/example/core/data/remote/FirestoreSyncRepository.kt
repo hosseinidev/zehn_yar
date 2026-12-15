@@ -38,10 +38,14 @@ data class FirestoreTaskRecord(
     val fixedEvent: Boolean = false,
     val estimatedMinutes: Int? = null,
     val scheduledAtUtc: Long? = null,
+    val completedAtUtc: Long? = null,
     val recurrenceRule: String = "NONE",
     val recurrenceInterval: Int = 1,
     val scheduledTimeZoneId: String = "",
     val nextStepHint: String = "",
+    val syncRevision: Long = 1L,
+    val isDeleted: Boolean = false,
+    val deletedAtUtc: Long? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     val updatedAt: Timestamp? = null
 )
@@ -55,6 +59,9 @@ data class FirestoreNoteRecord(
     val content: String = "",
     val category: String = "ایده",
     val summary: String = "",
+    val syncRevision: Long = 1L,
+    val isDeleted: Boolean = false,
+    val deletedAtUtc: Long? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     val updatedAt: Timestamp? = null
 )
@@ -68,6 +75,8 @@ data class CloudSnapshot<T>(
 class AccountSyncMismatchException(message: String) : IllegalStateException(message)
 
 interface RemoteSyncClient {
+    suspend fun taskExists(docId: String, expectedUid: String): Result<Boolean> = Result.success(false)
+    suspend fun noteExists(docId: String, expectedUid: String): Result<Boolean> = Result.success(false)
     suspend fun createTask(task: TaskEntity, expectedUid: String): Result<Unit>
     suspend fun updateTask(task: TaskEntity, expectedUid: String): Result<Unit>
     suspend fun deleteTask(docId: String, expectedUid: String): Result<Unit>
@@ -165,6 +174,38 @@ class FirestoreSyncRepository(context: Context) : RemoteSyncClient {
     fun observeUserNotes(uid: String): Flow<List<FirestoreNoteRecord>> =
         observeUserNotesWithMetadata(uid).map { it.records }
 
+    override suspend fun taskExists(docId: String, expectedUid: String): Result<Boolean> {
+        val uid = runCatching { requireMatchingUserId(expectedUid) }
+            .getOrElse { return Result.failure(it) }
+        val safeDocId = docId.trim().take(128).ifBlank { return Result.success(false) }
+        val path = "users/$uid/tasks/$safeDocId"
+        return runCatching {
+            try {
+                tasksCollection(uid).document(safeDocId).get().await().exists()
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                handleFirestoreError(e, OperationType.GET, path)
+                throw e
+            }
+        }
+    }
+
+    override suspend fun noteExists(docId: String, expectedUid: String): Result<Boolean> {
+        val uid = runCatching { requireMatchingUserId(expectedUid) }
+            .getOrElse { return Result.failure(it) }
+        val safeDocId = docId.trim().take(128).ifBlank { return Result.success(false) }
+        val path = "users/$uid/notes/$safeDocId"
+        return runCatching {
+            try {
+                notesCollection(uid).document(safeDocId).get().await().exists()
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                handleFirestoreError(e, OperationType.GET, path)
+                throw e
+            }
+        }
+    }
+
     suspend fun createTask(task: TaskEntity): Result<Unit> = createTask(task, task.ownerId)
 
     override suspend fun createTask(task: TaskEntity, expectedUid: String): Result<Unit> {
@@ -260,10 +301,14 @@ class FirestoreSyncRepository(context: Context) : RemoteSyncClient {
         put("fixedEvent", task.isFixedEvent)
         put("estimatedMinutes", task.estimatedMinutes?.coerceIn(1, 600))
         put("scheduledAtUtc", task.scheduledAtUtc)
+        put("completedAtUtc", task.completedAtUtc)
         put("recurrenceRule", sanitizeRecurrenceRule(task.recurrenceRule))
         put("recurrenceInterval", task.recurrenceInterval.coerceIn(1, 365))
         put("scheduledTimeZoneId", task.scheduledTimeZoneId.take(64))
         put("nextStepHint", task.nextStepHint.take(500))
+        put("syncRevision", task.syncRevision.coerceAtLeast(1L))
+        put("isDeleted", task.isDeleted)
+        put("deletedAtUtc", task.deletedAtUtc)
         put("createdAt", FieldValue.serverTimestamp())
         put("updatedAt", FieldValue.serverTimestamp())
     }.filterValues { it != null }.mapValues { it.value!! }
@@ -278,10 +323,14 @@ class FirestoreSyncRepository(context: Context) : RemoteSyncClient {
         put("fixedEvent", task.isFixedEvent)
         put("estimatedMinutes", task.estimatedMinutes?.coerceIn(1, 600) ?: FieldValue.delete())
         put("scheduledAtUtc", task.scheduledAtUtc ?: FieldValue.delete())
+        put("completedAtUtc", task.completedAtUtc ?: FieldValue.delete())
         put("recurrenceRule", sanitizeRecurrenceRule(task.recurrenceRule))
         put("recurrenceInterval", task.recurrenceInterval.coerceIn(1, 365))
         put("scheduledTimeZoneId", task.scheduledTimeZoneId.take(64))
         put("nextStepHint", task.nextStepHint.take(500))
+        put("syncRevision", task.syncRevision.coerceAtLeast(1L))
+        put("isDeleted", task.isDeleted)
+        put("deletedAtUtc", task.deletedAtUtc ?: FieldValue.delete())
         put("updatedAt", FieldValue.serverTimestamp())
     }.filterValues { it != null }.mapValues { it.value!! }
 
@@ -293,6 +342,9 @@ class FirestoreSyncRepository(context: Context) : RemoteSyncClient {
         put("content", safeContent)
         put("category", note.category.trim().take(60).ifBlank { "ایده" })
         put("summary", note.summary.take(1000))
+        put("syncRevision", note.syncRevision.coerceAtLeast(1L))
+        put("isDeleted", note.isDeleted)
+        put("deletedAtUtc", note.deletedAtUtc)
         put("createdAt", FieldValue.serverTimestamp())
         put("updatedAt", FieldValue.serverTimestamp())
     }.filterValues { it != null }.mapValues { it.value!! }
@@ -304,6 +356,9 @@ class FirestoreSyncRepository(context: Context) : RemoteSyncClient {
         put("content", safeContent)
         put("category", note.category.trim().take(60).ifBlank { "ایده" })
         put("summary", note.summary.take(1000))
+        put("syncRevision", note.syncRevision.coerceAtLeast(1L))
+        put("isDeleted", note.isDeleted)
+        put("deletedAtUtc", note.deletedAtUtc ?: FieldValue.delete())
         put("updatedAt", FieldValue.serverTimestamp())
     }.filterValues { it != null }.mapValues { it.value!! }
 

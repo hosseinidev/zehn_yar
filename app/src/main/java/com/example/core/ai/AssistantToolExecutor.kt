@@ -526,6 +526,9 @@ class AssistantToolExecutor(
     suspend fun confirmAndExecuteDeletion(action: PendingConfirmationAction): String {
         val taskId = action.resolvedTaskId ?: return "موردی برای حذف یافت نشد."
         val task = repo.getTaskById(taskId) ?: return "این تسک قبلاً حذف شده است."
+        repo.getRemindersForTask(taskId).forEach { rem ->
+            reminderScheduler.cancelReminder(rem.id)
+        }
         repo.deleteTaskById(taskId)
         return "تسک «${task.title}» با تأیید شما حذف شد."
     }
@@ -542,15 +545,15 @@ class AssistantToolExecutor(
 
     private suspend fun resolveTaskMatch(call: AiToolCall, active: List<TaskEntity>): TaskResolutionResult {
         call.targetTaskId?.let { id ->
-            active.firstOrNull { it.id == id }?.let { return TaskResolutionResult.Matched(it) }
-            repo.getTaskById(id)?.let { return TaskResolutionResult.Matched(it) }
+            val owned = active.firstOrNull { it.id == id } ?: repo.getTaskById(id)
+            return if (owned != null) TaskResolutionResult.Matched(owned) else TaskResolutionResult.NotFound
         }
         val rawQuery = (call.searchQuery?.trim() ?: call.title?.trim()).orEmpty()
         if (rawQuery.isBlank()) return TaskResolutionResult.NotFound
 
         val normQuery = PersianTextNormalizer.normalizeForSearch(rawQuery)
         val compactQuery = PersianTextNormalizer.normalizeTokenCompact(rawQuery)
-        val queryTokens = normQuery.split(' ').filter { it.isNotBlank() }
+        val queryTokens = normQuery.split(Regex("[\\s،.؛:؟!\\-]+")).filter { it.isNotBlank() }
 
         fun pickTier(matches: List<TaskEntity>): TaskResolutionResult? = when {
             matches.size == 1 -> TaskResolutionResult.Matched(matches.first())
@@ -577,10 +580,15 @@ class AssistantToolExecutor(
             pickTier(wholeTokenMatches)?.let { return it }
         }
 
-        // Tier 3: Substring title match (title ONLY — never silently match description/category)
+        // Tier 3: Substring title match (title ONLY) with whole-number boundary enforcement so "پروژه 2" never matches "پروژه 20"
+        val queryDigits = Regex("\\d+").findAll(normQuery).map { it.value }.toList()
         pickTier(
-            active.filter {
-                PersianTextNormalizer.normalizeForSearch(it.title).contains(normQuery)
+            active.filter { task ->
+                val normTitle = PersianTextNormalizer.normalizeForSearch(task.title)
+                if (!normTitle.contains(normQuery)) return@filter false
+                queryDigits.all { digits ->
+                    Regex("(?<!\\d)${Regex.escape(digits)}(?!\\d)").containsMatchIn(normTitle)
+                }
             }
         )?.let { return it }
 

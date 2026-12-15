@@ -10,6 +10,7 @@ import com.example.core.data.repo.ZehnYarRepository
 import com.example.core.time.JalaliCalendar
 import com.example.planner.AdaptivePlannerEngine
 import com.example.reminders.ReminderScheduler
+import kotlinx.coroutines.CancellationException
 
 /**
  * Coordinates the modular multi-agent pipeline:
@@ -250,13 +251,21 @@ class AgentCoordinator(
             execReport1.observationsForAiFa.isNotBlank() &&
             pass1Result.providerId != AiProviderId.OFFLINE_NLP
         ) {
-            val pass2Routed = runCatching {
+            val pass2Routed = try {
                 aiRouter.sendTurn(
                     userMessage = userPromptText,
                     prefs = prefs,
                     agentObservations = execReport1.observationsForAiFa
                 )
-            }.getOrNull()
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Exception) {
+                null
+            }
+
+            if (turnMemoryEpoch != repo.currentMemoryEpoch()) {
+                throw CancellationException("Conversation cleared during AI execution")
+            }
 
             if (pass2Routed != null && pass2Routed.result.providerId != AiProviderId.OFFLINE_NLP) {
                 val followUpCalls = pass2Routed.result.structured.toolCalls.filter { it.toolName !in readTools }
@@ -283,6 +292,10 @@ class AgentCoordinator(
                     finalFindings = emptyList()
                 }
             }
+        }
+
+        if (turnMemoryEpoch != repo.currentMemoryEpoch()) {
+            throw CancellationException("Conversation cleared before committing turn state")
         }
 
         memory.recordCreatedTasks(finalVerification.createdTaskIds)

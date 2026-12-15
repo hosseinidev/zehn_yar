@@ -48,6 +48,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -249,6 +250,9 @@ fun QuickAddNoteSheet(
     }
 }
 
+fun computeElapsedFocusMinutes(workedMs: Long): Int =
+    (workedMs.coerceAtLeast(0L) / 60_000L).toInt()
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AdhdFocusTimerDialog(
@@ -258,20 +262,20 @@ fun AdhdFocusTimerDialog(
     onDismiss: () -> Unit,
     onCompleteSession: (minutes: Int) -> Unit
 ) {
-    var totalSeconds by remember(taskTitle, initialMinutes) { mutableIntStateOf(initialMinutes * 60) }
-    var remainingSeconds by remember(taskTitle, initialMinutes) { mutableIntStateOf(initialMinutes * 60) }
-    var accumulatedWorkedMs by remember(taskTitle, initialMinutes) { mutableLongStateOf(0L) }
-    var activeRunStartMs by remember(taskTitle, initialMinutes) { mutableStateOf<Long?>(clockMillis()) }
-    var running by remember(taskTitle, initialMinutes) { mutableStateOf(true) }
-    var sessionCompleted by remember(taskTitle, initialMinutes) { mutableStateOf(false) }
+    var totalSeconds by rememberSaveable(taskTitle, initialMinutes) { mutableIntStateOf(initialMinutes * 60) }
+    var remainingSeconds by rememberSaveable(taskTitle, initialMinutes) { mutableIntStateOf(initialMinutes * 60) }
+    var accumulatedWorkedMs by rememberSaveable(taskTitle, initialMinutes) { mutableLongStateOf(0L) }
+    var activeRunStartMs by rememberSaveable(taskTitle, initialMinutes) { mutableLongStateOf(clockMillis()) }
+    var running by rememberSaveable(taskTitle, initialMinutes) { mutableStateOf(true) }
+    var sessionCompleted by rememberSaveable(taskTitle, initialMinutes) { mutableStateOf(false) }
 
     fun flushActiveRunMs(): Long {
         val startedAt = activeRunStartMs
-        val delta = if (startedAt != null) (clockMillis() - startedAt).coerceAtLeast(0L) else 0L
+        val delta = if (startedAt >= 0L) (clockMillis() - startedAt).coerceAtLeast(0L) else 0L
         if (delta > 0L) {
             accumulatedWorkedMs += delta
         }
-        activeRunStartMs = null
+        activeRunStartMs = -1L
         return accumulatedWorkedMs
     }
 
@@ -297,7 +301,7 @@ fun AdhdFocusTimerDialog(
             sessionCompleted = true
             val workedMs = flushActiveRunMs()
             running = false
-            val completedMinutes = ((workedMs + 15_000L) / 60_000L).toInt().coerceAtLeast(0)
+            val completedMinutes = computeElapsedFocusMinutes(workedMs)
             onCompleteSession(completedMinutes)
             onDismiss()
         }
@@ -370,7 +374,7 @@ fun AdhdFocusTimerDialog(
                         sessionCompleted = true
                         val workedMs = flushActiveRunMs()
                         running = false
-                        val elapsedMin = ((workedMs + 15_000L) / 60_000L).toInt().coerceAtLeast(0)
+                        val elapsedMin = computeElapsedFocusMinutes(workedMs)
                         onCompleteSession(elapsedMin)
                         onDismiss()
                     }

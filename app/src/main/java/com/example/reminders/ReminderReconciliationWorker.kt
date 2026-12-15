@@ -36,14 +36,18 @@ object ReminderReconciler {
         val scheduler = ReminderScheduler(context)
         val prefs = prefsRepo.getSnapshot()
 
-        // Ensure alarms belonging to inactive accounts are canceled
-        repo.getActiveRemindersForOtherOwners().forEach { other ->
+        // Ensure alarms and tray notifications belonging to inactive accounts are canceled (FIX-01)
+        repo.getAllRemindersForOtherOwners().forEach { other ->
             scheduler.cancelReminder(other.id)
         }
 
+        val deliveryLogDao = db.notificationDeliveryLogDao()
+        val hourWindowStart = nowMillis - 3_600_000L
+        deliveryLogDao.pruneOlderThan(hourWindowStart)
+        var deliveredInHourCount = deliveryLogDao.countDeliveredSince(ownerId, hourWindowStart)
+
         val pending = repo.getPendingReminders().sortedBy { it.triggerAtUtc }
         var reconciledCount = 0
-        var catchUpDeliveredCount = 0
         val hourlyCap = prefs.maxRemindersPerHour.coerceIn(1, 5)
 
         for (candidate in pending) {
@@ -79,7 +83,7 @@ object ReminderReconciler {
                     val quietNow = prefs.quietHoursEnabled &&
                         ReminderQuietHoursPolicy.isInQuietHours(nowMillis, tzId, prefs.quietHoursStart, prefs.quietHoursEnd)
                     val allowedByQuiet = !quietNow || isUrgentOrImportant
-                    val allowedByRateCap = catchUpDeliveredCount < hourlyCap || rem.priority == TaskPriority.URGENT.name
+                    val allowedByRateCap = deliveredInHourCount < hourlyCap || rem.priority == TaskPriority.URGENT.name
 
                     if (rule != RecurrenceRule.NONE) {
                         val safeInterval = rem.repeatInterval.coerceAtLeast(1)
@@ -106,21 +110,7 @@ object ReminderReconciler {
                                 return@withLock
                             }
 
-                            val delivered = if (allowedByRateCap) {
-                                ReminderNotificationPresenter.showReminderNotification(
-                                    context = context,
-                                    reminder = rem,
-                                    linkedTask = linkedTask,
-                                    prefs = prefs,
-                                    isCatchUp = true
-                                )
-                            } else {
-                                false
-                            }
-
-                            if (delivered) {
-                                catchUpDeliveredCount++
-                            } else if (!allowedByRateCap) {
+                            if (!allowedByRateCap) {
                                 val deferred = rem.copy(
                                     triggerAtUtc = nowMillis + 60 * 60_000L,
                                     baseTriggerAtUtc = preservedBase,
@@ -131,6 +121,19 @@ object ReminderReconciler {
                                 scheduler.scheduleReminder(deferred, mode)
                                 reconciledCount++
                                 return@withLock
+                            }
+
+                            val delivered = ReminderNotificationPresenter.showReminderNotification(
+                                context = context,
+                                reminder = rem,
+                                linkedTask = linkedTask,
+                                prefs = prefs,
+                                isCatchUp = true
+                            )
+
+                            if (delivered) {
+                                deliveryLogDao.insertLog(ownerId, rem.id, nowMillis)
+                                deliveredInHourCount++
                             } else {
                                 // Notifications are currently blocked by system permission/channel; retain catch-up in DB
                                 // while ensuring the next future cadence alarm is armed in AlarmManager.
@@ -181,7 +184,8 @@ object ReminderReconciler {
                                     isCatchUp = true
                                 )
                                 if (delivered) {
-                                    catchUpDeliveredCount++
+                                    deliveryLogDao.insertLog(ownerId, rem.id, nowMillis)
+                                    deliveredInHourCount++
                                     repo.updateReminder(
                                         rem.copy(
                                             isFired = true,

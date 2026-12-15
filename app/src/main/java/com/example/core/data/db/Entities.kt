@@ -99,7 +99,7 @@ data class TaskCategoryEntity(
     tableName = "tasks",
     indices = [
         Index(value = ["ownerId", "isDeleted"]),
-        Index(value = ["ownerId", "syncId"])
+        Index(value = ["ownerId", "syncId"], unique = true)
     ]
 )
 data class TaskEntity(
@@ -130,6 +130,8 @@ data class TaskEntity(
     val syncState: String = SyncState.PENDING_UPSERT.name,
     val syncRevision: Long = 1L,
     val hasSyncedRemotely: Boolean = false,
+    val remotePresenceUnknown: Boolean = false,
+    val legacyRemoteDocId: String = "",
     val isDeleted: Boolean = false,
     val deletedAtUtc: Long? = null,
     val generatedNextTaskId: Long? = null
@@ -160,7 +162,7 @@ data class SubStepEntity(
     tableName = "notes",
     indices = [
         Index(value = ["ownerId", "isDeleted"]),
-        Index(value = ["ownerId", "syncId"])
+        Index(value = ["ownerId", "syncId"], unique = true)
     ]
 )
 data class NoteEntity(
@@ -179,6 +181,8 @@ data class NoteEntity(
     val syncState: String = SyncState.PENDING_UPSERT.name,
     val syncRevision: Long = 1L,
     val hasSyncedRemotely: Boolean = false,
+    val remotePresenceUnknown: Boolean = false,
+    val legacyRemoteDocId: String = "",
     val isDeleted: Boolean = false,
     val deletedAtUtc: Long? = null
 )
@@ -300,4 +304,15 @@ data class AiUsageLogEntity(
     val errorSummary: String = "",
     val timestampUtc: Long = System.currentTimeMillis(),
     val ownerId: String = ""
+)
+
+@Entity(
+    tableName = "notification_delivery_logs",
+    indices = [Index(value = ["ownerId", "deliveredAtUtc"])]
+)
+data class NotificationDeliveryLogEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val ownerId: String = "",
+    val reminderId: Long,
+    val deliveredAtUtc: Long
 )

@@ -20,6 +20,15 @@ interface CustomListDao {
     @Query("SELECT * FROM custom_task_lists WHERE ownerId = :ownerId AND listKey = :listKey LIMIT 1")
     suspend fun getListByKey(ownerId: String, listKey: String): CustomTaskListEntity?
 
+    @Query("SELECT * FROM custom_task_lists WHERE id = :id AND ownerId = :ownerId LIMIT 1")
+    suspend fun getListByIdForOwner(id: Long, ownerId: String): CustomTaskListEntity?
+
+    @Query("SELECT COUNT(*) FROM custom_task_lists WHERE ownerId = '' AND isDefault = 0")
+    suspend fun countGuestCustomLists(): Int
+
+    @Query("UPDATE custom_task_lists SET ownerId = :newOwnerId WHERE ownerId = '' AND isDefault = 0 AND listKey NOT IN (SELECT listKey FROM custom_task_lists WHERE ownerId = :newOwnerId)")
+    suspend fun reassignNonConflictingGuestLists(newOwnerId: String)
+
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertList(list: CustomTaskListEntity): Long
 
@@ -66,6 +75,9 @@ interface TaskCategoryDao {
 
     @Query("DELETE FROM task_categories WHERE id = :id AND ownerId = :ownerId")
     suspend fun deleteCategoryByIdForOwner(id: Long, ownerId: String)
+
+    @Query("UPDATE task_categories SET ownerId = :newOwnerId WHERE ownerId = '' AND name NOT IN (SELECT name FROM task_categories WHERE ownerId = :newOwnerId)")
+    suspend fun reassignNonConflictingGuestCategories(newOwnerId: String)
 }
 
 @Dao
@@ -84,17 +96,29 @@ interface TaskDao {
     @Query("SELECT * FROM tasks WHERE ownerId = :ownerId AND syncState != 'SYNCED'")
     suspend fun getPendingSyncTasks(ownerId: String): List<TaskEntity>
 
+    @Query("SELECT COUNT(*) FROM tasks WHERE ownerId = :ownerId AND syncState != 'SYNCED'")
+    suspend fun countPendingSyncTasks(ownerId: String): Int
+
     @Query("SELECT * FROM tasks WHERE ownerId = :ownerId")
     suspend fun getAllTasksIncludingDeletedOnce(ownerId: String): List<TaskEntity>
 
     @Query("SELECT * FROM tasks WHERE id = :id AND isDeleted = 0 LIMIT 1")
     suspend fun getTaskById(id: Long): TaskEntity?
 
+    @Query("SELECT * FROM tasks WHERE id = :id AND ownerId = :ownerId AND isDeleted = 0 LIMIT 1")
+    suspend fun getTaskByIdForOwner(id: Long, ownerId: String): TaskEntity?
+
     @Query("SELECT * FROM tasks WHERE id = :id LIMIT 1")
     suspend fun getTaskByIdIncludingDeleted(id: Long): TaskEntity?
 
+    @Query("SELECT * FROM tasks WHERE id = :id AND ownerId = :ownerId LIMIT 1")
+    suspend fun getTaskByIdIncludingDeletedForOwner(id: Long, ownerId: String): TaskEntity?
+
     @Query("SELECT * FROM tasks WHERE ownerId = :ownerId AND syncId = :syncId LIMIT 1")
     suspend fun getTaskBySyncIdIncludingDeleted(ownerId: String, syncId: String): TaskEntity?
+
+    @Query("SELECT * FROM tasks WHERE ownerId = :ownerId AND legacyRemoteDocId = :legacyDocId LIMIT 1")
+    suspend fun getTaskByLegacyRemoteDocId(ownerId: String, legacyDocId: String): TaskEntity?
 
     @Query("SELECT COUNT(*) FROM tasks WHERE ownerId = '' AND isDeleted = 0")
     suspend fun countGuestTasks(): Int
@@ -126,10 +150,10 @@ interface TaskDao {
     @Query("UPDATE tasks SET syncState = :syncState WHERE id = :id")
     suspend fun updateSyncState(id: Long, syncState: String)
 
-    @Query("UPDATE tasks SET hasSyncedRemotely = 1 WHERE id = :id AND ownerId = :ownerId AND syncId = :syncId")
+    @Query("UPDATE tasks SET hasSyncedRemotely = 1, remotePresenceUnknown = 0 WHERE id = :id AND ownerId = :ownerId AND syncId = :syncId")
     suspend fun markTaskRemoteExists(id: Long, ownerId: String, syncId: String): Int
 
-    @Query("UPDATE tasks SET syncState = 'SYNCED', hasSyncedRemotely = 1 WHERE id = :id AND ownerId = :ownerId AND syncId = :syncId AND syncRevision = :expectedRevision AND isDeleted = 0")
+    @Query("UPDATE tasks SET syncState = 'SYNCED', hasSyncedRemotely = 1, remotePresenceUnknown = 0 WHERE id = :id AND ownerId = :ownerId AND syncId = :syncId AND syncRevision = :expectedRevision AND isDeleted = 0")
     suspend fun markTaskSyncedIfRevisionMatches(
         id: Long,
         ownerId: String,
@@ -151,6 +175,13 @@ interface TaskDao {
         expectedRevision: Long
     ): Int
 
+    @Query("DELETE FROM tasks WHERE id = :id AND ownerId = :ownerId AND syncRevision = :expectedRevision AND syncState = 'SYNCED' AND isDeleted = 0")
+    suspend fun deleteSyncedTaskIfRevisionMatches(
+        id: Long,
+        ownerId: String,
+        expectedRevision: Long
+    ): Int
+
     @Query("DELETE FROM tasks WHERE id = :id AND ownerId = :ownerId")
     suspend fun deleteTaskByIdForOwner(id: Long, ownerId: String)
 
@@ -165,6 +196,12 @@ interface TaskDao {
 
     @Query("SELECT * FROM sub_steps WHERE taskId = :taskId ORDER BY orderIndex ASC")
     suspend fun getSubStepsOnce(taskId: Long): List<SubStepEntity>
+
+    @Query("SELECT * FROM sub_steps WHERE taskId = :taskId AND ownerId = :ownerId ORDER BY orderIndex ASC, id ASC")
+    suspend fun getSubStepsForOwnerOnce(taskId: Long, ownerId: String): List<SubStepEntity>
+
+    @Query("SELECT * FROM sub_steps WHERE id = :id AND ownerId = :ownerId LIMIT 1")
+    suspend fun getSubStepByIdForOwner(id: Long, ownerId: String): SubStepEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertSubStep(step: SubStepEntity): Long
@@ -193,11 +230,20 @@ interface NoteDao {
     @Query("SELECT * FROM notes WHERE ownerId = :ownerId AND syncState != 'SYNCED'")
     suspend fun getPendingSyncNotes(ownerId: String): List<NoteEntity>
 
+    @Query("SELECT COUNT(*) FROM notes WHERE ownerId = :ownerId AND syncState != 'SYNCED'")
+    suspend fun countPendingSyncNotes(ownerId: String): Int
+
     @Query("SELECT * FROM notes WHERE id = :id AND isDeleted = 0 LIMIT 1")
     suspend fun getNoteById(id: Long): NoteEntity?
 
+    @Query("SELECT * FROM notes WHERE id = :id AND ownerId = :ownerId AND isDeleted = 0 LIMIT 1")
+    suspend fun getNoteByIdForOwner(id: Long, ownerId: String): NoteEntity?
+
     @Query("SELECT * FROM notes WHERE ownerId = :ownerId AND syncId = :syncId LIMIT 1")
     suspend fun getNoteBySyncIdIncludingDeleted(ownerId: String, syncId: String): NoteEntity?
+
+    @Query("SELECT * FROM notes WHERE ownerId = :ownerId AND legacyRemoteDocId = :legacyDocId LIMIT 1")
+    suspend fun getNoteByLegacyRemoteDocId(ownerId: String, legacyDocId: String): NoteEntity?
 
     @Query("SELECT COUNT(*) FROM notes WHERE ownerId = '' AND isDeleted = 0")
     suspend fun countGuestNotes(): Int
@@ -223,10 +269,10 @@ interface NoteDao {
     @Query("UPDATE notes SET syncState = :syncState WHERE id = :id")
     suspend fun updateSyncState(id: Long, syncState: String)
 
-    @Query("UPDATE notes SET hasSyncedRemotely = 1 WHERE id = :id AND ownerId = :ownerId AND syncId = :syncId")
+    @Query("UPDATE notes SET hasSyncedRemotely = 1, remotePresenceUnknown = 0 WHERE id = :id AND ownerId = :ownerId AND syncId = :syncId")
     suspend fun markNoteRemoteExists(id: Long, ownerId: String, syncId: String): Int
 
-    @Query("UPDATE notes SET syncState = 'SYNCED', hasSyncedRemotely = 1 WHERE id = :id AND ownerId = :ownerId AND syncId = :syncId AND syncRevision = :expectedRevision AND isDeleted = 0")
+    @Query("UPDATE notes SET syncState = 'SYNCED', hasSyncedRemotely = 1, remotePresenceUnknown = 0 WHERE id = :id AND ownerId = :ownerId AND syncId = :syncId AND syncRevision = :expectedRevision AND isDeleted = 0")
     suspend fun markNoteSyncedIfRevisionMatches(
         id: Long,
         ownerId: String,
@@ -248,6 +294,13 @@ interface NoteDao {
         expectedRevision: Long
     ): Int
 
+    @Query("DELETE FROM notes WHERE id = :id AND ownerId = :ownerId AND syncRevision = :expectedRevision AND syncState = 'SYNCED' AND isDeleted = 0")
+    suspend fun deleteSyncedNoteIfRevisionMatches(
+        id: Long,
+        ownerId: String,
+        expectedRevision: Long
+    ): Int
+
     @Query("DELETE FROM notes WHERE id = :id AND ownerId = :ownerId")
     suspend fun deleteNoteByIdForOwner(id: Long, ownerId: String)
 
@@ -260,6 +313,9 @@ interface ReminderDao {
     @Query("SELECT * FROM reminders WHERE ownerId = :ownerId ORDER BY isActive DESC, isImportant DESC, CASE priority WHEN 'URGENT' THEN 4 WHEN 'HIGH' THEN 3 WHEN 'MEDIUM' THEN 2 ELSE 1 END DESC, triggerAtUtc ASC")
     fun observeAllReminders(ownerId: String): Flow<List<ReminderEntity>>
 
+    @Query("SELECT * FROM reminders WHERE ownerId = :ownerId")
+    suspend fun getAllRemindersOnce(ownerId: String): List<ReminderEntity>
+
     @Query("SELECT * FROM reminders WHERE ownerId = :ownerId AND isActive = 1 AND isFired = 0 ORDER BY triggerAtUtc ASC")
     suspend fun getPendingActiveReminders(ownerId: String): List<ReminderEntity>
 
@@ -268,11 +324,23 @@ interface ReminderDao {
     @Query("SELECT * FROM reminders WHERE ownerId != :activeOwnerId AND isActive = 1")
     suspend fun getActiveRemindersForOtherOwners(activeOwnerId: String): List<ReminderEntity>
 
+    @Query("SELECT * FROM reminders WHERE ownerId != :activeOwnerId")
+    suspend fun getAllRemindersForOtherOwners(activeOwnerId: String): List<ReminderEntity>
+
     @Query("SELECT * FROM reminders WHERE taskId = :taskId ORDER BY triggerAtUtc ASC")
     suspend fun getRemindersForTask(taskId: Long): List<ReminderEntity>
 
+    @Query("SELECT * FROM reminders WHERE taskId = :taskId AND ownerId = :ownerId ORDER BY triggerAtUtc ASC")
+    suspend fun getRemindersForTaskForOwner(taskId: Long, ownerId: String): List<ReminderEntity>
+
     @Query("SELECT * FROM reminders WHERE id = :id LIMIT 1")
     suspend fun getReminderById(id: Long): ReminderEntity?
+
+    @Query("SELECT * FROM reminders WHERE id = :id AND ownerId = :ownerId LIMIT 1")
+    suspend fun getReminderByIdForOwner(id: Long, ownerId: String): ReminderEntity?
+
+    @Query("SELECT COUNT(*) FROM reminders WHERE ownerId = '' AND taskId IS NULL")
+    suspend fun countGuestStandaloneReminders(): Int
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertReminder(reminder: ReminderEntity): Long
@@ -303,6 +371,9 @@ interface DailyPlanDao {
 
     @Query("SELECT * FROM daily_plan_slots WHERE ownerId = :ownerId AND jalaliDateKey = :dateKey ORDER BY startMinuteOfDay ASC")
     suspend fun getPlanForDateOnce(ownerId: String, dateKey: String): List<DailyPlanSlotEntity>
+
+    @Query("SELECT * FROM daily_plan_slots WHERE id = :id AND ownerId = :ownerId LIMIT 1")
+    suspend fun getSlotByIdForOwner(id: Long, ownerId: String): DailyPlanSlotEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertSlots(slots: List<DailyPlanSlotEntity>)
@@ -394,9 +465,30 @@ interface TrackingDao {
     @Query("UPDATE activity_logs SET ownerId = :newOwnerId WHERE ownerId = ''")
     suspend fun reassignGuestActivityToOwner(newOwnerId: String)
 
+    @Query("SELECT COALESCE(SUM(durationMinutes), 0) FROM activity_logs WHERE ownerId = :ownerId AND actionType = 'FOCUS_MINUTES'")
+    fun observeTotalFocusMinutes(ownerId: String): Flow<Int>
+
+    @Query("SELECT COALESCE(SUM(durationMinutes), 0) FROM activity_logs WHERE ownerId = :ownerId AND actionType = 'FOCUS_MINUTES'")
+    suspend fun getTotalFocusMinutesOnce(ownerId: String): Int
+
     @Query("SELECT COUNT(*) FROM activity_logs WHERE ownerId = :ownerId AND actionType = :actionType AND entityId = :entityId")
     suspend fun countActivityForEntity(ownerId: String, actionType: String, entityId: Long): Int
 
     @Query("DELETE FROM activity_logs WHERE ownerId = :ownerId AND actionType = :actionType AND entityId = :entityId")
     suspend fun deleteActivityForEntity(ownerId: String, actionType: String, entityId: Long)
+}
+
+@Dao
+interface NotificationDeliveryLogDao {
+    @Query("SELECT COUNT(*) FROM notification_delivery_logs WHERE ownerId = :ownerId AND deliveredAtUtc >= :sinceUtc")
+    suspend fun countDeliveredSince(ownerId: String, sinceUtc: Long): Int
+
+    @Query("INSERT INTO notification_delivery_logs (ownerId, reminderId, deliveredAtUtc) VALUES (:ownerId, :reminderId, :deliveredAtUtc)")
+    suspend fun insertLog(ownerId: String, reminderId: Long, deliveredAtUtc: Long)
+
+    @Query("DELETE FROM notification_delivery_logs WHERE deliveredAtUtc < :beforeUtc")
+    suspend fun pruneOlderThan(beforeUtc: Long)
+
+    @Query("DELETE FROM notification_delivery_logs WHERE ownerId = :ownerId")
+    suspend fun clearForOwner(ownerId: String)
 }

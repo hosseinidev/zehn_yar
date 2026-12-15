@@ -76,8 +76,9 @@ class ExampleRobolectricTest {
         }
 
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("today_talk_assistant_card").assertIsDisplayed()
         composeRule.onNodeWithTag("cloud_sync_status_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("today_lazy_column").performScrollToNode(hasTestTag("today_talk_assistant_card"))
+        composeRule.onNodeWithTag("today_talk_assistant_card").assertIsDisplayed()
         composeRule.onNodeWithTag("today_lazy_column").performScrollToNode(hasTestTag("today_notes_card"))
         composeRule.onNodeWithTag("today_notes_card").assertIsDisplayed()
 
@@ -180,7 +181,31 @@ class ExampleRobolectricTest {
     @Test
     fun `secure key vault round trips secrets and endpoint validator enforces https for remote hosts`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        val vault = SecureKeyVault(context)
+        val testKey = javax.crypto.KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+        val testCrypto = object : com.example.core.security.KeyVaultCrypto {
+            override fun encrypt(plainText: String): String {
+                val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+                cipher.init(javax.crypto.Cipher.ENCRYPT_MODE, testKey)
+                val iv = cipher.iv
+                val cipherBytes = cipher.doFinal(plainText.toByteArray(Charsets.UTF_8))
+                val combined = ByteArray(1 + iv.size + cipherBytes.size)
+                combined[0] = iv.size.toByte()
+                System.arraycopy(iv, 0, combined, 1, iv.size)
+                System.arraycopy(cipherBytes, 0, combined, 1 + iv.size, cipherBytes.size)
+                return "AESGCM:" + android.util.Base64.encodeToString(combined, android.util.Base64.NO_WRAP)
+            }
+
+            override fun decrypt(stored: String): String {
+                val combined = android.util.Base64.decode(stored.removePrefix("AESGCM:"), android.util.Base64.NO_WRAP)
+                val ivLen = combined[0].toInt() and 0xFF
+                val iv = combined.copyOfRange(1, 1 + ivLen)
+                val cipherBytes = combined.copyOfRange(1 + ivLen, combined.size)
+                val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+                cipher.init(javax.crypto.Cipher.DECRYPT_MODE, testKey, javax.crypto.spec.GCMParameterSpec(128, iv))
+                return String(cipher.doFinal(cipherBytes), Charsets.UTF_8)
+            }
+        }
+        val vault = SecureKeyVault(context, crypto = testCrypto)
         vault.saveSecret(SecureKeyVault.KEY_GEMINI_DIRECT, "AIzaTestUserSecretKey123")
         assertEquals("AIzaTestUserSecretKey123", vault.getSecret(SecureKeyVault.KEY_GEMINI_DIRECT))
         vault.saveSecret(SecureKeyVault.KEY_GEMINI_DIRECT, "")
@@ -384,7 +409,7 @@ class ExampleRobolectricTest {
         sqliteHelper.writableDatabase.close()
 
         val upgradedDb = androidx.room.Room.databaseBuilder(context, AppDatabase::class.java, dbName)
-            .addMigrations(AppDatabase.MIGRATION_1_2, AppDatabase.MIGRATION_2_3, AppDatabase.MIGRATION_3_4)
+            .addMigrations(AppDatabase.MIGRATION_1_2, AppDatabase.MIGRATION_2_3, AppDatabase.MIGRATION_3_4, AppDatabase.MIGRATION_4_5)
             .allowMainThreadQueries()
             .build()
         val tasks = upgradedDb.taskDao().getActiveTasksOnce()

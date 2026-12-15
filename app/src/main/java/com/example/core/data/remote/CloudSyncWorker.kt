@@ -78,5 +78,13 @@ class CloudSyncWorker(
                 )
             }
         }
+
+        fun cancelForOwner(context: Context, ownerId: String) {
+            if (ownerId.isBlank()) return
+            runCatching {
+                WorkManager.getInstance(context.applicationContext)
+                    .cancelUniqueWork(uniqueWorkName(ownerId))
+            }
+        }
     }
 }

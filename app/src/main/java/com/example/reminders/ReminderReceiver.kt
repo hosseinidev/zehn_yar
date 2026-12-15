@@ -60,6 +60,7 @@ class ReminderReceiver : BroadcastReceiver() {
                         }
 
                         ReminderConstants.ACTION_SNOOZE -> {
+                            recentTriggerTimestamps.remove(reminderId)
                             val snoozeMins = intent.getIntExtra(ReminderConstants.EXTRA_SNOOZE_MINUTES, 10)
                                 .coerceIn(1, 240)
                             val snoozedUtc = System.currentTimeMillis() + snoozeMins * 60_000L
@@ -81,21 +82,75 @@ class ReminderReceiver : BroadcastReceiver() {
                         }
 
                         ReminderConstants.ACTION_COMPLETE -> {
-                            repo.updateReminder(
-                                reminder.copy(
-                                    isActive = false,
-                                    isFired = true,
-                                    isSnoozed = false
-                                )
-                            )
-                            scheduler.cancelReminder(reminder.id)
-                            reminder.taskId?.let { tId ->
-                                val outcome = repo.completeTaskByIdDetailed(tId)
+                            val now = System.currentTimeMillis()
+                            val linkedTaskId = reminder.taskId
+                            if (linkedTaskId != null) {
+                                // Complete the linked task FIRST so active reminders remain eligible in canceledReminderIds
+                                // and recurring next-task reminders preserve shouldBeActive = true (FIX-05).
+                                val outcome = repo.completeTaskByIdDetailed(linkedTaskId)
+                                val latestRem = repo.getReminderById(reminder.id)
+                                if (latestRem != null && (latestRem.isActive || latestRem.isSnoozed || !latestRem.isFired)) {
+                                    repo.updateReminder(
+                                        latestRem.copy(
+                                            isActive = false,
+                                            isFired = true,
+                                            isSnoozed = false
+                                        )
+                                    )
+                                }
+                                scheduler.cancelReminder(reminder.id)
                                 outcome?.canceledReminderIds?.forEach { scheduler.cancelReminder(it) }
                                 outcome?.createdReminders?.forEach { nextRem ->
                                     val mode = runCatching { ReminderAlertMode.valueOf(nextRem.alertMode) }
                                         .getOrDefault(prefs.reminderAlertMode)
                                     scheduler.scheduleReminder(nextRem, mode)
+                                }
+                            } else {
+                                // Standalone reminder (FIX-06): if recurring, advance to next occurrence; otherwise finalize.
+                                val repeatRule = runCatching { RecurrenceRule.valueOf(reminder.repeatRule) }
+                                    .getOrDefault(RecurrenceRule.NONE)
+                                scheduler.cancelReminder(reminder.id)
+                                if (repeatRule != RecurrenceRule.NONE) {
+                                    val tzId = reminder.scheduledTimeZoneId.ifBlank { prefs.timeZoneId }
+                                    val safeInterval = reminder.repeatInterval.coerceAtLeast(1)
+                                    val preservedBase = reminder.effectiveBaseTriggerAtUtc()
+                                    val nextUtc = if (reminder.isSnoozed && preservedBase > now + 10_000L) {
+                                        preservedBase
+                                    } else {
+                                        val oneStep = JalaliCalendar.addRecurrenceUtc(
+                                            baseUtcMillis = preservedBase,
+                                            ruleName = repeatRule.name,
+                                            interval = safeInterval,
+                                            timeZoneId = tzId
+                                        )
+                                        JalaliCalendar.advanceRecurrenceToFutureUtc(
+                                            baseUtcMillis = oneStep,
+                                            ruleName = repeatRule.name,
+                                            interval = safeInterval,
+                                            afterUtcMillis = now + 10_000L,
+                                            timeZoneId = tzId
+                                        )
+                                    }
+                                    val nextRem = reminder.copy(
+                                        triggerAtUtc = nextUtc,
+                                        baseTriggerAtUtc = nextUtc,
+                                        isActive = true,
+                                        isFired = false,
+                                        isSnoozed = false,
+                                        disabledByTaskCompletion = false
+                                    )
+                                    repo.updateReminder(nextRem)
+                                    val mode = runCatching { ReminderAlertMode.valueOf(nextRem.alertMode) }
+                                        .getOrDefault(prefs.reminderAlertMode)
+                                    scheduler.scheduleReminder(nextRem, mode)
+                                } else {
+                                    repo.updateReminder(
+                                        reminder.copy(
+                                            isActive = false,
+                                            isFired = true,
+                                            isSnoozed = false
+                                        )
+                                    )
                                 }
                             }
                             dismissNotification(appContext, reminderId.toInt())
@@ -168,6 +223,11 @@ class ReminderReceiver : BroadcastReceiver() {
                                 linkedTask = linkedTask,
                                 prefs = prefs
                             )
+                            if (delivered) {
+                                val deliveryLogDao = db.notificationDeliveryLogDao()
+                                deliveryLogDao.pruneOlderThan(now - 3_600_000L)
+                                deliveryLogDao.insertLog(ownerId, reminder.id, now)
+                            }
 
                             val mode = runCatching { ReminderAlertMode.valueOf(reminder.alertMode) }
                                 .getOrDefault(prefs.reminderAlertMode)

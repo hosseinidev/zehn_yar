@@ -193,7 +193,8 @@ class Phase2RegressionTest {
             firestoreSync = null,
             ownerId = "sync_u1",
             appContext = context,
-            remoteSync = remote
+            remoteSync = remote,
+            autoTriggerBackgroundSync = false
         )
 
         // 1. Offline local task edit must NOT be overwritten/marked SYNCED by cached/pendingWrites snapshot
@@ -423,7 +424,7 @@ class Phase2RegressionTest {
         sqliteHelper.writableDatabase.close()
 
         val upgraded = Room.databaseBuilder(context, AppDatabase::class.java, dbName)
-            .addMigrations(AppDatabase.MIGRATION_1_2, AppDatabase.MIGRATION_2_3, AppDatabase.MIGRATION_3_4)
+            .addMigrations(AppDatabase.MIGRATION_1_2, AppDatabase.MIGRATION_2_3, AppDatabase.MIGRATION_3_4, AppDatabase.MIGRATION_4_5)
             .allowMainThreadQueries()
             .build()
         val tasks = upgraded.taskDao().getActiveTasksOnce("u_v3")

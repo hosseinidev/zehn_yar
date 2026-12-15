@@ -59,7 +59,6 @@ import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.credentials.exceptions.GetCredentialException
 import androidx.credentials.exceptions.NoCredentialException
-import com.example.R
 import com.example.ui.theme.LiquidAmbientBackground
 import com.example.ui.theme.LiquidGlassCard
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
@@ -77,8 +76,21 @@ import kotlinx.coroutines.withContext
 
 private const val AUTH_TAG = "Auth"
 
+internal fun resolveWebClientId(context: Context): String? {
+    val resId = context.resources.getIdentifier(
+        "default_web_client_id",
+        "string",
+        context.packageName
+    )
+    if (resId == 0) return null
+    return runCatching { context.getString(resId).trim() }
+        .getOrNull()
+        ?.takeIf { it.isNotBlank() }
+}
+
 suspend fun attemptAutoSignIn(context: Context): Result<Unit> = try {
-    val webClientId = context.getString(R.string.default_web_client_id)
+    val webClientId = resolveWebClientId(context)
+        ?: return Result.failure(IllegalStateException("شناسه ورود گوگل تنظیم نشده است."))
     val googleIdOption = GetGoogleIdOption.Builder()
         .setFilterByAuthorizedAccounts(true)
         .setServerClientId(webClientId)
@@ -109,7 +121,10 @@ suspend fun attemptAutoSignIn(context: Context): Result<Unit> = try {
 }
 
 suspend fun signInWithGoogleInteractive(context: Context): Result<Unit> = try {
-    val webClientId = context.getString(R.string.default_web_client_id)
+    val webClientId = resolveWebClientId(context)
+        ?: return Result.failure(
+            Exception("ورود با حساب گوگل هنوز پیکربندی نشده است؛ از نسخه محلی استفاده کنید یا google-services.json را تکمیل کنید.")
+        )
     val signInWithGoogleOption = GetSignInWithGoogleOption.Builder(webClientId)
         .build()
 
