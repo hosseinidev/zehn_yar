@@ -16,4 +16,5 @@
     <string name="action_view_details">مشاهده جزئیات</string>
     <string name="action_mark_done">انجام شد</string>
     <string name="action_dismiss">بستن زنگ</string>
+    <string name="action_allow_fullscreen_intent">اجازه نمایش تمام‌صفحه</string>
 </resources>

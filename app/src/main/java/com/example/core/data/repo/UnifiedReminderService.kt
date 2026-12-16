@@ -25,6 +25,8 @@ data class ReminderHealthReport(
     val appNotificationsEnabled: Boolean = true,
     val exactAlarmsAllowed: Boolean = true,
     val batteryOptimizationIgnored: Boolean = true,
+    val fullScreenIntentAllowed: Boolean = true,
+    val notificationPolicyAccessGranted: Boolean = true,
     val isInQuietHoursNow: Boolean = false,
     val quietHoursRangeFa: String = "",
     val channelStatuses: List<NotificationChannelHealth> = emptyList(),
@@ -36,6 +38,7 @@ data class ReminderHealthReport(
     val lastNotificationChannelId: String = "",
     val lastNotificationSkipReasonFa: String = "",
     val activeUserReminderCount: Int = 0,
+    val failedReminderScheduleCount: Int = 0,
     val nextUpcomingReminderAtUtc: Long? = null,
     val nextUpcomingReminderTitle: String = "",
     val activeTestReminderCount: Int = 0
@@ -501,6 +504,7 @@ class UnifiedReminderService(
             "غیرفعال"
         }
         val activeUserCount = repo.countActiveUserReminders()
+        val failedScheduleCount = repo.countFailedActiveReminders()
         val nextUserRem = repo.getNextUpcomingUserReminder(now)
         val testRems = repo.getTestReminders()
 
@@ -511,6 +515,7 @@ class UnifiedReminderService(
             !caps.postNotificationsGranted -> "مجوز ارسال اعلان هنوز فعال نشده است."
             !appEnabled -> "اعلان‌های برنامه در تنظیمات گوشی مسدود شده است."
             activeModeChannelHealth?.isBlocked == true -> "کانال اعلان «${activeModeChannelHealth.nameFa}» بی‌صدا/مسدود است."
+            !caps.fullScreenIntentAllowed -> "مجوز نمایش تمام‌صفحه روی صفحه قفل غیرفعال است؛ فعلاً اعلان با اولویت بالا نمایش داده می‌شود."
             else -> prefs.lastNotificationSkipReasonFa
         }
 
@@ -519,6 +524,8 @@ class UnifiedReminderService(
             appNotificationsEnabled = appEnabled,
             exactAlarmsAllowed = caps.exactAlarmsAllowed,
             batteryOptimizationIgnored = caps.batteryOptimizationIgnored,
+            fullScreenIntentAllowed = caps.fullScreenIntentAllowed,
+            notificationPolicyAccessGranted = caps.notificationPolicyAccessGranted,
             isInQuietHoursNow = inQuiet,
             quietHoursRangeFa = quietRange,
             channelStatuses = channels,
@@ -530,6 +537,7 @@ class UnifiedReminderService(
             lastNotificationChannelId = prefs.lastNotificationChannelId,
             lastNotificationSkipReasonFa = effectiveSkipReason,
             activeUserReminderCount = activeUserCount,
+            failedReminderScheduleCount = failedScheduleCount,
             nextUpcomingReminderAtUtc = nextUserRem?.triggerAtUtc,
             nextUpcomingReminderTitle = nextUserRem?.title.orEmpty(),
             activeTestReminderCount = testRems.count { it.isActive }

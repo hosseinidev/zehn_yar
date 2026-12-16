@@ -31,7 +31,9 @@ private const val FALLBACK_TIMEOUT_MS = 32_000L
 private const val MODEL_HYDROGEN = "gemini-4-hydrogen"
 private const val MODEL_FLASH_LITE = "gemini-3.5-flash-lite"
 
-class FirebaseAiProvider : AiProvider {
+class FirebaseAiProvider(
+    private val customStreamExecutor: (suspend (modelId: String, request: AiTurnRequest, isAudio: Boolean, mimeType: String?) -> String)? = null
+) : AiProvider {
     override val providerId: AiProviderId = AiProviderId.FIREBASE_GEMINI
 
     private val toolCallSchema = Schema.obj(
@@ -214,7 +216,20 @@ class FirebaseAiProvider : AiProvider {
     ): AiProviderResult {
         val startMs = System.currentTimeMillis()
         val requestedCaps = AiModelCapabilityRegistry.resolve(providerId, requestedModel)
-        if (!requestedCaps.availableForCurrentProvider || (!isAudio && !requestedCaps.supportsText) || (isAudio && !requestedCaps.supportsAudioInput)) {
+        val rawChain = buildFirebaseModelChain(
+            preferredModelId = requestedModel,
+            autoFailoverEnabled = request.autoFailoverEnabled,
+            requireAudio = isAudio
+        )
+        val requestedUsable = requestedCaps.availableForCurrentProvider &&
+            ((!isAudio && requestedCaps.supportsText) || (isAudio && requestedCaps.supportsAudioInput))
+        val validFallbackChain = rawChain.filter { candidate ->
+            val caps = AiModelCapabilityRegistry.resolve(providerId, candidate)
+            caps.availableForCurrentProvider &&
+                ((!isAudio && caps.supportsText) || (isAudio && caps.supportsAudioInput))
+        }
+
+        if (!requestedUsable) {
             val cat = if (isAudio && !requestedCaps.supportsAudioInput && requestedCaps.supportsText) {
                 AiErrorCategory.UNSUPPORTED_MODALITY
             } else {
@@ -231,25 +246,28 @@ class FirebaseAiProvider : AiProvider {
                 errorCategory = cat
             )
             AiDiagnosticsRecorder.record(meta)
-            return AiProviderResult.Failure(
-                providerId = providerId,
-                modelId = requestedModel,
-                message = AiErrorClassifier.friendlyMessageFa(cat, requestedModel, isAudio),
-                isTransient = false,
-                latencyMs = meta.latencyMs,
-                errorCategory = cat,
-                diagnostics = meta
-            )
+            if (!request.autoFailoverEnabled || validFallbackChain.isEmpty()) {
+                return AiProviderResult.Failure(
+                    providerId = providerId,
+                    modelId = requestedModel,
+                    message = AiErrorClassifier.friendlyMessageFa(cat, requestedModel, isAudio),
+                    isTransient = false,
+                    latencyMs = meta.latencyMs,
+                    errorCategory = cat,
+                    diagnostics = meta
+                )
+            }
         }
 
-        val chain = buildFirebaseModelChain(
-            preferredModelId = requestedModel,
-            autoFailoverEnabled = request.autoFailoverEnabled,
-            requireAudio = isAudio
-        )
+        val chain = validFallbackChain.ifEmpty { rawChain }
 
         var lastFailure: AiProviderResult.Failure? = null
         val failoverReasons = mutableListOf<String>()
+        val unavailableModels = mutableListOf<String>()
+        if (!requestedUsable) {
+            failoverReasons += "$requestedModel: ${AiErrorCategory.INVALID_MODEL.labelFa}"
+            unavailableModels += requestedModel
+        }
 
         for ((index, candidateModel) in chain.withIndex()) {
             currentCoroutineContext().ensureActive()
@@ -261,16 +279,19 @@ class FirebaseAiProvider : AiProvider {
             val timeoutMs = if (index == 0) PRIMARY_TIMEOUT_MS else FALLBACK_TIMEOUT_MS
             val attemptStart = System.currentTimeMillis()
 
-            val model = buildModel(
-                modelName = candidateModel,
-                params = params,
-                sysInstr = request.systemInstruction,
-                schema = schema
-            )
-
             try {
                 val rawText = withTimeout(timeoutMs) {
-                    streamBlock(model)
+                    if (customStreamExecutor != null) {
+                        customStreamExecutor.invoke(candidateModel, request, isAudio, mimeType)
+                    } else {
+                        val model = buildModel(
+                            modelName = candidateModel,
+                            params = params,
+                            sysInstr = request.systemInstruction,
+                            schema = schema
+                        )
+                        streamBlock(model)
+                    }
                 }
                 val attemptLatency = System.currentTimeMillis() - attemptStart
 
@@ -425,10 +446,29 @@ class FirebaseAiProvider : AiProvider {
                 AiDiagnosticsRecorder.record(meta)
                 Log.w(TAG, "Firebase model $candidateModel failed: ${classified.category}", e)
 
+                if (classified.category == AiErrorCategory.INVALID_MODEL) {
+                    unavailableModels += candidateModel
+                }
+
+                val canModelFailover = request.autoFailoverEnabled &&
+                    AiErrorClassifier.isModelFailoverEligibleCategory(classified.category) &&
+                    index < chain.lastIndex
+
+                val distinctUnavailable = unavailableModels.distinct()
+                val explicitMessage = if (
+                    classified.category == AiErrorCategory.INVALID_MODEL &&
+                    !canModelFailover &&
+                    distinctUnavailable.size >= 2
+                ) {
+                    "هیچ‌کدام از مدل‌های (${distinctUnavailable.joinToString(" و ")}) روی این پروژه Firebase در دسترس نیستند. [code=INVALID_MODEL]"
+                } else {
+                    classified.friendlyMessageFa
+                }
+
                 val failure = AiProviderResult.Failure(
                     providerId = providerId,
                     modelId = candidateModel,
-                    message = classified.friendlyMessageFa,
+                    message = explicitMessage,
                     isTransient = classified.retryable,
                     latencyMs = System.currentTimeMillis() - startMs,
                     errorCategory = classified.category,
@@ -436,8 +476,9 @@ class FirebaseAiProvider : AiProvider {
                 )
                 lastFailure = failure
 
-                // Never fail over on non-retryable / policy / security / config errors
-                if (!classified.retryable) {
+                // Fail over to next model candidate (e.g. 4 <-> 3.5) on model-level errors when auto-failover is enabled,
+                // while NEVER bypassing auth/app-check/safety/cancellation.
+                if (!canModelFailover) {
                     return failure
                 }
                 failoverReasons += "$candidateModel: ${classified.category.labelFa}"

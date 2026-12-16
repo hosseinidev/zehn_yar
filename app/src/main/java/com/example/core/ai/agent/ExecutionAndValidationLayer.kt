@@ -103,7 +103,8 @@ class ExecutionAndValidationLayer(
         prefs: UserPreferences,
         nowUtc: Long = System.currentTimeMillis(),
         expectedMemoryEpoch: Long? = null,
-        userPromptText: String = ""
+        userPromptText: String = "",
+        userIntent: UserIntentType? = null
     ): Pair<ToolExecutionReport, ExecutionVerificationResult> {
         val validation = validateToolCalls(toolCalls)
         val beforeTaskIds = repo.getActiveTasksOnce().map { it.id }.toSet()
@@ -132,10 +133,18 @@ class ExecutionAndValidationLayer(
         val mutatingExecutedOrPending = !hasMutatingCall ||
             report.executedSummariesFa.isNotEmpty() ||
             report.pendingConfirmation != null
+        val missingReminderTime = report.pendingMissingTimeReminders.isNotEmpty() ||
+            (userIntent == UserIntentType.REMINDER_REQUEST &&
+                createdRemIds.isEmpty() &&
+                validation.validToolCalls.none { it.toolName in readOnlyTools } &&
+                validation.validToolCalls.any { it.toolName == "create_task" || it.toolName == "create_reminder" } &&
+                validation.validToolCalls.none { it.hour24 != null })
         val isVerified = (validation.rejectedReasonsFa.isEmpty() || validation.validToolCalls.isNotEmpty()) &&
-            mutatingExecutedOrPending
+            mutatingExecutedOrPending &&
+            !missingReminderTime
 
         val detailedExecStatus = when {
+            missingReminderTime -> AgentExecutionState.AWAITING_MISSING_SLOT
             !isVerified -> AgentExecutionState.FAILED
             createdRems.any { it.schedulingState == "FAILED" } -> AgentExecutionState.PARTIALLY_COMPLETED
             createdRems.any { it.schedulingState == "SCHEDULED_INEXACT" } -> AgentExecutionState.SCHEDULED_INEXACT
@@ -150,11 +159,15 @@ class ExecutionAndValidationLayer(
             createdReminderIds = createdRemIds,
             createdNoteIds = createdNoteIds,
             verificationErrorFa = validation.rejectedReasonsFa.firstOrNull()
-                ?: if (!mutatingExecutedOrPending) {
+                ?: if (missingReminderTime) {
+                    report.dynamicFindingsFa.firstOrNull()
+                        ?: "برای تنظیم یادآوری باید ساعت مشخص شود؛ زمان زنگ یادآوری هنوز ثبت نشده است."
+                } else if (!mutatingExecutedOrPending) {
                     report.dynamicFindingsFa.firstOrNull() ?: "تغییر درخواستی در پایگاه‌داده اعمال نشد."
                 } else null,
             summaryFa = report.executedSummariesFa.joinToString(" • "),
-            executionStatus = detailedExecStatus
+            executionStatus = detailedExecStatus,
+            pendingMissingTimeReminders = report.pendingMissingTimeReminders
         )
         return report to verification
     }

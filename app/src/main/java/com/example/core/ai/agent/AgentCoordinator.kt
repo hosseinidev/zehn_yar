@@ -682,56 +682,67 @@ class AgentCoordinator(
         val pass1Result = pass1Routed.result
         val pass1Structured = pass1Result.structured
 
-        // Reconcile single reminder without clock hour into durable PendingAssistantActionEntity (`P4-CONTEXT-01`)
-        if (pass1Structured.toolCalls.size == 1) {
-            val singleCall = pass1Structured.toolCalls.first()
-            if (singleCall.toolName == "create_reminder") {
-                val reconciledSingle = temporalResolver.reconcileToolCallWithUserText(
-                    call = singleCall,
-                    userClauseText = userPromptText,
-                    nowUtc = nowUtc,
-                    tzId = prefs.timeZoneId
-                )
-                if (reconciledSingle.hour24 == null) {
-                    val cleanTitle = cleanDraftTitle(reconciledSingle.title.orEmpty().ifBlank { userPromptText })
-                    val dayPrefix = when (reconciledSingle.dayOffset) {
-                        0 -> "امروز "
-                        1 -> "فردا "
-                        2 -> "پس‌فردا "
-                        else -> ""
-                    }
-                    val question = "متوجه شدم می‌خواهی «$cleanTitle» را یادآوری کنم؛ ${dayPrefix}چه ساعتی بهت یادآوری کنم؟"
-                    val pendingEntity = PendingAssistantActionEntity(
-                        actionId = "act_${UUID.randomUUID().toString().take(12)}",
-                        actionType = "CREATE_REMINDER",
-                        originalUserMessage = userPromptText,
-                        title = cleanTitle,
-                        description = reconciledSingle.description.orEmpty(),
-                        dayOffset = reconciledSingle.dayOffset,
-                        durationMinutes = reconciledSingle.estimatedMinutes,
-                        recurrenceRule = reconciledSingle.recurrenceRule ?: "NONE",
-                        recurrenceInterval = reconciledSingle.recurrenceInterval ?: 1,
-                        timeZoneId = prefs.timeZoneId,
-                        missingFieldsCsv = "hour24",
-                        clarificationQuestion = question,
-                        createdAtUtc = nowUtc,
-                        expiresAtUtc = nowUtc + 30 * 60_000L,
-                        executionStatus = "NEEDS_MORE_INFO"
-                    )
-                    memory.savePendingAction(pendingEntity)
-                    return AgentTurnOutcome(
-                        state = AgentExecutionState.NEEDS_MORE_INFO,
-                        intent = UserIntentType.REMINDER_REQUEST,
-                        replyFa = question,
-                        providerName = "${pass1Result.providerId.displayNameFa} (${pass1Result.actualResponderModelId})",
-                        isOfflineFallback = pass1Result.providerId == AiProviderId.OFFLINE_NLP,
-                        detailedStatus = AgentExecutionState.AWAITING_MISSING_SLOT,
-                        requestedModelId = pass1Result.requestedModelId,
-                        actualResponderModelId = pass1Result.actualResponderModelId,
-                        failoverReasonFa = pass1Result.failoverReasonFa
-                    )
-                }
+        // Reconcile untimed reminder requests (single create_reminder, paired create_task+create_reminder, or REMINDER_REQUEST without clock hour) into durable PendingAssistantActionEntity (`P4-CONTEXT-01`)
+        val writeTools = pass1Structured.toolCalls.filter {
+            it.toolName in setOf("create_task", "create_reminder")
+        }
+        val reconciledWriteTools = writeTools.map { call ->
+            temporalResolver.reconcileToolCallWithUserText(
+                call = call,
+                userClauseText = userPromptText,
+                nowUtc = nowUtc,
+                tzId = prefs.timeZoneId
+            )
+        }
+        val hasAnyMissingTimeReminderCall = reconciledWriteTools.any {
+            it.toolName == "create_reminder" && it.hour24 == null
+        } || (classification.intent == UserIntentType.REMINDER_REQUEST &&
+            reconciledWriteTools.isNotEmpty() &&
+            reconciledWriteTools.all { it.hour24 == null })
+        val allWriteCallsUntimedAndSameIntent = reconciledWriteTools.isNotEmpty() &&
+            reconciledWriteTools.all { it.hour24 == null } &&
+            hasAnyMissingTimeReminderCall
+
+        if (allWriteCallsUntimedAndSameIntent) {
+            val primaryCall = reconciledWriteTools.firstOrNull { it.toolName == "create_reminder" }
+                ?: reconciledWriteTools.first()
+            val cleanTitle = cleanDraftTitle(primaryCall.title.orEmpty().ifBlank { userPromptText })
+            val dayPrefix = when (primaryCall.dayOffset) {
+                0 -> "امروز "
+                1 -> "فردا "
+                2 -> "پس‌فردا "
+                else -> ""
             }
+            val question = "متوجه شدم می‌خواهی «$cleanTitle» را یادآوری کنم؛ ${dayPrefix}چه ساعتی بهت یادآوری کنم؟"
+            val pendingEntity = PendingAssistantActionEntity(
+                actionId = "act_${UUID.randomUUID().toString().take(12)}",
+                actionType = "CREATE_REMINDER",
+                originalUserMessage = userPromptText,
+                title = cleanTitle,
+                description = primaryCall.description.orEmpty(),
+                dayOffset = primaryCall.dayOffset,
+                durationMinutes = primaryCall.estimatedMinutes,
+                recurrenceRule = primaryCall.recurrenceRule ?: "NONE",
+                recurrenceInterval = primaryCall.recurrenceInterval ?: 1,
+                timeZoneId = prefs.timeZoneId,
+                missingFieldsCsv = "hour24",
+                clarificationQuestion = question,
+                createdAtUtc = nowUtc,
+                expiresAtUtc = nowUtc + 30 * 60_000L,
+                executionStatus = "NEEDS_MORE_INFO"
+            )
+            memory.savePendingAction(pendingEntity)
+            return AgentTurnOutcome(
+                state = AgentExecutionState.NEEDS_MORE_INFO,
+                intent = UserIntentType.REMINDER_REQUEST,
+                replyFa = question,
+                providerName = "${pass1Result.providerId.displayNameFa} (${pass1Result.actualResponderModelId})",
+                isOfflineFallback = pass1Result.providerId == AiProviderId.OFFLINE_NLP,
+                detailedStatus = AgentExecutionState.AWAITING_MISSING_SLOT,
+                requestedModelId = pass1Result.requestedModelId,
+                actualResponderModelId = pass1Result.actualResponderModelId,
+                failoverReasonFa = pass1Result.failoverReasonFa
+            )
         }
 
         val (execReport1, verification1) = executionLayer.executeAndVerifyTools(
@@ -739,7 +750,8 @@ class AgentCoordinator(
             prefs = prefs,
             nowUtc = nowUtc,
             expectedMemoryEpoch = turnMemoryEpoch,
-            userPromptText = userPromptText
+            userPromptText = userPromptText,
+            userIntent = classification.intent
         )
 
         var finalResult = pass1Result
@@ -749,6 +761,7 @@ class AgentCoordinator(
         var finalFindings = execReport1.dynamicFindingsFa
         var finalPending: PendingConfirmationAction? = execReport1.pendingConfirmation
         var finalVerification = verification1
+        val pendingMissingReminders = execReport1.pendingMissingTimeReminders.toMutableList()
 
         // Multi-step cloud read-then-synthesize loop
         if (execReport1.hadReadToolCalls &&
@@ -778,9 +791,11 @@ class AgentCoordinator(
                     prefs = prefs,
                     nowUtc = nowUtc,
                     expectedMemoryEpoch = turnMemoryEpoch,
-                    userPromptText = userPromptText
+                    userPromptText = userPromptText,
+                    userIntent = classification.intent
                 )
                 allExecuted.addAll(execReport2.executedSummariesFa)
+                pendingMissingReminders.addAll(execReport2.pendingMissingTimeReminders)
                 if (execReport2.dynamicFindingsFa.isNotEmpty()) {
                     finalFindings = execReport2.dynamicFindingsFa
                 }
@@ -804,6 +819,57 @@ class AgentCoordinator(
         }
 
         memory.recordCreatedTasks(finalVerification.createdTaskIds)
+
+        val missingReminderDraft = pendingMissingReminders.firstOrNull()
+        val blockedMissingReminderTime = !finalVerification.verified &&
+            (finalVerification.executionStatus == AgentExecutionState.AWAITING_MISSING_SLOT ||
+                missingReminderDraft != null)
+        if (blockedMissingReminderTime) {
+            val draftTitle = missingReminderDraft?.title?.ifBlank { null }
+                ?: cleanDraftTitle(userPromptText)
+            val dayPrefix = when (missingReminderDraft?.dayOffset) {
+                0 -> "امروز "
+                1 -> "فردا "
+                2 -> "پس‌فردا "
+                else -> ""
+            }
+            val askQuestion = "متوجه شدم می‌خواهی «$draftTitle» را یادآوری کنم؛ ${dayPrefix}چه ساعتی بهت یادآوری کنم؟"
+            val pendingEntity = PendingAssistantActionEntity(
+                actionId = "act_${UUID.randomUUID().toString().take(12)}",
+                actionType = "CREATE_REMINDER",
+                originalUserMessage = userPromptText,
+                title = draftTitle,
+                description = missingReminderDraft?.description.orEmpty(),
+                targetTaskId = missingReminderDraft?.targetTaskId ?: finalVerification.createdTaskIds.firstOrNull(),
+                dayOffset = missingReminderDraft?.dayOffset,
+                durationMinutes = missingReminderDraft?.durationMinutes,
+                recurrenceRule = missingReminderDraft?.recurrenceRule ?: "NONE",
+                recurrenceInterval = missingReminderDraft?.recurrenceInterval ?: 1,
+                timeZoneId = prefs.timeZoneId,
+                missingFieldsCsv = "hour24",
+                clarificationQuestion = askQuestion,
+                createdAtUtc = nowUtc,
+                expiresAtUtc = nowUtc + 30 * 60_000L,
+                executionStatus = "NEEDS_MORE_INFO"
+            )
+            memory.savePendingAction(pendingEntity)
+            val prefixSummary = if (allExecuted.isNotEmpty()) {
+                allExecuted.distinct().joinToString(" • ") + "\n\n"
+            } else ""
+            return AgentTurnOutcome(
+                state = AgentExecutionState.NEEDS_MORE_INFO,
+                intent = UserIntentType.REMINDER_REQUEST,
+                replyFa = prefixSummary + askQuestion,
+                actionSummary = allExecuted.distinct().joinToString(" • "),
+                providerName = "${finalResult.providerId.displayNameFa} (${finalResult.actualResponderModelId})",
+                isOfflineFallback = finalResult.providerId == AiProviderId.OFFLINE_NLP,
+                verification = finalVerification,
+                detailedStatus = AgentExecutionState.AWAITING_MISSING_SLOT,
+                requestedModelId = finalResult.requestedModelId,
+                actualResponderModelId = finalResult.actualResponderModelId,
+                failoverReasonFa = finalResult.failoverReasonFa ?: failoverNote
+            )
+        }
 
         val needsMoreInfo = allExecuted.isEmpty() && !finalStructured.followUpQuestionFa.isNullOrBlank()
         val failedWithoutExecution = !finalVerification.verified && allExecuted.isEmpty() && finalPending == null

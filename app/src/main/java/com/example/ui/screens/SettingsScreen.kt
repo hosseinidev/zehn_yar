@@ -166,7 +166,9 @@ fun SettingsScreen(
         Boolean, String, String, Boolean, String, String, Boolean, String, String
     ) -> Result<Unit>)? = null,
     onTestAiProviderConnection: (suspend (AiProviderId, UserPreferences) -> ProviderDiagnosticReport)? = null,
-    onRestoreLastWorkingAiConfig: () -> Unit = {}
+    onRestoreLastWorkingAiConfig: () -> Unit = {},
+    onOpenFullScreenIntentSettings: () -> Unit = {},
+    onOpenNotificationPolicySettings: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -885,6 +887,18 @@ fun SettingsScreen(
                                     actionLabel = "تنظیم باتری",
                                     onFix = onOpenBatteryOptimizationSettings
                                 )
+                                CapabilityStatusRow(
+                                    title = "مجوز نمایش تمام‌صفحه روی صفحه قفل",
+                                    ready = reminderHealthReport.fullScreenIntentAllowed && reminderCapabilities.fullScreenIntentAllowed,
+                                    actionLabel = "اجازه نمایش تمام‌صفحه",
+                                    onFix = onOpenFullScreenIntentSettings
+                                )
+                                CapabilityStatusRow(
+                                    title = "اجازه عبور آلارم فوری از مزاحم‌نشوید (DND)",
+                                    ready = reminderHealthReport.notificationPolicyAccessGranted && reminderCapabilities.notificationPolicyAccessGranted,
+                                    actionLabel = "تنظیم DND",
+                                    onFix = onOpenNotificationPolicySettings
+                                )
 
                                 Text(
                                     text = "وضعیت ساعات سکوت: " +
@@ -981,6 +995,14 @@ fun SettingsScreen(
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
+                                if (reminderHealthReport.failedReminderScheduleCount > 0) {
+                                    Text(
+                                        text = "تعداد آلارم‌های نیازمند زمان‌بندی مجدد (FAILED): ${JalaliCalendar.toPersianDigits(reminderHealthReport.failedReminderScheduleCount.toString())}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.error,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
 
                                 OutlinedButton(
                                     onClick = onTestReminderNotification,

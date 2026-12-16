@@ -1,6 +1,7 @@
 package com.example.reminders
 
 import android.content.Context
+import android.util.Log
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import com.example.core.data.db.AppDatabase
@@ -15,7 +16,14 @@ import com.example.core.data.repo.ZehnYarRepository
 import com.example.core.time.JalaliCalendar
 import kotlinx.coroutines.sync.withLock
 
+data class ReconcileOutcome(
+    val reconciledCount: Int,
+    val failedSchedulingCount: Int
+)
+
 object ReminderReconciler {
+
+    private const val TAG = "ReminderReconciler"
 
     suspend fun reconcileAll(
         context: Context,
@@ -23,7 +31,21 @@ object ReminderReconciler {
         nowMillis: Long = System.currentTimeMillis(),
         targetOwnerId: String? = null,
         enableCloudSync: Boolean = true
-    ): Int {
+    ): Int = reconcileAllDetailed(
+        context = context,
+        deliverMissedNotifications = deliverMissedNotifications,
+        nowMillis = nowMillis,
+        targetOwnerId = targetOwnerId,
+        enableCloudSync = enableCloudSync
+    ).reconciledCount
+
+    suspend fun reconcileAllDetailed(
+        context: Context,
+        deliverMissedNotifications: Boolean = true,
+        nowMillis: Long = System.currentTimeMillis(),
+        targetOwnerId: String? = null,
+        enableCloudSync: Boolean = true
+    ): ReconcileOutcome {
         val ownerId = targetOwnerId ?: ActiveOwnerResolver.resolveActiveOwnerId(context)
         val db = AppDatabase.getInstance(context)
         val prefsRepo = UserPreferencesRepository(context, ownerId)
@@ -48,6 +70,7 @@ object ReminderReconciler {
 
         val pending = repo.getPendingReminders().sortedBy { it.triggerAtUtc }
         var reconciledCount = 0
+        var failedSchedulingCount = 0
         val hourlyCap = prefs.maxRemindersPerHour.coerceIn(1, 5)
 
         for (candidate in pending) {
@@ -153,9 +176,7 @@ object ReminderReconciler {
                                 skipReasonFa = notifOutcome.skipReasonFa
                             )
 
-                            if (ReminderAlarmBus.isAppInForeground.value) {
-                                ReminderAlarmBus.emitTriggered(rem.id)
-                            }
+                            ReminderAlarmBus.emitTriggered(rem.id)
 
                             if (delivered) {
                                 if (!rem.isTestReminder) {
@@ -224,9 +245,7 @@ object ReminderReconciler {
                                     channelId = notifOutcome.channelId,
                                     skipReasonFa = notifOutcome.skipReasonFa
                                 )
-                                if (ReminderAlarmBus.isAppInForeground.value) {
-                                    ReminderAlarmBus.emitTriggered(rem.id)
-                                }
+                                ReminderAlarmBus.emitTriggered(rem.id)
                                 if (delivered || rem.isTestReminder) {
                                     if (delivered && !rem.isTestReminder) {
                                         deliveryLogDao.insertLog(ownerId, rem.id, nowMillis)
@@ -279,6 +298,10 @@ object ReminderReconciler {
                     reconciledCount++
                 } else {
                     val schedOutcome = scheduler.scheduleReminder(rem, mode)
+                    if (schedOutcome.stateCode == "FAILED") {
+                        failedSchedulingCount++
+                        Log.w(TAG, "Reminder schedule retry failed id=${rem.id}")
+                    }
                     repo.updateReminderSchedulingStatus(
                         reminderId = rem.id,
                         state = schedOutcome.stateCode,
@@ -289,7 +312,12 @@ object ReminderReconciler {
                 }
             }
         }
-        return reconciledCount
+        val persistedFailed = repo.countFailedActiveReminders()
+        val totalFailed = maxOf(failedSchedulingCount, persistedFailed)
+        return ReconcileOutcome(
+            reconciledCount = reconciledCount,
+            failedSchedulingCount = totalFailed
+        )
     }
 }
 
@@ -300,12 +328,18 @@ class ReminderReconciliationWorker(
 
     override suspend fun doWork(): Result {
         return runCatching {
-            ReminderReconciler.reconcileAll(
+            val outcome = ReminderReconciler.reconcileAllDetailed(
                 context = applicationContext,
                 deliverMissedNotifications = true
             )
-            Result.success()
-        }.getOrElse {
+            if (outcome.failedSchedulingCount > 0) {
+                Log.w("ReminderReconcileWorker", "Retrying work due to ${outcome.failedSchedulingCount} FAILED reminder schedules")
+                Result.retry()
+            } else {
+                Result.success()
+            }
+        }.getOrElse { err ->
+            Log.e("ReminderReconcileWorker", "Reconciliation worker error: ${err.javaClass.simpleName}")
             Result.retry()
         }
     }

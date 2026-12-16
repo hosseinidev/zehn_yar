@@ -7,7 +7,9 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -24,10 +26,15 @@ import com.example.core.time.JalaliCalendar
 data class NotificationDispatchOutcome(
     val delivered: Boolean,
     val channelId: String,
-    val skipReasonFa: String = ""
+    val skipReasonFa: String = "",
+    val usedFullScreenIntent: Boolean = false,
+    val fullScreenPermissionMissing: Boolean = false
 )
 
 object ReminderNotificationPresenter {
+
+    @Volatile
+    internal var fullScreenIntentPermissionOverrideForTest: Boolean? = null
 
     fun diagnoseNotificationPermission(context: Context, mode: ReminderAlertMode): NotificationDispatchOutcome {
         val channelId = ReminderConstants.channelIdFor(mode)
@@ -70,13 +77,15 @@ object ReminderNotificationPresenter {
         reminder: ReminderEntity,
         linkedTask: TaskEntity?,
         prefs: UserPreferences,
-        isCatchUp: Boolean = false
+        isCatchUp: Boolean = false,
+        allowFullScreenIntent: Boolean = false
     ): Boolean = showReminderNotificationDetailed(
         context = context,
         reminder = reminder,
         linkedTask = linkedTask,
         prefs = prefs,
-        isCatchUp = isCatchUp
+        isCatchUp = isCatchUp,
+        allowFullScreenIntent = allowFullScreenIntent
     ).delivered
 
     fun showReminderNotificationDetailed(
@@ -84,7 +93,8 @@ object ReminderNotificationPresenter {
         reminder: ReminderEntity,
         linkedTask: TaskEntity?,
         prefs: UserPreferences,
-        isCatchUp: Boolean = false
+        isCatchUp: Boolean = false,
+        allowFullScreenIntent: Boolean = false
     ): NotificationDispatchOutcome {
         val mode = runCatching { ReminderAlertMode.valueOf(reminder.alertMode) }
             .getOrDefault(prefs.reminderAlertMode)
@@ -180,6 +190,13 @@ object ReminderNotificationPresenter {
         val snooze10PendingIntent = buildSnoozePendingIntent(context, reminder.id, 10, 3)
         val snooze30PendingIntent = buildSnoozePendingIntent(context, reminder.id, 30, 7)
 
+        val fsiEligibleChannel = mode == ReminderAlertMode.SOUND_AND_VIBRATE ||
+            mode == ReminderAlertMode.PERSISTENT_URGENT ||
+            mode == ReminderAlertMode.VIBRATE_ONLY
+        val wantsFsi = allowFullScreenIntent && !reminder.isTestReminder && fsiEligibleChannel
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val fsiPermittedOnDevice = ReminderScheduler(context).canUseFullScreenIntent()
+
         val builder = NotificationCompat.Builder(context, channelId)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle("$catchUpPrefix$priorityPrefix$cleanTitle")
@@ -203,19 +220,61 @@ object ReminderNotificationPresenter {
             )
             .setPriority(
                 when {
+                    wantsFsi && !fsiPermittedOnDevice -> NotificationCompat.PRIORITY_MAX
                     mode == ReminderAlertMode.SILENT_BANNER -> NotificationCompat.PRIORITY_DEFAULT
                     mode == ReminderAlertMode.PERSISTENT_URGENT || priorityEnum == TaskPriority.URGENT -> NotificationCompat.PRIORITY_MAX
                     else -> NotificationCompat.PRIORITY_HIGH
                 }
             )
             .setCategory(
-                if (mode == ReminderAlertMode.PERSISTENT_URGENT) NotificationCompat.CATEGORY_ALARM
-                else NotificationCompat.CATEGORY_REMINDER
+                if (mode == ReminderAlertMode.PERSISTENT_URGENT || wantsFsi) {
+                    NotificationCompat.CATEGORY_ALARM
+                } else {
+                    NotificationCompat.CATEGORY_REMINDER
+                }
             )
             .setSilent(mode == ReminderAlertMode.SILENT_BANNER)
             .setAutoCancel(true)
             .setContentIntent(detailsPendingIntent)
-            // Primary 3 actions shown in standard phone shade + full suite available
+
+        var usedFullScreenIntent = false
+        var fullScreenPermissionMissing = false
+        if (wantsFsi && fsiPermittedOnDevice) {
+            val alarmIntent = Intent(context, ReminderAlarmActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP
+                putExtra(ReminderConstants.EXTRA_REMINDER_ID, reminder.id)
+            }
+            val alarmPendingIntent = PendingIntent.getActivity(
+                context,
+                (reminder.id * 10 + 8).toInt(),
+                alarmIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            builder.setFullScreenIntent(alarmPendingIntent, true)
+            usedFullScreenIntent = true
+        } else if (wantsFsi && !fsiPermittedOnDevice && Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            fullScreenPermissionMissing = true
+            val fsiSettingsIntent = Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT).apply {
+                data = Uri.parse("package:${context.packageName}")
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK
+            }
+            val fsiSettingsPendingIntent = PendingIntent.getActivity(
+                context,
+                (reminder.id * 10 + 4).toInt(),
+                fsiSettingsIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            builder.addAction(
+                0,
+                context.getString(R.string.action_allow_fullscreen_intent),
+                fsiSettingsPendingIntent
+            )
+        }
+
+        // Primary 3 actions shown in standard phone shade + full suite available
+        builder
             .addAction(0, context.getString(R.string.action_mark_done), donePendingIntent)
             .addAction(0, context.getString(R.string.action_snooze_10), snooze10PendingIntent)
             .addAction(0, context.getString(R.string.action_reschedule), reschedulePendingIntent)
@@ -229,9 +288,14 @@ object ReminderNotificationPresenter {
             }
         }
 
-        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         nm.notify(reminder.id.toInt(), notification)
-        return NotificationDispatchOutcome(delivered = true, channelId = channelId, skipReasonFa = "")
+        return NotificationDispatchOutcome(
+            delivered = true,
+            channelId = channelId,
+            skipReasonFa = "",
+            usedFullScreenIntent = usedFullScreenIntent,
+            fullScreenPermissionMissing = fullScreenPermissionMissing
+        )
     }
 
     fun showTestNotificationDetailed(context: Context, prefs: UserPreferences): NotificationDispatchOutcome {
@@ -254,7 +318,8 @@ object ReminderNotificationPresenter {
             reminder = dummy,
             linkedTask = null,
             prefs = prefs,
-            isCatchUp = false
+            isCatchUp = false,
+            allowFullScreenIntent = false
         )
     }
 

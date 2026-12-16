@@ -2,6 +2,7 @@ package com.example.core.ai.agent
 
 import com.example.core.ai.AiToolCall
 import com.example.core.ai.PendingConfirmationAction
+import com.example.core.ai.PendingReminderDraftSpec
 import com.example.core.data.db.TaskPriority
 
 enum class AgentExecutionState(val labelFa: String) {
@@ -89,7 +90,8 @@ data class ExecutionVerificationResult(
     val createdNoteIds: List<Long> = emptyList(),
     val verificationErrorFa: String? = null,
     val summaryFa: String = "",
-    val executionStatus: AgentExecutionState = AgentExecutionState.SUCCEEDED
+    val executionStatus: AgentExecutionState = AgentExecutionState.SUCCEEDED,
+    val pendingMissingTimeReminders: List<PendingReminderDraftSpec> = emptyList()
 )
 
 data class AgentTurnOutcome(

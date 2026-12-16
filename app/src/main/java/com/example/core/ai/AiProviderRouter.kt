@@ -46,9 +46,10 @@ fun toFriendlyAiErrorFa(raw: String?, isAudioInput: Boolean = false): String {
  */
 class AiProviderRouter(
     private val context: Context,
-    private val repo: ZehnYarRepository
+    private val repo: ZehnYarRepository,
+    private val firebaseProviderOverride: FirebaseAiProvider? = null
 ) {
-    private val firebaseProvider by lazy { FirebaseAiProvider() }
+    private val firebaseProvider by lazy { firebaseProviderOverride ?: FirebaseAiProvider() }
     private val offlineProvider by lazy { OfflinePersianNlpEngine() }
 
     suspend fun synthesizePersianSpeechWav(text: String): ByteArray {
@@ -113,6 +114,26 @@ class AiProviderRouter(
         var lastModelId: String? = null
 
         for ((providerId, modelId) in audioProviders) {
+            if (!VoiceAudioCompatibilityRegistry.isMimeSupportedForProvider(providerId, mimeType)) {
+                val cat = AiErrorCategory.UNSUPPORTED_MIME_TYPE
+                val meta = AiDiagnosticMetadata(
+                    requestId = java.util.UUID.randomUUID().toString().take(12),
+                    providerId = providerId,
+                    modelId = modelId,
+                    audioBytes = audioBytes.size,
+                    mimeType = mimeType,
+                    processingStage = "VOICE_MIME_COMPATIBILITY",
+                    errorCategory = cat
+                )
+                AiDiagnosticsRecorder.record(meta)
+                lastCategory = cat
+                lastProviderId = providerId
+                lastModelId = modelId
+                failedNotes.add(
+                    "فرمت صوتی «$mimeType» برای ${providerId.displayNameFa} پشتیبانی نمی‌شود؛ فایل ضبط‌شده باید با فرمت سازگار (مثل audio/mp4 یا audio/wav) باشد."
+                )
+                continue
+            }
             val turnRequest = AiTurnRequest(
                 userMessage = "",
                 systemInstruction = sysInstr,
@@ -187,7 +208,7 @@ class AiProviderRouter(
                         )
                     )
                     failedNotes.add(outcome.message)
-                    if (!prefs.autoFailoverEnabled || !AiErrorClassifier.isRetryableCategory(outcome.errorCategory)) {
+                    if (!prefs.autoFailoverEnabled || !AiErrorClassifier.isModelFailoverEligibleCategory(outcome.errorCategory)) {
                         break
                     }
                 }

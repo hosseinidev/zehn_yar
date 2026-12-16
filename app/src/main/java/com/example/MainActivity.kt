@@ -278,11 +278,14 @@ fun ZehnYarAppShell(
                 Lifecycle.Event.ON_START -> ReminderAlarmBus.setAppForeground(true)
                 Lifecycle.Event.ON_RESUME -> {
                     ReminderAlarmBus.setAppForeground(true)
-                    val prevPostGranted = viewModel.uiState.value.reminderCapabilities.postNotificationsGranted
+                    val prevCaps = viewModel.uiState.value.reminderCapabilities
                     viewModel.refreshClockTick()
                     viewModel.refreshDeviceTimeZoneIfNeeded()
                     val nowCaps = viewModel.refreshReminderCapabilities()
-                    if (!prevPostGranted && nowCaps.postNotificationsGranted) {
+                    if ((!prevCaps.postNotificationsGranted && nowCaps.postNotificationsGranted) ||
+                        (!prevCaps.exactAlarmsAllowed && nowCaps.exactAlarmsAllowed) ||
+                        (!prevCaps.fullScreenIntentAllowed && nowCaps.fullScreenIntentAllowed)
+                    ) {
                         viewModel.reconcileMissedRemindersCatchUp()
                     }
                 }
@@ -476,7 +479,9 @@ fun ZehnYarAppShell(
                 onTestAiProviderConnection = { pid, draftPrefs ->
                     viewModel.testAiProviderConnection(pid, draftPrefs)
                 },
-                onRestoreLastWorkingAiConfig = { viewModel.restoreLastWorkingAiConfig() }
+                onRestoreLastWorkingAiConfig = { viewModel.restoreLastWorkingAiConfig() },
+                onOpenFullScreenIntentSettings = { viewModel.openFullScreenIntentSettings() },
+                onOpenNotificationPolicySettings = { viewModel.openNotificationPolicySettings() }
             )
             return
         }
@@ -780,7 +785,8 @@ fun ZehnYarAppShell(
                             onLogFocusMinutes = { title, mins -> viewModel.logQuickFocusSession(title, mins) },
                             onRequestNotificationPermission = { ensureNotificationPermissionIfNeeded() },
                             onOpenExactAlarmSettings = { viewModel.openExactAlarmSettings() },
-                            onOpenBatteryOptimizationSettings = { viewModel.openBatteryOptimizationSettings() }
+                            onOpenBatteryOptimizationSettings = { viewModel.openBatteryOptimizationSettings() },
+                            onOpenFullScreenIntentSettings = { viewModel.openFullScreenIntentSettings() }
                         )
 
                         AppTab.ASSISTANT -> AssistantScreen(

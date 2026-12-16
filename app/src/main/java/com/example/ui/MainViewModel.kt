@@ -142,7 +142,8 @@ data class MainUiState(
 class MainViewModel(
     appContext: Context,
     private val userId: String,
-    enableCloudSync: Boolean = true
+    enableCloudSync: Boolean = true,
+    firebaseProviderOverride: com.example.core.ai.FirebaseAiProvider? = null
 ) : ViewModel() {
 
     private val context = appContext.applicationContext
@@ -166,7 +167,7 @@ class MainViewModel(
     )
     private val plannerEngine = AdaptivePlannerEngine()
     private val toolExecutor = AssistantToolExecutor(repo, reminderScheduler, plannerEngine)
-    private val aiRouter = AiProviderRouter(context, repo)
+    private val aiRouter = AiProviderRouter(context, repo, firebaseProviderOverride)
     private val agentCoordinator = AgentCoordinator(
         repo = repo,
         aiRouter = aiRouter,
@@ -174,7 +175,7 @@ class MainViewModel(
         reminderScheduler = reminderScheduler,
         plannerEngine = plannerEngine
     )
-    val voiceManager = PersianVoiceManager(context, aiRouter)
+    val voiceManager = PersianVoiceManager(context, aiRouter, prefsRepo)
 
     private val isAiThinking = MutableStateFlow(false)
     private val aiError = MutableStateFlow<String?>(null)
@@ -205,9 +206,32 @@ class MainViewModel(
             if (userId.isNotBlank()) {
                 hasGuestDataFlow.value = repo.hasGuestDataToImport()
             }
+            voiceManager.restorePendingSessionFromStore()?.let { restoredMeta ->
+                val session = voiceManager.getPendingVoiceSession()
+                if (session != null) {
+                    val cat = runCatching { AiErrorCategory.valueOf(restoredMeta.errorCategoryName) }
+                        .getOrDefault(AiErrorCategory.OTHER)
+                    pendingVoiceRecoveryFlow.value = PendingVoiceRecoveryUiState(
+                        transcriptDraft = restoredMeta.transcriptDraft,
+                        errorMessageFa = restoredMeta.errorMessageFa.ifBlank {
+                            "جلسه صوتی ذخیره‌شده بازیابی شد؛ می‌توانی دوباره ارسال کنی یا لغو کنی."
+                        },
+                        errorCategory = cat,
+                        audioBytes = session.audioBytes,
+                        mimeType = session.mimeType,
+                        sessionId = session.sessionId
+                    )
+                }
+            }
             refreshDeviceTimeZoneIfNeeded()
             refreshReminderCapabilities()
             reminderScheduler.schedulePeriodicReconciliation()
+            val nowInit = System.currentTimeMillis()
+            val recentActiveIds = repo.getRecentActiveUnfiredReminders(
+                sinceUtc = nowInit - 15 * 60_000L,
+                untilUtc = nowInit
+            ).map { it.id }
+            ReminderAlarmBus.restoreFromRecentActiveIds(recentActiveIds)
             ReminderReconciler.reconcileAll(
                 context = context,
                 deliverMissedNotifications = true,
@@ -351,6 +375,8 @@ class MainViewModel(
     fun openBatteryOptimizationSettings() = reminderScheduler.openBatteryOptimizationSettings()
     fun openNotificationSettings() = reminderScheduler.openNotificationSettings()
     fun openChannelSettings(channelId: String) = reminderScheduler.openChannelSettings(channelId)
+    fun openFullScreenIntentSettings() = reminderScheduler.openFullScreenIntentSettings()
+    fun openNotificationPolicySettings() = reminderScheduler.openNotificationPolicySettings()
 
     fun sendTestReminderNotification() {
         viewModelScope.launch {
@@ -418,7 +444,7 @@ class MainViewModel(
             prefsRepo.syncStoredTimeZoneIfAuto(deviceTz)
             val updated = repo.reanchorSchedulesForTimeZoneChange(deviceTz, effectivePrevTz)
             if (updated.isNotEmpty()) {
-                reminderScheduler.rescheduleAllPending(updated, prefs.reminderAlertMode)
+                reminderScheduler.rescheduleAllPending(updated, prefs.reminderAlertMode, allowMissedCatchUp = true)
             }
         }
     }
@@ -616,7 +642,7 @@ class MainViewModel(
         voiceManager.dismissTtsError()
     }
 
-    internal fun cancelActiveAiAndVoice(): Job? {
+    internal fun cancelActiveAiAndVoice(clearPendingVoice: Boolean = true): Job? {
         aiTurnEpoch.incrementAndGet()
         val prev = activeAiJob
         prev?.cancel()
@@ -627,7 +653,10 @@ class MainViewModel(
         proposedPlanFlow.value = null
         clarificationFlow.value = null
         pendingConfirm.value = null
-        pendingVoiceRecoveryFlow.value = null
+        if (clearPendingVoice) {
+            pendingVoiceRecoveryFlow.value = null
+            voiceManager.clearPendingVoiceSession()
+        }
         agentStateFlow.value = AgentExecutionState.RECEIVED
         voiceManager.cancelVoiceInput()
         voiceManager.stopSpeaking()
@@ -692,10 +721,41 @@ class MainViewModel(
                 applyAgentOutcome(outcome, prefs, turnEpoch)
             } catch (vte: VoiceTurnException) {
                 if (turnEpoch == aiTurnEpoch.get()) {
-                    agentStateFlow.value = AgentExecutionState.FAILED
                     val draftText = vte.recoveredTranscriptFa?.trim().orEmpty()
+                    val hasRecoverableTranscript = draftText.isNotBlank() && draftText != "(صدایی شنیده نشد)"
+                    if (hasRecoverableTranscript) {
+                        // Automatic single low-budget text retry using extracted transcript before surfacing manual recovery
+                        val textRetryOutcome = runCatching {
+                            val prefs = prefsRepo.getSnapshot()
+                            agentCoordinator.handleTextTurn(draftText, prefs) to prefs
+                        }.getOrNull()
+                        if (textRetryOutcome != null && turnEpoch == aiTurnEpoch.get()) {
+                            val (outcome, prefs) = textRetryOutcome
+                            voiceManager.acknowledgeVoiceSessionProcessed(sessionId)
+                            repo.addChatMessage(ChatMessageEntity(role = "USER", text = draftText))
+                            applyAgentOutcome(
+                                outcome.copy(
+                                    failoverReasonFa = outcome.failoverReasonFa
+                                        ?: "پردازش صوت متوقف شد و با متن استخراج‌شده تکمیل گردید."
+                                ),
+                                prefs,
+                                turnEpoch
+                            )
+                            return@launch
+                        }
+                    }
+
+                    agentStateFlow.value = AgentExecutionState.FAILED
                     val msg = vte.message?.takeIf { it.isNotBlank() } ?: toFriendlyAiErrorFa(null)
                     aiError.value = msg
+                    if (voiceManager.getPendingVoiceSession() != null) {
+                        prefsRepo.updatePendingVoiceSessionFailure(
+                            sessionId = sessionId,
+                            transcriptDraft = draftText,
+                            errorMessageFa = msg,
+                            errorCategoryName = vte.errorCategory.name
+                        )
+                    }
                     pendingVoiceRecoveryFlow.value = PendingVoiceRecoveryUiState(
                         transcriptDraft = draftText,
                         errorMessageFa = msg,
@@ -710,6 +770,14 @@ class MainViewModel(
                     agentStateFlow.value = AgentExecutionState.FAILED
                     val msg = "مهلت پردازش صوت تمام شد؛ می‌توانی صدا را دوباره بفرستی یا متن را بنویسی."
                     aiError.value = msg
+                    if (voiceManager.getPendingVoiceSession() != null) {
+                        prefsRepo.updatePendingVoiceSessionFailure(
+                            sessionId = sessionId,
+                            transcriptDraft = "",
+                            errorMessageFa = msg,
+                            errorCategoryName = AiErrorCategory.REQUEST_TIMEOUT.name
+                        )
+                    }
                     pendingVoiceRecoveryFlow.value = PendingVoiceRecoveryUiState(
                         transcriptDraft = "",
                         errorMessageFa = msg,
@@ -726,6 +794,14 @@ class MainViewModel(
                     agentStateFlow.value = AgentExecutionState.FAILED
                     val msg = toFriendlyAiErrorFa(e.localizedMessage)
                     aiError.value = msg
+                    if (voiceManager.getPendingVoiceSession() != null) {
+                        prefsRepo.updatePendingVoiceSessionFailure(
+                            sessionId = sessionId,
+                            transcriptDraft = "",
+                            errorMessageFa = msg,
+                            errorCategoryName = AiErrorCategory.OTHER.name
+                        )
+                    }
                     pendingVoiceRecoveryFlow.value = PendingVoiceRecoveryUiState(
                         transcriptDraft = "",
                         errorMessageFa = msg,
@@ -1714,7 +1790,11 @@ class MainViewModel(
             lastSyncedZoneId = resolvedTz
             val reanchored = repo.reanchorSchedulesForTimeZoneChange(resolvedTz, previousTz)
             if (reanchored.isNotEmpty()) {
-                reminderScheduler.rescheduleAllPending(reanchored, prefsRepo.getSnapshot().reminderAlertMode)
+                reminderScheduler.rescheduleAllPending(
+                    reminders = reanchored,
+                    defaultAlertMode = prefsRepo.getSnapshot().reminderAlertMode,
+                    allowMissedCatchUp = true
+                )
             }
             refreshReminderHealthReport()
             statusBanner.value = "تنظیمات زمان‌بندی و منطقه زمانی ذخیره شد."
@@ -1796,8 +1876,9 @@ class MainViewModel(
     }
 
     suspend fun teardownSessionForSignOut() {
-        val prevJob = cancelActiveAiAndVoice()
+        val prevJob = cancelActiveAiAndVoice(clearPendingVoice = true)
         prevJob?.cancelAndJoin()
+        voiceManager.clearPendingVoiceSession()
         CloudSyncWorker.cancelForOwner(context, userId)
         repo.close()
         prefsRepo.clearInMemorySecrets()
@@ -1810,11 +1891,11 @@ class MainViewModel(
 
     override fun onCleared() {
         super.onCleared()
-        cancelActiveAiAndVoice()
+        cancelActiveAiAndVoice(clearPendingVoice = false)
         CloudSyncWorker.cancelForOwner(context, userId)
         repo.close()
         prefsRepo.clearInMemorySecrets()
-        voiceManager.release()
+        voiceManager.release(preservePendingSession = true)
     }
 
     companion object {

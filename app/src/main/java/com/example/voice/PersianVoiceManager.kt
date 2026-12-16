@@ -21,6 +21,8 @@ import com.example.core.ai.AiErrorCategory
 import com.example.core.ai.AiProviderRouter
 import com.example.core.ai.toFriendlyAiErrorFa
 import com.example.core.data.prefs.AiProviderId
+import com.example.core.data.prefs.PendingVoiceSessionMetadata
+import com.example.core.data.prefs.UserPreferencesRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -100,7 +102,8 @@ private data class PendingNativeTts(
  */
 class PersianVoiceManager(
     private val context: Context,
-    private val aiRouter: AiProviderRouter
+    private val aiRouter: AiProviderRouter,
+    private val prefsRepo: UserPreferencesRepository? = null
 ) {
     private val appContext = context.applicationContext
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -118,6 +121,10 @@ class PersianVoiceManager(
     private var recordingMeterJob: Job? = null
     private var recordingStartMs: Long = 0L
     private var pendingVoiceSession: PendingVoiceSession? = null
+
+    private fun voiceSessionsDir(): File = File(appContext.cacheDir, "voice_sessions").apply {
+        if (!exists()) mkdirs()
+    }
 
     private var speechRecognizer: SpeechRecognizer? = null
 
@@ -174,10 +181,38 @@ class PersianVoiceManager(
         return current
     }
 
+    suspend fun restorePendingSessionFromStore(): PendingVoiceSessionMetadata? {
+        val repo = prefsRepo ?: return null
+        val meta = repo.getPendingVoiceSession() ?: return null
+        val file = File(meta.filePath)
+        if (!file.exists() || file.length() == 0L) {
+            repo.clearPendingVoiceSession()
+            return null
+        }
+        val bytes = withContext(Dispatchers.IO) { runCatching { file.readBytes() }.getOrNull() }
+        if (bytes == null || bytes.isEmpty()) {
+            runCatching { file.delete() }
+            repo.clearPendingVoiceSession()
+            return null
+        }
+        pendingVoiceSession = PendingVoiceSession(
+            sessionId = meta.sessionId,
+            filePath = meta.filePath,
+            audioBytes = bytes,
+            mimeType = meta.mimeType,
+            durationMs = meta.durationMs,
+            operationKey = meta.operationKey,
+            createdAtUtc = meta.createdAtUtc
+        )
+        return meta
+    }
+
     fun acknowledgeVoiceSessionProcessed(sessionId: Long) {
-        val current = pendingVoiceSession ?: return
-        if (sessionId == 0L || current.sessionId == sessionId) {
+        val current = pendingVoiceSession
+        if (current != null && (sessionId == 0L || current.sessionId == sessionId)) {
             clearPendingVoiceSession()
+        } else if (current == null && prefsRepo != null) {
+            scope.launch(Dispatchers.IO) { prefsRepo.clearPendingVoiceSession() }
         }
     }
 
@@ -187,18 +222,23 @@ class PersianVoiceManager(
         if (prev != null) {
             runCatching { File(prev.filePath).delete() }
         }
+        if (prefsRepo != null) {
+            scope.launch(Dispatchers.IO) { prefsRepo.clearPendingVoiceSession() }
+        }
     }
 
     private fun cleanupExpiredVoiceTempFiles() {
         val now = System.currentTimeMillis()
         val keepPath = pendingVoiceSession?.filePath
         runCatching {
-            appContext.cacheDir.listFiles { _, name -> name.startsWith("zehnyar_voice_") && name.endsWith(".m4a") }
-                ?.forEach { f ->
-                    if (f.absolutePath != keepPath && now - f.lastModified() > VOICE_SESSION_TTL_MS) {
-                        runCatching { f.delete() }
+            listOf(appContext.cacheDir, voiceSessionsDir()).forEach { dir ->
+                dir.listFiles { _, name -> name.startsWith("zehnyar_voice_") && name.endsWith(".m4a") }
+                    ?.forEach { f ->
+                        if (f.absolutePath != keepPath && now - f.lastModified() > VOICE_SESSION_TTL_MS) {
+                            runCatching { f.delete() }
+                        }
                     }
-                }
+            }
         }
     }
 
@@ -270,7 +310,8 @@ class PersianVoiceManager(
         stopVoskInternal()
         cleanupExpiredVoiceTempFiles()
 
-        val outFile = File(appContext.cacheDir, "zehnyar_voice_${System.currentTimeMillis()}.m4a")
+        val nowTs = System.currentTimeMillis()
+        val outFile = File(voiceSessionsDir(), "zehnyar_voice_${nowTs}.m4a")
         currentRecordingFile = outFile
 
         try {
@@ -415,17 +456,34 @@ class PersianVoiceManager(
                 return@launch
             }
 
-            // Retain PendingVoiceSession until downstream processing explicitly succeeds or user cancels/re-records (`P4-VOICE-02`)
+            // Retain PendingVoiceSession (in private cache + DataStore) until downstream succeeds or user cancels/expires (`P4-VOICE-02`)
             clearPendingVoiceSession()
             val opKey = "voice_${UUID.randomUUID()}"
-            pendingVoiceSession = PendingVoiceSession(
+            val createdAt = System.currentTimeMillis()
+            val newSession = PendingVoiceSession(
                 sessionId = sessionId,
                 filePath = file.absolutePath,
                 audioBytes = bytes,
                 mimeType = "audio/mp4",
                 durationMs = durationMs,
-                operationKey = opKey
+                operationKey = opKey,
+                createdAtUtc = createdAt
             )
+            pendingVoiceSession = newSession
+            if (prefsRepo != null) {
+                scope.launch(Dispatchers.IO) {
+                    prefsRepo.savePendingVoiceSession(
+                        PendingVoiceSessionMetadata(
+                            sessionId = newSession.sessionId,
+                            filePath = newSession.filePath,
+                            mimeType = newSession.mimeType,
+                            durationMs = newSession.durationMs,
+                            operationKey = newSession.operationKey,
+                            createdAtUtc = newSession.createdAtUtc
+                        )
+                    )
+                }
+            }
             AiDiagnosticsRecorder.record(
                 AiDiagnosticMetadata(
                     providerId = AiProviderId.FIREBASE_GEMINI,
@@ -932,9 +990,11 @@ class PersianVoiceManager(
         ttsEngine.speak(text, TextToSpeech.QUEUE_FLUSH, null, targetUtteranceId)
     }
 
-    fun release() {
+    fun release(preservePendingSession: Boolean = true) {
         cancelVoiceInput()
-        clearPendingVoiceSession()
+        if (!preservePendingSession) {
+            clearPendingVoiceSession()
+        }
         stopSpeaking()
         stopVoskInternal()
         runCatching { voskModel?.close() }

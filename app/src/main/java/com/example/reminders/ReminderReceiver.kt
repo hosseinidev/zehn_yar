@@ -245,7 +245,8 @@ class ReminderReceiver : BroadcastReceiver() {
                                 context = appContext,
                                 reminder = reminder,
                                 linkedTask = linkedTask,
-                                prefs = prefs
+                                prefs = prefs,
+                                allowFullScreenIntent = !reminder.isTestReminder
                             )
                             val delivered = notifOutcome.delivered
 

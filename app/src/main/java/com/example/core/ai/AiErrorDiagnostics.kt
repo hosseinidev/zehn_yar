@@ -225,8 +225,10 @@ object AiErrorClassifier {
             "unsupported modality" in lower || "does not support audio" in lower || "audio is not supported" in lower ->
                 AiErrorCategory.UNSUPPORTED_MODALITY
             "mime" in lower && ("unsupported" in lower || "invalid" in lower) -> AiErrorCategory.UNSUPPORTED_MIME_TYPE
+            ("model" in lower || "404" in lower) && ("not found" in lower || "does not exist" in lower || "not available" in lower) ->
+                AiErrorCategory.INVALID_MODEL
             "model not found" in lower || "unknown model" in lower || "invalid model" in lower ||
-                "is not found for api version" in lower -> AiErrorCategory.INVALID_MODEL
+                "is not found for api version" in lower || "publisher model" in lower -> AiErrorCategory.INVALID_MODEL
             "api key" in lower || "unauthorized" in lower || "401" in lower || "403" in lower || "permission_denied" in lower ->
                 AiErrorCategory.AUTH_FAILURE
             "429" in lower || "quota" in lower || "rate limit" in lower || "resource_exhausted" in lower ->
@@ -269,6 +271,15 @@ object AiErrorClassifier {
         AiErrorCategory.RECORDING_FAILURE,
         AiErrorCategory.CANCELLED -> false
     }
+
+    /**
+     * Categories that justify switching to an alternate candidate model (e.g. 4 <-> 3.5)
+     * when auto-failover is enabled, without ever bypassing auth/app-check/safety/cancellation.
+     */
+    fun isModelFailoverEligibleCategory(category: AiErrorCategory): Boolean =
+        isRetryableCategory(category) ||
+            category == AiErrorCategory.INVALID_MODEL ||
+            category == AiErrorCategory.UNSUPPORTED_MODALITY
 
     fun friendlyMessageFa(
         category: AiErrorCategory,

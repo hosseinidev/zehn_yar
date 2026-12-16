@@ -81,23 +81,29 @@ class Phase13NotificationSystemTest {
         }
     }
 
+    @org.junit.After
+    fun tearDown() {
+        com.example.reminders.ReminderNotificationPresenter.fullScreenIntentPermissionOverrideForTest = null
+    }
+
     @Test
-    fun `manifest does NOT request prohibited USE_FULL_SCREEN_INTENT permission`() {
+    fun `manifest declares USE_FULL_SCREEN_INTENT for controlled reminder alarms`() {
         val pkgInfo = context.packageManager.getPackageInfo(
             context.packageName,
             PackageManager.GET_PERMISSIONS
         )
         val requested = pkgInfo.requestedPermissions?.toList().orEmpty()
-        assertFalse(
-            "USE_FULL_SCREEN_INTENT must not be declared",
+        assertTrue(
+            "USE_FULL_SCREEN_INTENT must be declared for Option A lockscreen reminder alarms",
             "android.permission.USE_FULL_SCREEN_INTENT" in requested
         )
     }
 
     @Test
-    fun `reminder delivers rich public lockscreen notification on screen-off without fullScreenIntent`() = runBlocking {
+    fun `reminder attaches ReminderAlarmActivity fullScreenIntent when permitted and delivers rich public notification`() = runBlocking {
         val powerManager = context.getSystemService(Context.POWER_SERVICE) as PowerManager
         Shadows.shadowOf(powerManager).setIsInteractive(false)
+        com.example.reminders.ReminderNotificationPresenter.fullScreenIntentPermissionOverrideForTest = true
 
         val now = System.currentTimeMillis()
         val taskId = repo.createTask(
@@ -134,7 +140,13 @@ class Phase13NotificationSystemTest {
 
         val posted = shadowNm.getNotification(remId.toInt())
         assertNotNull("Expected lockscreen notification to be posted while screen is off", posted)
-        assertNull("fullScreenIntent must remain null (zero USE_FULL_SCREEN_INTENT)", posted!!.fullScreenIntent)
+        assertNotNull("fullScreenIntent must be set for ReminderReceiver alarm when permitted", posted!!.fullScreenIntent)
+        val fsiTargetIntent = Shadows.shadowOf(posted.fullScreenIntent).savedIntent
+        assertEquals(
+            com.example.reminders.ReminderAlarmActivity::class.java.name,
+            fsiTargetIntent.component?.className
+        )
+        assertEquals(remId, fsiTargetIntent.getLongExtra(ReminderConstants.EXTRA_REMINDER_ID, -1L))
         assertEquals(Notification.VISIBILITY_PUBLIC, posted.visibility)
 
         val extras = posted.extras
@@ -162,6 +174,51 @@ class Phase13NotificationSystemTest {
         val rescheduleIntent = Shadows.shadowOf(rescheduleAction.actionIntent).savedIntent
         assertTrue(rescheduleIntent.getBooleanExtra(ReminderConstants.EXTRA_RESCHEDULE_MODE, false))
         assertEquals(remId, rescheduleIntent.getLongExtra(ReminderConstants.EXTRA_OPEN_REMINDER_ID, -1L))
+    }
+
+    @Test
+    fun `denied fullScreenIntent falls back to high importance notification with settings action and test notifications never use FSI`() = runBlocking {
+        com.example.reminders.ReminderNotificationPresenter.fullScreenIntentPermissionOverrideForTest = false
+        val now = System.currentTimeMillis()
+        val remId = repo.createReminder(
+            ReminderEntity(
+                title = "یادآوری بدون FSI",
+                message = "نیاز به مجوز تمام‌صفحه",
+                triggerAtUtc = now + 60_000L,
+                priority = TaskPriority.HIGH.name,
+                alertMode = ReminderAlertMode.SOUND_AND_VIBRATE.name,
+                scheduledTimeZoneId = "Asia/Tehran",
+                isActive = true
+            )
+        )
+
+        ReminderReceiver().onReceive(
+            context,
+            Intent(context, ReminderReceiver::class.java).apply {
+                action = ReminderConstants.ACTION_TRIGGER
+                putExtra(ReminderConstants.EXTRA_REMINDER_ID, remId)
+            }
+        )
+        val shadowNm = Shadows.shadowOf(notificationManager)
+        waitUntil { shadowNm.getNotification(remId.toInt()) != null }
+
+        val postedDenied = shadowNm.getNotification(remId.toInt())!!
+        assertNull("fullScreenIntent must be null when canUseFullScreenIntent() == false", postedDenied.fullScreenIntent)
+        val actionTitles = postedDenied.actions.orEmpty().map { it.title.toString() }
+        assertTrue("اجازه نمایش تمام‌صفحه action should be shown when FSI denied", "اجازه نمایش تمام‌صفحه" in actionTitles)
+        val settingsAction = postedDenied.actions.first { it.title.toString() == "اجازه نمایش تمام‌صفحه" }
+        val settingsIntent = Shadows.shadowOf(settingsAction.actionIntent).savedIntent
+        assertEquals(android.provider.Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, settingsIntent.action)
+
+        // Even when permitted, test/non-alarm notifications must NEVER attach fullScreenIntent
+        com.example.reminders.ReminderNotificationPresenter.fullScreenIntentPermissionOverrideForTest = true
+        com.example.reminders.ReminderNotificationPresenter.showTestNotificationDetailed(
+            context = context,
+            prefs = prefsRepo.getSnapshot()
+        )
+        val testNotif = shadowNm.getNotification(999_991)
+        assertNotNull(testNotif)
+        assertNull("Test notifications must never attach fullScreenIntent", testNotif!!.fullScreenIntent)
     }
 
     @Test

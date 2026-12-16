@@ -17,6 +17,16 @@ import com.example.reminders.ReminderScheduler
 import java.util.Calendar
 import java.util.TimeZone
 
+data class PendingReminderDraftSpec(
+    val title: String,
+    val description: String = "",
+    val dayOffset: Int? = null,
+    val durationMinutes: Int? = null,
+    val recurrenceRule: String = "NONE",
+    val recurrenceInterval: Int = 1,
+    val targetTaskId: Long? = null
+)
+
 data class PendingConfirmationAction(
     val descriptionFa: String,
     val toolCall: AiToolCall,
@@ -28,7 +38,8 @@ data class ToolExecutionReport(
     val dynamicFindingsFa: List<String>,
     val pendingConfirmation: PendingConfirmationAction?,
     val hadReadToolCalls: Boolean = false,
-    val observationsForAiFa: String = ""
+    val observationsForAiFa: String = "",
+    val pendingMissingTimeReminders: List<PendingReminderDraftSpec> = emptyList()
 )
 
 /**
@@ -52,6 +63,7 @@ class AssistantToolExecutor(
         val executed = mutableListOf<String>()
         val findings = mutableListOf<String>()
         val observations = mutableListOf<String>()
+        val pendingMissingTimeReminders = mutableListOf<PendingReminderDraftSpec>()
         var hadReadTools = false
         var pendingConfirm: PendingConfirmationAction? = null
 
@@ -73,9 +85,8 @@ class AssistantToolExecutor(
             it.toolName in setOf("create_task", "create_reminder", "update_task")
         }
         var currentActionIdx = 0
-
-        for (rawCall in toolCalls) {
-            val call = if (rawCall.toolName in setOf("create_task", "create_reminder", "update_task") &&
+        val reconciledCalls = toolCalls.map { rawCall ->
+            if (rawCall.toolName in setOf("create_task", "create_reminder", "update_task") &&
                 userClauses.isNotEmpty()
             ) {
                 val matchedClause = findMatchingClauseForCall(
@@ -93,7 +104,18 @@ class AssistantToolExecutor(
             } else {
                 rawCall
             }
+        }
+        val missingTimeReminderTitleKeys = reconciledCalls
+            .filter { it.toolName == "create_reminder" && it.hour24 == null }
+            .map { c ->
+                val rawTitle = c.title?.trim().orEmpty()
+                val cleaned = cleanReminderTitle(rawTitle).ifBlank { rawTitle }
+                PersianTextNormalizer.normalizeForSearch(cleaned)
+            }
+            .filter { it.isNotBlank() }
+            .toSet()
 
+        for (call in reconciledCalls) {
             when (call.toolName) {
                 "create_task" -> {
                     val title = call.title?.trim().orEmpty()
@@ -121,14 +143,22 @@ class AssistantToolExecutor(
                     val rule = parseRecurrenceRule(call.recurrenceRule)
                     val interval = (call.recurrenceInterval ?: 1).coerceAtLeast(1)
 
-                    val (scheduledUtc, reminderTriggerUtc) = temporalResolver.computeUnifiedScheduleAndReminderUtc(
-                        dayOffset = call.dayOffset,
-                        hour24 = call.hour24,
-                        minute = call.minute,
-                        leadMinutes = prefs.reminderLeadMinutes,
-                        nowUtc = nowUtc,
-                        tzId = prefs.timeZoneId
-                    )
+                    // If paired with an untimed create_reminder in the same turn, NEVER invent a fake 09:00 slot
+                    val pairedWithUntimedReminder = call.hour24 == null &&
+                        (normalizedKey in missingTimeReminderTitleKeys || missingTimeReminderTitleKeys.size == 1 && reconciledCalls.count { it.toolName == "create_task" } == 1)
+
+                    val (scheduledUtc, reminderTriggerUtc) = if (pairedWithUntimedReminder) {
+                        null to null
+                    } else {
+                        temporalResolver.computeUnifiedScheduleAndReminderUtc(
+                            dayOffset = call.dayOffset,
+                            hour24 = call.hour24,
+                            minute = call.minute,
+                            leadMinutes = prefs.reminderLeadMinutes,
+                            nowUtc = nowUtc,
+                            tzId = prefs.timeZoneId
+                        )
+                    }
                     val safeDuration = call.estimatedMinutes?.takeIf { it in 5..480 }
 
                     val taskId = repo.createTask(
@@ -198,17 +228,19 @@ class AssistantToolExecutor(
                         }
                     }
 
-                    val timeInfo = if (scheduledUtc != null) {
-                        if (call.hour24 != null) {
-                            " (${JalaliCalendar.formatRelativeDateTimeFa(scheduledUtc, nowUtc, prefs.timeZoneId, prefs.usePersianDigits)})"
-                        } else {
-                            " (${JalaliCalendar.fromUtcMillis(scheduledUtc, prefs.timeZoneId).formatFa(prefs.usePersianDigits)} - بدون ساعت زنگ)"
-                        }
-                    } else ""
-                    val stepInfo = if (call.subSteps.isNotEmpty()) {
-                        " + ${JalaliCalendar.toPersianDigits(call.subSteps.size.toString())} زیرمرحله"
-                    } else ""
-                    executed.add("تسک «$title» ثبت شد$timeInfo$stepInfo")
+                    if (!pairedWithUntimedReminder) {
+                        val timeInfo = if (scheduledUtc != null) {
+                            if (call.hour24 != null) {
+                                " (${JalaliCalendar.formatRelativeDateTimeFa(scheduledUtc, nowUtc, prefs.timeZoneId, prefs.usePersianDigits)})"
+                            } else {
+                                " (${JalaliCalendar.fromUtcMillis(scheduledUtc, prefs.timeZoneId).formatFa(prefs.usePersianDigits)} - بدون ساعت زنگ)"
+                            }
+                        } else ""
+                        val stepInfo = if (call.subSteps.isNotEmpty()) {
+                            " + ${JalaliCalendar.toPersianDigits(call.subSteps.size.toString())} زیرمرحله"
+                        } else ""
+                        executed.add("تسک «$title» ثبت شد$timeInfo$stepInfo")
+                    }
                 }
 
                 "create_reminder" -> {
@@ -217,6 +249,74 @@ class AssistantToolExecutor(
                     if (title.length < 2) continue
 
                     val hasExplicitHour = call.hour24 != null
+                    val rule = parseRecurrenceRule(call.recurrenceRule)
+                    val interval = (call.recurrenceInterval ?: 1).coerceAtLeast(1)
+                    val normalizedKey = PersianTextNormalizer.normalizeForSearch(title)
+                    val existingLinkedTaskId = call.targetTaskId
+                        ?: createdTaskIdsByTitle[normalizedKey]
+                        ?: existingActive.firstOrNull { PersianTextNormalizer.normalizeForSearch(it.title) == normalizedKey }?.id
+
+                    // NEVER invent fake alarm hours or create a pre-timed TaskEntity when clock hour is missing
+                    if (!hasExplicitHour) {
+                        val multiItemActionCount = reconciledCalls.count {
+                            it.toolName in setOf("create_task", "create_reminder", "create_note")
+                        }
+                        val isPartOfMultiItemCapture = multiItemActionCount >= 2 &&
+                            existingLinkedTaskId == null &&
+                            executed.isNotEmpty()
+                        if (isPartOfMultiItemCapture) {
+                            val priority = runCatching {
+                                call.priority?.takeIf { it.isNotBlank() }?.let { TaskPriority.valueOf(it) }
+                            }.getOrNull() ?: prefs.defaultTaskPriority
+                            val newTaskId = repo.createTask(
+                                TaskEntity(
+                                    title = title,
+                                    description = call.description.orEmpty(),
+                                    listType = TaskListType.PRIMARY_FOCUS.name,
+                                    priority = priority.name,
+                                    status = TaskStatus.TODO.name,
+                                    scheduledAtUtc = null,
+                                    estimatedMinutes = call.estimatedMinutes?.takeIf { it in 5..480 },
+                                    isFixedEvent = false,
+                                    category = call.category?.ifBlank { "عمومی" } ?: "عمومی",
+                                    recurrenceRule = rule.name,
+                                    recurrenceInterval = interval,
+                                    nextStepHint = call.nextStepHint.orEmpty(),
+                                    scheduledTimeZoneId = "",
+                                    energyRequired = EnergyLevel.MEDIUM.name
+                                )
+                            )
+                            call.subSteps.filter { it.isNotBlank() }.distinct().forEach { step ->
+                                repo.addSubStep(newTaskId, step)
+                            }
+                            createdTitlesThisTurn.add(normalizedKey)
+                            createdTaskIdsByTitle[normalizedKey] = newTaskId
+                            executed.add("تسک «$title» ثبت شد (بدون ساعت زنگ)")
+                            findings.add("برای «$title» ساعت مشخص نشده بود؛ یادآور زنگ‌دار ثبت نشد.")
+                            continue
+                        }
+
+                        val dayPrefix = when (call.dayOffset) {
+                            0 -> "امروز "
+                            1 -> "فردا "
+                            2 -> "پس‌فردا "
+                            else -> ""
+                        }
+                        findings.add("برای یادآور «$title» هنوز ساعت مشخص نشده؛ ${dayPrefix}چه ساعتی زنگ بزند؟")
+                        pendingMissingTimeReminders.add(
+                            PendingReminderDraftSpec(
+                                title = title,
+                                description = call.description.orEmpty(),
+                                dayOffset = call.dayOffset,
+                                durationMinutes = call.estimatedMinutes?.takeIf { it in 5..480 },
+                                recurrenceRule = rule.name,
+                                recurrenceInterval = interval,
+                                targetTaskId = existingLinkedTaskId
+                            )
+                        )
+                        continue
+                    }
+
                     val hasExplicitDay = call.dayOffset != null
                     val (computedTaskUtc, computedTriggerUtc) = temporalResolver.computeUnifiedScheduleAndReminderUtc(
                         dayOffset = call.dayOffset,
@@ -227,48 +327,48 @@ class AssistantToolExecutor(
                         tzId = prefs.timeZoneId
                     )
                     val scheduledTaskUtc = if (hasExplicitHour || hasExplicitDay) computedTaskUtc else null
-                    val rule = parseRecurrenceRule(call.recurrenceRule)
-                    val interval = (call.recurrenceInterval ?: 1).coerceAtLeast(1)
                     val priority = runCatching {
                         call.priority?.takeIf { it.isNotBlank() }?.let { TaskPriority.valueOf(it) }
                     }.getOrNull() ?: TaskPriority.HIGH
 
-                    val normalizedKey = PersianTextNormalizer.normalizeForSearch(title)
-                    val linkedTaskId = call.targetTaskId
-                        ?: createdTaskIdsByTitle[normalizedKey]
-                        ?: existingActive.firstOrNull { PersianTextNormalizer.normalizeForSearch(it.title) == normalizedKey }?.id
-                        ?: run {
-                            val newTaskId = repo.createTask(
-                                TaskEntity(
-                                    title = title,
-                                    description = call.description.orEmpty(),
-                                    listType = TaskListType.PRIMARY_FOCUS.name,
-                                    priority = priority.name,
-                                    status = TaskStatus.TODO.name,
-                                    scheduledAtUtc = scheduledTaskUtc,
-                                    estimatedMinutes = call.estimatedMinutes?.takeIf { it in 5..480 },
-                                    isFixedEvent = hasExplicitHour,
-                                    category = call.category?.ifBlank { "یادآوری" } ?: "یادآوری",
-                                    recurrenceRule = rule.name,
-                                    recurrenceInterval = interval,
-                                    nextStepHint = call.nextStepHint.orEmpty(),
-                                    scheduledTimeZoneId = if (scheduledTaskUtc != null) prefs.timeZoneId else "",
-                                    energyRequired = EnergyLevel.MEDIUM.name
+                    val linkedTaskId = if (existingLinkedTaskId != null) {
+                        repo.getTaskById(existingLinkedTaskId)?.let { existingTask ->
+                            if (existingTask.scheduledAtUtc == null && scheduledTaskUtc != null) {
+                                repo.updateTask(
+                                    existingTask.copy(
+                                        scheduledAtUtc = scheduledTaskUtc,
+                                        scheduledTimeZoneId = prefs.timeZoneId,
+                                        isFixedEvent = true
+                                    )
                                 )
-                            )
-                            call.subSteps.filter { it.isNotBlank() }.distinct().forEach { step ->
-                                repo.addSubStep(newTaskId, step)
                             }
-                            createdTitlesThisTurn.add(normalizedKey)
-                            createdTaskIdsByTitle[normalizedKey] = newTaskId
-                            newTaskId
                         }
-
-                    // Never invent fake alarm hours when the user gave no clock time
-                    if (!hasExplicitHour) {
-                        executed.add("تسک «$title» ثبت شد (زمان زنگ یادآوری هنوز مشخص نشده)")
-                        findings.add("برای یادآور «$title» ساعت دقیقی مشخص نشده؛ لطفاً بگو چه ساعتی زنگ بزند.")
-                        continue
+                        existingLinkedTaskId
+                    } else {
+                        val newTaskId = repo.createTask(
+                            TaskEntity(
+                                title = title,
+                                description = call.description.orEmpty(),
+                                listType = TaskListType.PRIMARY_FOCUS.name,
+                                priority = priority.name,
+                                status = TaskStatus.TODO.name,
+                                scheduledAtUtc = scheduledTaskUtc,
+                                estimatedMinutes = call.estimatedMinutes?.takeIf { it in 5..480 },
+                                isFixedEvent = true,
+                                category = call.category?.ifBlank { "یادآوری" } ?: "یادآوری",
+                                recurrenceRule = rule.name,
+                                recurrenceInterval = interval,
+                                nextStepHint = call.nextStepHint.orEmpty(),
+                                scheduledTimeZoneId = if (scheduledTaskUtc != null) prefs.timeZoneId else "",
+                                energyRequired = EnergyLevel.MEDIUM.name
+                            )
+                        )
+                        call.subSteps.filter { it.isNotBlank() }.distinct().forEach { step ->
+                            repo.addSubStep(newTaskId, step)
+                        }
+                        createdTitlesThisTurn.add(normalizedKey)
+                        createdTaskIdsByTitle[normalizedKey] = newTaskId
+                        newTaskId
                     }
 
                     // Deduplicate redundant same-turn create_task + create_reminder emitted by AI (`P4-REM-03`)
@@ -671,7 +771,8 @@ class AssistantToolExecutor(
             dynamicFindingsFa = findings,
             pendingConfirmation = pendingConfirm,
             hadReadToolCalls = hadReadTools,
-            observationsForAiFa = observations.joinToString("\n")
+            observationsForAiFa = observations.joinToString("\n"),
+            pendingMissingTimeReminders = pendingMissingTimeReminders
         )
     }
 

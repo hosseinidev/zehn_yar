@@ -64,10 +64,12 @@ object ReminderConstants {
 data class ReminderCapabilities(
     val postNotificationsGranted: Boolean,
     val exactAlarmsAllowed: Boolean,
-    val batteryOptimizationIgnored: Boolean
+    val batteryOptimizationIgnored: Boolean,
+    val fullScreenIntentAllowed: Boolean = true,
+    val notificationPolicyAccessGranted: Boolean = true
 ) {
     val isFullyReadyForLockScreen: Boolean
-        get() = postNotificationsGranted && exactAlarmsAllowed
+        get() = postNotificationsGranted && exactAlarmsAllowed && fullScreenIntentAllowed
 }
 
 data class ReminderScheduleOutcome(
@@ -149,11 +151,55 @@ class ReminderScheduler(private val context: Context) {
             true
         }
 
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+        val fsiAllowed = canUseFullScreenIntent()
+        val policyGranted = isNotificationPolicyAccessGranted()
+
         return ReminderCapabilities(
             postNotificationsGranted = postGranted,
             exactAlarmsAllowed = exactAllowed,
-            batteryOptimizationIgnored = batteryIgnored
+            batteryOptimizationIgnored = batteryIgnored,
+            fullScreenIntentAllowed = fsiAllowed,
+            notificationPolicyAccessGranted = policyGranted
         )
+    }
+
+    fun canUseFullScreenIntent(): Boolean {
+        ReminderNotificationPresenter.fullScreenIntentPermissionOverrideForTest?.let { return it }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return true
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return false
+        return nm.canUseFullScreenIntent()
+    }
+
+    fun isNotificationPolicyAccessGranted(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return true
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return false
+        return nm.isNotificationPolicyAccessGranted
+    }
+
+    fun openFullScreenIntentSettings() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            val intent = Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT).apply {
+                data = Uri.parse("package:${context.packageName}")
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK
+            }
+            val launched = runCatching { context.startActivity(intent) }.isSuccess
+            if (!launched) openNotificationSettings()
+        } else {
+            openNotificationSettings()
+        }
+    }
+
+    fun openNotificationPolicySettings() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            val intent = Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK
+            }
+            val launched = runCatching { context.startActivity(intent) }.isSuccess
+            if (!launched) openNotificationSettings()
+        } else {
+            openNotificationSettings()
+        }
     }
 
     fun openExactAlarmSettings() {
@@ -268,7 +314,7 @@ class ReminderScheduler(private val context: Context) {
                     enableLights(true)
                     enableVibration(vibrate)
                     setShowBadge(true)
-                    if (bypassDnd) {
+                    if (bypassDnd && manager.isNotificationPolicyAccessGranted) {
                         setBypassDnd(true)
                     }
                     if (vibrate) {
@@ -357,9 +403,11 @@ class ReminderScheduler(private val context: Context) {
                 val showIntent = PendingIntent.getActivity(
                     context,
                     (reminder.id * 10 + 9).toInt(),
-                    Intent(context, MainActivity::class.java).apply {
-                        flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-                        putExtra(ReminderConstants.EXTRA_OPEN_REMINDER_ID, reminder.id)
+                    Intent(context, ReminderAlarmActivity::class.java).apply {
+                        flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                            Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                            Intent.FLAG_ACTIVITY_SINGLE_TOP
+                        putExtra(ReminderConstants.EXTRA_REMINDER_ID, reminder.id)
                     },
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
                 )

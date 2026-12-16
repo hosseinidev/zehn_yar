@@ -129,6 +129,17 @@ fun AssistantScreen(
     val context = LocalContext.current
     var inputText by remember { mutableStateOf("") }
     val preferOfflineDictation = uiState.prefs.preferOfflineDictation
+    val activeVoiceModelId = when (uiState.prefs.activeProvider) {
+        AiProviderId.FIREBASE_GEMINI -> uiState.prefs.firebaseModelId
+        AiProviderId.GEMINI_DIRECT -> uiState.prefs.geminiDirectModelId
+        AiProviderId.OPENROUTER -> uiState.prefs.openRouterModelId
+        AiProviderId.NVIDIA_NIM -> uiState.prefs.nvidiaModelId
+        AiProviderId.LOCAL_OLLAMA -> uiState.prefs.localOllamaModelId
+        AiProviderId.OFFLINE_NLP -> "persian-offline-parser-v2"
+    }
+    val smartAudioSupported = uiState.prefs.activeProvider != AiProviderId.OFFLINE_NLP &&
+        AiModelCapabilityRegistry.resolve(uiState.prefs.activeProvider, activeVoiceModelId).supportsAudioInput
+    val effectiveOfflineDictation = preferOfflineDictation || !smartAudioSupported
     var micPermissionError by remember { mutableStateOf<String?>(null) }
     val listState = rememberLazyListState()
 
@@ -137,7 +148,7 @@ fun AssistantScreen(
     ) { granted ->
         if (granted) {
             micPermissionError = null
-            onStartVoice(preferOfflineDictation)
+            onStartVoice(effectiveOfflineDictation)
         } else {
             micPermissionError = "برای صحبت کردن با دستیار، مجوز میکروفون لازم است."
         }
@@ -280,7 +291,8 @@ fun AssistantScreen(
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     FilterChip(
-                        selected = !preferOfflineDictation,
+                        selected = smartAudioSupported && !preferOfflineDictation,
+                        enabled = smartAudioSupported,
                         onClick = { onSetOfflineDictation(false) },
                         leadingIcon = {
                             Icon(Icons.Rounded.GraphicEq, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -296,7 +308,7 @@ fun AssistantScreen(
                         modifier = Modifier.testTag("voice_mode_smart_chip")
                     )
                     FilterChip(
-                        selected = preferOfflineDictation,
+                        selected = effectiveOfflineDictation,
                         onClick = { onSetOfflineDictation(true) },
                         leadingIcon = {
                             Icon(Icons.Rounded.OfflineBolt, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -334,7 +346,20 @@ fun AssistantScreen(
                     }
                 }
 
-                AnimatedVisibility(visible = preferOfflineDictation) {
+                if (!smartAudioSupported) {
+                    Text(
+                        text = if (uiState.prefs.activeProvider == AiProviderId.OFFLINE_NLP) {
+                            "در حالت پردازشگر آفلاین تنها دیکته آفلاین فعال است."
+                        } else {
+                            "موتور فعلی از صوت ابری پشتیبانی نمی‌کند؛ دیکته آفلاین استفاده می‌شود."
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag("offline_voice_guard_note")
+                    )
+                }
+
+                AnimatedVisibility(visible = effectiveOfflineDictation) {
                     OfflinePersianModelInlineCard(
                         modelState = uiState.offlineVoiceModelState,
                         onDownload = onDownloadOfflineModel,
@@ -597,7 +622,7 @@ fun AssistantScreen(
                                 Manifest.permission.RECORD_AUDIO
                             ) == PackageManager.PERMISSION_GRANTED
                             if (hasPerm) {
-                                onStartVoice(preferOfflineDictation)
+                                onStartVoice(effectiveOfflineDictation)
                             } else {
                                 micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                             }

@@ -1220,6 +1220,15 @@ class ZehnYarRepository(
     suspend fun countActiveUserReminders(): Int =
         reminderDao.countActiveUserReminders(ownerId)
 
+    suspend fun countFailedActiveReminders(): Int =
+        reminderDao.countFailedActiveReminders(ownerId)
+
+    suspend fun getRecentActiveUnfiredReminders(
+        sinceUtc: Long,
+        untilUtc: Long
+    ): List<ReminderEntity> =
+        reminderDao.getRecentActiveUnfiredReminders(ownerId, sinceUtc, untilUtc)
+
     suspend fun updateReminderSchedulingStatus(
         reminderId: Long,
         state: String,

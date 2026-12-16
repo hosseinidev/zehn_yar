@@ -381,6 +381,12 @@ interface ReminderDao {
     @Query("SELECT COUNT(*) FROM reminders WHERE ownerId = :ownerId AND isActive = 1 AND isFired = 0 AND isTestReminder = 0")
     suspend fun countActiveUserReminders(ownerId: String): Int
 
+    @Query("SELECT COUNT(*) FROM reminders WHERE ownerId = :ownerId AND isActive = 1 AND isFired = 0 AND isTestReminder = 0 AND schedulingState = 'FAILED'")
+    suspend fun countFailedActiveReminders(ownerId: String): Int
+
+    @Query("SELECT * FROM reminders WHERE ownerId = :ownerId AND isActive = 1 AND isFired = 0 AND isTestReminder = 0 AND triggerAtUtc >= :sinceUtc AND triggerAtUtc <= :untilUtc ORDER BY triggerAtUtc ASC")
+    suspend fun getRecentActiveUnfiredReminders(ownerId: String, sinceUtc: Long, untilUtc: Long): List<ReminderEntity>
+
     @Query("UPDATE reminders SET schedulingState = :state, lastScheduledAtUtc = :scheduledAtUtc, lastScheduleError = :error WHERE id = :id AND ownerId = :ownerId")
     suspend fun updateSchedulingStatus(id: Long, ownerId: String, state: String, scheduledAtUtc: Long?, error: String)
 }

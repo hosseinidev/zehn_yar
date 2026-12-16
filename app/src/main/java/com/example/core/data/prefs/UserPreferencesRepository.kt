@@ -63,6 +63,18 @@ data class AiConfigValidationResult(
     val providerStatuses: Map<AiProviderId, ProviderReadiness>
 )
 
+data class PendingVoiceSessionMetadata(
+    val sessionId: Long,
+    val filePath: String,
+    val mimeType: String,
+    val durationMs: Long,
+    val operationKey: String,
+    val createdAtUtc: Long,
+    val transcriptDraft: String = "",
+    val errorMessageFa: String = "",
+    val errorCategoryName: String = "NONE"
+)
+
 data class UserPreferences(
     val language: String = "fa",
     val autoSyncDeviceTimeZone: Boolean = true,
@@ -203,6 +215,16 @@ class UserPreferencesRepository(
         val REM_LAST_NOTIF_AT = longPreferencesKey("rem_last_notif_at")
         val REM_LAST_NOTIF_CH = stringPreferencesKey("rem_last_notif_ch")
         val REM_LAST_SKIP_REASON = stringPreferencesKey("rem_last_skip_reason")
+
+        val PV_SESSION_ID = longPreferencesKey("pv_session_id")
+        val PV_FILE_PATH = stringPreferencesKey("pv_file_path")
+        val PV_MIME_TYPE = stringPreferencesKey("pv_mime_type")
+        val PV_DURATION_MS = longPreferencesKey("pv_duration_ms")
+        val PV_OP_KEY = stringPreferencesKey("pv_op_key")
+        val PV_CREATED_AT = longPreferencesKey("pv_created_at")
+        val PV_DRAFT = stringPreferencesKey("pv_draft")
+        val PV_ERR_MSG = stringPreferencesKey("pv_err_msg")
+        val PV_ERR_CAT = stringPreferencesKey("pv_err_cat")
     }
 
     val preferencesFlow: Flow<UserPreferences> = dataStore.data.map { p ->
@@ -400,6 +422,71 @@ class UserPreferencesRepository(
                 it[Keys.REM_LAST_NOTIF_CH] = channelId
             }
             it[Keys.REM_LAST_SKIP_REASON] = skipReasonFa
+        }
+    }
+
+    suspend fun savePendingVoiceSession(meta: PendingVoiceSessionMetadata) {
+        dataStore.edit {
+            it[Keys.PV_SESSION_ID] = meta.sessionId
+            it[Keys.PV_FILE_PATH] = meta.filePath
+            it[Keys.PV_MIME_TYPE] = meta.mimeType
+            it[Keys.PV_DURATION_MS] = meta.durationMs
+            it[Keys.PV_OP_KEY] = meta.operationKey
+            it[Keys.PV_CREATED_AT] = meta.createdAtUtc
+            it[Keys.PV_DRAFT] = meta.transcriptDraft
+            it[Keys.PV_ERR_MSG] = meta.errorMessageFa
+            it[Keys.PV_ERR_CAT] = meta.errorCategoryName
+        }
+    }
+
+    suspend fun updatePendingVoiceSessionFailure(
+        sessionId: Long,
+        transcriptDraft: String,
+        errorMessageFa: String,
+        errorCategoryName: String
+    ) {
+        dataStore.edit {
+            val savedId = it[Keys.PV_SESSION_ID] ?: return@edit
+            if (sessionId == 0L || savedId == sessionId) {
+                it[Keys.PV_DRAFT] = transcriptDraft
+                it[Keys.PV_ERR_MSG] = errorMessageFa
+                it[Keys.PV_ERR_CAT] = errorCategoryName
+            }
+        }
+    }
+
+    suspend fun getPendingVoiceSession(nowUtc: Long = System.currentTimeMillis()): PendingVoiceSessionMetadata? {
+        val p = dataStore.data.first()
+        val path = p[Keys.PV_FILE_PATH]?.takeIf { it.isNotBlank() } ?: return null
+        val created = p[Keys.PV_CREATED_AT] ?: 0L
+        if (created <= 0L || nowUtc - created > 30 * 60_000L) {
+            clearPendingVoiceSession()
+            return null
+        }
+        return PendingVoiceSessionMetadata(
+            sessionId = p[Keys.PV_SESSION_ID] ?: 0L,
+            filePath = path,
+            mimeType = p[Keys.PV_MIME_TYPE]?.ifBlank { "audio/mp4" } ?: "audio/mp4",
+            durationMs = p[Keys.PV_DURATION_MS] ?: 0L,
+            operationKey = p[Keys.PV_OP_KEY].orEmpty(),
+            createdAtUtc = created,
+            transcriptDraft = p[Keys.PV_DRAFT].orEmpty(),
+            errorMessageFa = p[Keys.PV_ERR_MSG].orEmpty(),
+            errorCategoryName = p[Keys.PV_ERR_CAT] ?: "NONE"
+        )
+    }
+
+    suspend fun clearPendingVoiceSession() {
+        dataStore.edit {
+            it.remove(Keys.PV_SESSION_ID)
+            it.remove(Keys.PV_FILE_PATH)
+            it.remove(Keys.PV_MIME_TYPE)
+            it.remove(Keys.PV_DURATION_MS)
+            it.remove(Keys.PV_OP_KEY)
+            it.remove(Keys.PV_CREATED_AT)
+            it.remove(Keys.PV_DRAFT)
+            it.remove(Keys.PV_ERR_MSG)
+            it.remove(Keys.PV_ERR_CAT)
         }
     }
 

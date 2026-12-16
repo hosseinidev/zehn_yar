@@ -37,6 +37,19 @@ object ReminderAlarmBus {
         }
     }
 
+    fun restoreFromRecentActiveIds(reminderIds: List<Long>) {
+        if (reminderIds.isEmpty()) return
+        _activeQueue.update { existing ->
+            val merged = existing.toMutableList()
+            reminderIds.forEach { id ->
+                if (id > 0L && id !in merged) {
+                    merged.add(id)
+                }
+            }
+            merged
+        }
+    }
+
     fun acknowledgeDismissed(reminderId: Long) {
         _activeQueue.update { queue ->
             queue.filterNot { it == reminderId }

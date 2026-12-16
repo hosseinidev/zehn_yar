@@ -184,3 +184,37 @@ object AiModelCapabilityRegistry {
         )
     }
 }
+
+/**
+ * Explicit compatibility matrix between container MIME types and AI provider audio endpoints.
+ * Rejects unsupported container MIME types cleanly before network upload; never spoofs headers.
+ */
+object VoiceAudioCompatibilityRegistry {
+    private val geminiSupportedMimes = setOf(
+        "audio/mp4",
+        "audio/m4a",
+        "audio/aac",
+        "audio/wav",
+        "audio/x-wav",
+        "audio/wave",
+        "audio/ogg",
+        "audio/webm",
+        "audio/flac",
+        "audio/mpeg",
+        "audio/mp3"
+    )
+
+    fun supportedAudioMimeTypes(providerId: AiProviderId): Set<String> = when (providerId) {
+        AiProviderId.FIREBASE_GEMINI,
+        AiProviderId.GEMINI_DIRECT -> geminiSupportedMimes
+        AiProviderId.OPENROUTER,
+        AiProviderId.NVIDIA_NIM,
+        AiProviderId.LOCAL_OLLAMA,
+        AiProviderId.OFFLINE_NLP -> emptySet()
+    }
+
+    fun isMimeSupportedForProvider(providerId: AiProviderId, mimeType: String): Boolean {
+        val clean = mimeType.trim().lowercase().substringBefore(';').trim()
+        return clean in supportedAudioMimeTypes(providerId)
+    }
+}

@@ -108,6 +108,7 @@ fun TodayScreen(
     onRequestNotificationPermission: () -> Unit = {},
     onOpenExactAlarmSettings: () -> Unit = {},
     onOpenBatteryOptimizationSettings: () -> Unit = {},
+    onOpenFullScreenIntentSettings: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val prefs = uiState.prefs
@@ -368,6 +369,16 @@ fun TodayScreen(
                                         .testTag("fix_battery_optimization_button")
                                 ) {
                                     Text("بهینه‌سازی باتری")
+                                }
+                            }
+                            if (!caps.fullScreenIntentAllowed) {
+                                OutlinedButton(
+                                    onClick = onOpenFullScreenIntentSettings,
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("fix_fullscreen_intent_button")
+                                ) {
+                                    Text("اجازه نمایش تمام‌صفحه")
                                 }
                             }
                         }
