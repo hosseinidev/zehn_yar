@@ -7,10 +7,14 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.core.ai.AiErrorCategory
 import com.example.core.ai.AiModelFetcher
+import com.example.core.ai.AiProviderConnectionTester
 import com.example.core.ai.AiProviderRouter
 import com.example.core.ai.AssistantToolExecutor
 import com.example.core.ai.PendingConfirmationAction
+import com.example.core.ai.ProviderDiagnosticReport
+import com.example.core.ai.VoiceTurnException
 import com.example.core.ai.agent.AgentCoordinator
 import com.example.core.ai.agent.AgentExecutionState
 import com.example.core.ai.agent.AgentTurnOutcome
@@ -34,7 +38,6 @@ import com.example.core.data.db.TaskEntity
 import com.example.core.data.db.TaskListType
 import com.example.core.data.db.TaskPriority
 import com.example.core.data.db.TaskStatus
-import com.example.core.data.db.ReminderLinkType
 import com.example.core.data.prefs.AiProviderId
 import com.example.core.data.prefs.ReminderAlertMode
 import com.example.core.data.prefs.UserPreferences
@@ -42,7 +45,8 @@ import com.example.core.data.prefs.UserPreferencesRepository
 import com.example.core.data.remote.CloudSyncWorker
 import com.example.core.data.remote.FirestoreSyncRepository
 import com.example.core.data.remote.toFriendlyFirestoreMessageFa
-import com.example.core.data.repo.ReminderDraftSpec
+import com.example.core.data.repo.ReminderHealthReport
+import com.example.core.data.repo.UnifiedReminderService
 import com.example.core.data.repo.ZehnYarRepository
 import com.example.core.time.JalaliCalendar
 import com.example.planner.AdaptivePlannerEngine
@@ -65,6 +69,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -82,6 +87,15 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicLong
+
+data class PendingVoiceRecoveryUiState(
+    val transcriptDraft: String = "",
+    val errorMessageFa: String = "",
+    val errorCategory: AiErrorCategory = AiErrorCategory.OTHER,
+    val audioBytes: ByteArray? = null,
+    val mimeType: String = "audio/mp4",
+    val sessionId: Long = 0L
+)
 
 data class MainUiState(
     val userId: String = "",
@@ -116,7 +130,12 @@ data class MainUiState(
     val activeClarification: ClarifyingPromptState? = null,
     val hasGuestDataToImport: Boolean = false,
     val currentTimeUtc: Long = System.currentTimeMillis(),
-    val totalFocusMinutes: Int = 0
+    val totalFocusMinutes: Int = 0,
+    val pendingVoiceRecovery: PendingVoiceRecoveryUiState? = null,
+    val isTestingAiConnection: Boolean = false,
+    val lastAiDiagnosticReport: ProviderDiagnosticReport? = null,
+    val lastModelRoutingInfoFa: String? = null,
+    val reminderHealthReport: ReminderHealthReport = ReminderHealthReport()
 )
 
 @OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
@@ -139,6 +158,12 @@ class MainViewModel(
         appContext = context
     )
     private val reminderScheduler = ReminderScheduler(context)
+    private val unifiedReminderService = UnifiedReminderService(
+        context = context,
+        repo = repo,
+        prefsRepo = prefsRepo,
+        scheduler = reminderScheduler
+    )
     private val plannerEngine = AdaptivePlannerEngine()
     private val toolExecutor = AssistantToolExecutor(repo, reminderScheduler, plannerEngine)
     private val aiRouter = AiProviderRouter(context, repo)
@@ -164,6 +189,11 @@ class MainViewModel(
     private val clarificationFlow = MutableStateFlow<ClarifyingPromptState?>(null)
     private val hasGuestDataFlow = MutableStateFlow(false)
     private val clockTickFlow = MutableStateFlow(System.currentTimeMillis())
+    private val pendingVoiceRecoveryFlow = MutableStateFlow<PendingVoiceRecoveryUiState?>(null)
+    private val isTestingAiConnectionFlow = MutableStateFlow(false)
+    private val lastAiDiagnosticReportFlow = MutableStateFlow<ProviderDiagnosticReport?>(null)
+    private val lastModelRoutingInfoFlow = MutableStateFlow<String?>(null)
+    private val reminderHealthReportFlow = MutableStateFlow(ReminderHealthReport())
     private var lastSyncedZoneId: String? = null
     private var activeAiJob: Job? = null
     private val aiTurnEpoch = AtomicLong(0L)
@@ -184,6 +214,7 @@ class MainViewModel(
                 targetOwnerId = userId,
                 enableCloudSync = firestoreSync != null
             )
+            refreshReminderHealthReport()
             if (firestoreSync != null && userId.isNotBlank()) {
                 repo.flushPendingCloudSync()
             }
@@ -293,7 +324,15 @@ class MainViewModel(
     fun refreshReminderCapabilities(): ReminderCapabilities {
         val caps = reminderScheduler.checkCapabilities()
         reminderCapabilitiesFlow.value = caps
+        refreshReminderHealthReport()
         return caps
+    }
+
+    fun refreshReminderHealthReport() {
+        viewModelScope.launch {
+            runCatching { unifiedReminderService.inspectHealthReport() }
+                .onSuccess { reminderHealthReportFlow.value = it }
+        }
     }
 
     fun reconcileMissedRemindersCatchUp() {
@@ -304,21 +343,57 @@ class MainViewModel(
                 targetOwnerId = userId,
                 enableCloudSync = firestoreSync != null
             )
+            refreshReminderHealthReport()
         }
     }
 
     fun openExactAlarmSettings() = reminderScheduler.openExactAlarmSettings()
     fun openBatteryOptimizationSettings() = reminderScheduler.openBatteryOptimizationSettings()
     fun openNotificationSettings() = reminderScheduler.openNotificationSettings()
+    fun openChannelSettings(channelId: String) = reminderScheduler.openChannelSettings(channelId)
 
     fun sendTestReminderNotification() {
         viewModelScope.launch {
             val prefs = prefsRepo.getSnapshot()
-            val sent = ReminderNotificationPresenter.showTestNotification(context, prefs)
-            statusBanner.value = if (sent) {
+            val detail = ReminderNotificationPresenter.showTestNotificationDetailed(context, prefs)
+            prefsRepo.recordReminderDeliveryTelemetry(
+                triggeredAtUtc = System.currentTimeMillis(),
+                notificationRequestedAtUtc = System.currentTimeMillis(),
+                channelId = detail.channelId,
+                skipReasonFa = detail.skipReasonFa.orEmpty()
+            )
+            refreshReminderHealthReport()
+            statusBanner.value = if (detail.delivered) {
                 "اعلان آزمایشی با نمایش قفل‌صفحه و دکمه‌های تعاملی ارسال شد."
             } else {
-                "برای نمایش اعلان، لطفاً مجوز ارسال اعلان را فعال کن."
+                detail.skipReasonFa ?: "برای نمایش اعلان، لطفاً مجوز ارسال اعلان را فعال کن."
+            }
+        }
+    }
+
+    fun scheduleRealTestReminder60s() {
+        viewModelScope.launch {
+            val (_, outcome) = unifiedReminderService.scheduleRealTestReminder60s()
+            refreshReminderHealthReport()
+            statusBanner.value = when {
+                outcome.scheduled && outcome.isExact ->
+                    "آزمایش واقعی آلارم برای ۶۰ ثانیه دیگر (دقیق در Room و AlarmManager) تنظیم شد."
+                outcome.scheduled ->
+                    "آزمایش واقعی آلارم برای ۶۰ ثانیه دیگر (حالت تقریبی به دلیل محدودیت مجوز آلارم دقیق) تنظیم شد."
+                else ->
+                    outcome.errorMessageFa.ifBlank { "خطا در زمان‌بندی آزمایش واقعی یادآور." }
+            }
+        }
+    }
+
+    fun cleanupTestReminders() {
+        viewModelScope.launch {
+            val count = unifiedReminderService.cleanupTestReminders()
+            refreshReminderHealthReport()
+            statusBanner.value = if (count > 0) {
+                "${JalaliCalendar.toPersianDigits(count.toString())} یادآور آزمایشی پاک شد."
+            } else {
+                "یادآور آزمایشی فعالی برای پاک‌سازی وجود نداشت."
             }
         }
     }
@@ -462,16 +537,35 @@ class MainViewModel(
         listOf<Any?>(state, plan, clarification, hasGuest, nowTick)
     }
 
+    private val phase4DiagnosticsFlow = combine(
+        pendingVoiceRecoveryFlow,
+        isTestingAiConnectionFlow,
+        lastAiDiagnosticReportFlow,
+        lastModelRoutingInfoFlow,
+        reminderHealthReportFlow
+    ) { recovery, testing, report, routingInfo, health ->
+        listOf<Any?>(recovery, testing, report, routingInfo, health)
+    }
+
     @Suppress("UNCHECKED_CAST")
     val uiState: StateFlow<MainUiState> = combine(
         coreBundleFlow,
         secondaryBundleFlow,
         transientBundleFlow,
         reminderCapabilitiesFlow,
-        agentMetaFlow
-    ) { core, secondary, transient, capabilities, agentMeta ->
+        agentMetaFlow,
+        phase4DiagnosticsFlow
+    ) { args ->
+        val core = args[0] as CoreDataBundle
+        val secondary = args[1] as SecondaryDataBundle
+        val transient = args[2] as TransientUiBundle
+        val capabilities = args[3] as ReminderCapabilities
+        val agentMeta = args[4] as List<Any?>
+        val diagMeta = args[5] as List<Any?>
+
         val subStepMap = core.subSteps.groupBy { it.taskId }
-        val remByTask = core.reminders.filter { it.taskId != null }.groupBy { it.taskId!! }
+        val userReminders = core.reminders.filter { !it.isTestReminder }
+        val remByTask = userReminders.filter { it.taskId != null }.groupBy { it.taskId!! }
         MainUiState(
             userId = userId,
             prefs = core.prefs,
@@ -480,7 +574,7 @@ class MainViewModel(
             tasks = core.tasks,
             subStepsByTask = subStepMap,
             notes = core.notes,
-            reminders = core.reminders,
+            reminders = userReminders,
             remindersByTaskId = remByTask,
             todayPlanSlots = secondary.planSlots,
             chatMessages = secondary.chat,
@@ -501,7 +595,12 @@ class MainViewModel(
             activeClarification = agentMeta[2] as ClarifyingPromptState?,
             hasGuestDataToImport = agentMeta[3] as Boolean,
             currentTimeUtc = agentMeta[4] as Long,
-            totalFocusMinutes = secondary.totalFocusMinutes
+            totalFocusMinutes = secondary.totalFocusMinutes,
+            pendingVoiceRecovery = diagMeta[0] as PendingVoiceRecoveryUiState?,
+            isTestingAiConnection = diagMeta[1] as Boolean,
+            lastAiDiagnosticReport = diagMeta[2] as ProviderDiagnosticReport?,
+            lastModelRoutingInfoFa = diagMeta[3] as String?,
+            reminderHealthReport = diagMeta[4] as ReminderHealthReport
         )
     }
         .stateIn(
@@ -517,7 +616,7 @@ class MainViewModel(
         voiceManager.dismissTtsError()
     }
 
-    private fun cancelActiveAiAndVoice(): Job? {
+    internal fun cancelActiveAiAndVoice(): Job? {
         aiTurnEpoch.incrementAndGet()
         val prev = activeAiJob
         prev?.cancel()
@@ -528,6 +627,7 @@ class MainViewModel(
         proposedPlanFlow.value = null
         clarificationFlow.value = null
         pendingConfirm.value = null
+        pendingVoiceRecoveryFlow.value = null
         agentStateFlow.value = AgentExecutionState.RECEIVED
         voiceManager.cancelVoiceInput()
         voiceManager.stopSpeaking()
@@ -541,6 +641,7 @@ class MainViewModel(
         val turnEpoch = aiTurnEpoch.get()
         activeAiJob = viewModelScope.launch {
             aiError.value = null
+            pendingVoiceRecoveryFlow.value = null
             isAiThinking.value = true
             agentStateFlow.value = AgentExecutionState.ANALYZED
             try {
@@ -550,6 +651,11 @@ class MainViewModel(
                 val outcome = agentCoordinator.handleTextTurn(text, prefs)
                 if (turnEpoch != aiTurnEpoch.get()) return@launch
                 applyAgentOutcome(outcome, prefs, turnEpoch)
+            } catch (e: TimeoutCancellationException) {
+                if (turnEpoch == aiTurnEpoch.get()) {
+                    agentStateFlow.value = AgentExecutionState.FAILED
+                    aiError.value = "مهلت پاسخ‌گویی مدل هوشمند تمام شد؛ لطفاً دوباره تلاش کن."
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -558,6 +664,9 @@ class MainViewModel(
                     aiError.value = toFriendlyAiErrorFa(e.localizedMessage)
                 }
             } finally {
+                if (activeAiJob === coroutineContext[Job]) {
+                    activeAiJob = null
+                }
                 if (turnEpoch == aiTurnEpoch.get()) {
                     isAiThinking.value = false
                 }
@@ -565,33 +674,103 @@ class MainViewModel(
         }
     }
 
-    fun sendVoiceAudio(audioBytes: ByteArray, mimeType: String = "audio/mp4") {
+    fun sendVoiceAudio(audioBytes: ByteArray, mimeType: String = "audio/mp4", sessionId: Long = 0L) {
         if (audioBytes.isEmpty() || isAiThinking.value) return
 
         val turnEpoch = aiTurnEpoch.get()
         activeAiJob = viewModelScope.launch {
             aiError.value = null
+            pendingVoiceRecoveryFlow.value = null
             isAiThinking.value = true
-            agentStateFlow.value = AgentExecutionState.ANALYZED
+            agentStateFlow.value = AgentExecutionState.VOICE_CAPTURED
             try {
                 val prefs = prefsRepo.getSnapshot()
                 val (transcript, outcome) = agentCoordinator.handleVoiceTurn(audioBytes, mimeType, prefs)
                 if (turnEpoch != aiTurnEpoch.get()) return@launch
+                voiceManager.acknowledgeVoiceSessionProcessed(sessionId)
                 repo.addChatMessage(ChatMessageEntity(role = "USER", text = transcript))
                 applyAgentOutcome(outcome, prefs, turnEpoch)
+            } catch (vte: VoiceTurnException) {
+                if (turnEpoch == aiTurnEpoch.get()) {
+                    agentStateFlow.value = AgentExecutionState.FAILED
+                    val draftText = vte.recoveredTranscriptFa?.trim().orEmpty()
+                    val msg = vte.message?.takeIf { it.isNotBlank() } ?: toFriendlyAiErrorFa(null)
+                    aiError.value = msg
+                    pendingVoiceRecoveryFlow.value = PendingVoiceRecoveryUiState(
+                        transcriptDraft = draftText,
+                        errorMessageFa = msg,
+                        errorCategory = vte.errorCategory,
+                        audioBytes = audioBytes,
+                        mimeType = mimeType,
+                        sessionId = sessionId
+                    )
+                }
+            } catch (e: TimeoutCancellationException) {
+                if (turnEpoch == aiTurnEpoch.get()) {
+                    agentStateFlow.value = AgentExecutionState.FAILED
+                    val msg = "مهلت پردازش صوت تمام شد؛ می‌توانی صدا را دوباره بفرستی یا متن را بنویسی."
+                    aiError.value = msg
+                    pendingVoiceRecoveryFlow.value = PendingVoiceRecoveryUiState(
+                        transcriptDraft = "",
+                        errorMessageFa = msg,
+                        errorCategory = AiErrorCategory.REQUEST_TIMEOUT,
+                        audioBytes = audioBytes,
+                        mimeType = mimeType,
+                        sessionId = sessionId
+                    )
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 if (turnEpoch == aiTurnEpoch.get()) {
                     agentStateFlow.value = AgentExecutionState.FAILED
-                    aiError.value = toFriendlyAiErrorFa(e.localizedMessage)
+                    val msg = toFriendlyAiErrorFa(e.localizedMessage)
+                    aiError.value = msg
+                    pendingVoiceRecoveryFlow.value = PendingVoiceRecoveryUiState(
+                        transcriptDraft = "",
+                        errorMessageFa = msg,
+                        errorCategory = AiErrorCategory.OTHER,
+                        audioBytes = audioBytes,
+                        mimeType = mimeType,
+                        sessionId = sessionId
+                    )
                 }
             } finally {
+                if (activeAiJob === coroutineContext[Job]) {
+                    activeAiJob = null
+                }
                 if (turnEpoch == aiTurnEpoch.get()) {
                     isAiThinking.value = false
                 }
             }
         }
+    }
+
+    fun retryPendingVoiceAsText(editedTranscript: String) {
+        val clean = editedTranscript.trim()
+        if (clean.isBlank()) return
+        val recovery = pendingVoiceRecoveryFlow.value
+        if (recovery != null) {
+            voiceManager.acknowledgeVoiceSessionProcessed(recovery.sessionId)
+        }
+        pendingVoiceRecoveryFlow.value = null
+        sendUserMessage(clean)
+    }
+
+    fun retryPendingVoiceAudio() {
+        val recovery = pendingVoiceRecoveryFlow.value ?: return
+        val bytes = recovery.audioBytes ?: return
+        pendingVoiceRecoveryFlow.value = null
+        sendVoiceAudio(bytes, recovery.mimeType, recovery.sessionId)
+    }
+
+    fun dismissPendingVoiceRecovery() {
+        val recovery = pendingVoiceRecoveryFlow.value
+        if (recovery != null) {
+            voiceManager.acknowledgeVoiceSessionProcessed(recovery.sessionId)
+        }
+        pendingVoiceRecoveryFlow.value = null
+        aiError.value = null
     }
 
     fun confirmProposedPlan() {
@@ -607,6 +786,11 @@ class MainViewModel(
                 if (turnEpoch != aiTurnEpoch.get()) return@launch
                 applyAgentOutcome(outcome, prefs, turnEpoch)
                 recalculateTodayPlanQuietly(prefs)
+            } catch (e: TimeoutCancellationException) {
+                if (turnEpoch == aiTurnEpoch.get()) {
+                    agentStateFlow.value = AgentExecutionState.FAILED
+                    aiError.value = "مهلت ثبت برنامه تمام شد؛ لطفاً دوباره تلاش کن."
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -615,6 +799,9 @@ class MainViewModel(
                     aiError.value = toFriendlyAiErrorFa(e.localizedMessage)
                 }
             } finally {
+                if (activeAiJob === coroutineContext[Job]) {
+                    activeAiJob = null
+                }
                 if (turnEpoch == aiTurnEpoch.get()) {
                     isAiThinking.value = false
                 }
@@ -639,10 +826,17 @@ class MainViewModel(
         expectedEpoch: Long = aiTurnEpoch.get()
     ) {
         if (expectedEpoch != aiTurnEpoch.get()) return
-        agentStateFlow.value = outcome.state
+        agentStateFlow.value = outcome.detailedStatus ?: outcome.state
         proposedPlanFlow.value = outcome.proposedPlan
         clarificationFlow.value = outcome.clarification
         pendingConfirm.value = outcome.pendingDeletion
+        lastModelRoutingInfoFlow.value = when {
+            !outcome.failoverReasonFa.isNullOrBlank() && outcome.actualResponderModelId.isNotBlank() ->
+                "مدل پاسخ‌گو: ${outcome.actualResponderModelId} (${outcome.failoverReasonFa})"
+            outcome.actualResponderModelId.isNotBlank() ->
+                "مدل پاسخ‌گو: ${outcome.actualResponderModelId}"
+            else -> null
+        }
 
         val msgId = repo.addChatMessage(
             ChatMessageEntity(
@@ -653,6 +847,7 @@ class MainViewModel(
                 isOfflineFallback = outcome.isOfflineFallback
             )
         )
+        refreshReminderHealthReport()
 
         if (prefs.ttsEnabled && expectedEpoch == aiTurnEpoch.get()) {
             voiceManager.speakPersian(outcome.replyFa, msgId)
@@ -796,115 +991,29 @@ class MainViewModel(
         recurrenceRule: RecurrenceRule,
         recurrenceInterval: Int,
         nextStepHint: String,
-        reminderDrafts: List<ReminderDraft>
+        reminderDrafts: List<ReminderDraft>,
+        explicitlyRemovedAllReminders: Boolean = false
     ) {
         if (title.isBlank()) return
         viewModelScope.launch {
-            val prefs = prefsRepo.getSnapshot()
             val cleanTitle = title.trim()
-            val tz = prefs.timeZoneId
-            val now = System.currentTimeMillis()
-
-            val draftsToPersist = if (reminderDrafts.isNotEmpty()) {
-                reminderDrafts
-            } else if (existingTask == null && scheduledAtUtc != null && scheduledAtUtc > now + 30_000L) {
-                val leadMin = prefs.reminderLeadMinutes.coerceIn(0, 120)
-                val leadMs = leadMin * 60_000L
-                val candidate = scheduledAtUtc - leadMs
-                val (trigger, resolvedOffset) = if (candidate > now + 45_000L) {
-                    candidate to leadMin
-                } else {
-                    scheduledAtUtc to 0
-                }
-                listOf(
-                    ReminderDraft(
-                        title = cleanTitle,
-                        message = prefs.customReminderMessage,
-                        triggerAtUtc = trigger,
-                        priority = priority,
-                        alertMode = prefs.reminderAlertMode,
-                        repeatRule = recurrenceRule,
-                        repeatInterval = recurrenceInterval.coerceAtLeast(1),
-                        isImportant = priority == TaskPriority.URGENT || priority == TaskPriority.HIGH,
-                        offsetMinutesBeforeTask = resolvedOffset,
-                        scheduleLinkType = ReminderLinkType.RELATIVE_TO_TASK.name
-                    )
-                )
-            } else {
-                emptyList()
-            }
-
-            val latestExisting = existingTask?.let { repo.getTaskById(it.id) ?: it }
-            val taskDraft = if (latestExisting != null) {
-                latestExisting.copy(
-                    ownerId = userId,
-                    title = cleanTitle,
-                    description = description.trim(),
-                    listType = listKey.ifBlank { latestExisting.listType },
-                    priority = priority.name,
-                    scheduledAtUtc = scheduledAtUtc,
-                    estimatedMinutes = estimatedMinutes,
-                    isFixedEvent = isFixedEvent && scheduledAtUtc != null,
-                    category = category.ifBlank { latestExisting.category.ifBlank { "عمومی" } },
-                    recurrenceRule = recurrenceRule.name,
-                    recurrenceInterval = recurrenceInterval.coerceAtLeast(1),
-                    scheduledTimeZoneId = if (scheduledAtUtc != null) tz else "",
-                    nextStepHint = nextStepHint.trim()
-                )
-            } else {
-                TaskEntity(
-                    ownerId = userId,
-                    title = cleanTitle,
-                    description = description.trim(),
-                    listType = listKey.ifBlank { TaskListType.PRIMARY_FOCUS.name },
-                    priority = priority.name,
-                    status = TaskStatus.TODO.name,
-                    scheduledAtUtc = scheduledAtUtc,
-                    estimatedMinutes = estimatedMinutes,
-                    isFixedEvent = isFixedEvent && scheduledAtUtc != null,
-                    category = category.ifBlank { "عمومی" },
-                    recurrenceRule = recurrenceRule.name,
-                    recurrenceInterval = recurrenceInterval.coerceAtLeast(1),
-                    scheduledTimeZoneId = if (scheduledAtUtc != null) tz else "",
-                    nextStepHint = nextStepHint.trim()
-                )
-            }
-
-            val specs = draftsToPersist.map { d ->
-                ReminderDraftSpec(
-                    id = d.id,
-                    title = d.title,
-                    message = d.message,
-                    triggerAtUtc = d.triggerAtUtc,
-                    repeatRule = d.repeatRule,
-                    repeatInterval = d.repeatInterval.coerceAtLeast(1),
-                    priority = d.priority,
-                    alertMode = d.alertMode,
-                    isImportant = d.isImportant,
-                    offsetMinutesBeforeTask = d.offsetMinutesBeforeTask,
-                    isActive = d.isActive,
-                    isFired = d.isFired,
-                    snoozeCount = d.snoozeCount,
-                    baseTriggerAtUtc = d.baseTriggerAtUtc,
-                    scheduleLinkType = d.scheduleLinkType,
-                    isSnoozed = d.isSnoozed
-                )
-            }
-
-            val outcome = repo.saveTaskAndRemindersInTransaction(
-                existingTask = latestExisting,
-                taskDraft = taskDraft,
-                reminderDrafts = specs,
-                prefs = prefs
+            val outcome = unifiedReminderService.saveTaskWithReminders(
+                existingTask = existingTask,
+                title = cleanTitle,
+                description = description,
+                listKey = listKey,
+                category = category,
+                priority = priority,
+                estimatedMinutes = estimatedMinutes,
+                scheduledAtUtc = scheduledAtUtc,
+                isFixedEvent = isFixedEvent,
+                recurrenceRule = recurrenceRule,
+                recurrenceInterval = recurrenceInterval,
+                nextStepHint = nextStepHint,
+                reminderDrafts = reminderDrafts,
+                explicitlyRemovedAllReminders = explicitlyRemovedAllReminders
             )
-            outcome.canceledReminderIds.forEach { reminderScheduler.cancelReminder(it) }
-            outcome.remindersToSchedule.forEach { savedRem ->
-                val mode = runCatching { ReminderAlertMode.valueOf(savedRem.alertMode) }
-                    .getOrDefault(prefs.reminderAlertMode)
-                reminderScheduler.ensureNotificationChannel(mode)
-                reminderScheduler.scheduleReminder(savedRem, mode)
-            }
-
+            refreshReminderHealthReport()
             statusBanner.value = if (outcome.isNewTask) {
                 "کار «$cleanTitle» ثبت شد."
             } else {
@@ -916,169 +1025,18 @@ class MainViewModel(
     fun saveReminder(existing: ReminderEntity? = null, draft: ReminderDraft, linkedTaskId: Long?) {
         if (draft.title.isBlank()) return
         viewModelScope.launch {
-            val prefs = prefsRepo.getSnapshot()
-            val tz = prefs.timeZoneId
-            val now = System.currentTimeMillis()
-            val cleanTitle = draft.title.trim()
-            val formattedTitle = if (cleanTitle.startsWith("یادآوری:")) cleanTitle else "یادآوری: $cleanTitle"
-            val resolvedLinkType = if (linkedTaskId != null && draft.offsetMinutesBeforeTask != null) {
-                ReminderLinkType.RELATIVE_TO_TASK.name
-            } else {
-                ReminderLinkType.INDEPENDENT.name
-            }
-
-            val performSave: suspend () -> Unit = {
-                val current = existing?.let { repo.getReminderById(it.id) ?: it }
-                val newInterval = draft.repeatInterval.coerceAtLeast(1)
-                val scheduleChanged = current == null ||
-                    current.triggerAtUtc != draft.triggerAtUtc ||
-                    current.repeatRule != draft.repeatRule.name ||
-                    current.repeatInterval != newInterval ||
-                    current.scheduledTimeZoneId != tz
-
-                val expiredNonRecurring = draft.repeatRule == RecurrenceRule.NONE &&
-                    draft.triggerAtUtc <= now - 30_000L
-                val tryingToReEnableExpired = current != null && !current.isActive && draft.isActive && expiredNonRecurring
-                val resolvedActive = if (tryingToReEnableExpired) false else draft.isActive
-                val resolvedFired = if (scheduleChanged || (resolvedActive && current != null && !current.isActive)) {
-                    false
-                } else {
-                    current?.isFired ?: draft.isFired
-                }
-                val resolvedBase = if (scheduleChanged || current == null) {
-                    draft.triggerAtUtc
-                } else {
-                    current.effectiveBaseTriggerAtUtc()
-                }
-                val resolvedSnoozed = if (scheduleChanged) false else (current?.isSnoozed ?: draft.isSnoozed)
-                val resolvedDisabledByDone = if (resolvedActive) {
-                    false
-                } else {
-                    current?.disabledByTaskCompletion ?: false
-                }
-
-                val entity = if (current != null) {
-                    current.copy(
-                        taskId = linkedTaskId,
-                        title = formattedTitle,
-                        message = draft.message.ifBlank { prefs.customReminderMessage },
-                        triggerAtUtc = draft.triggerAtUtc,
-                        baseTriggerAtUtc = resolvedBase,
-                        repeatRule = draft.repeatRule.name,
-                        repeatInterval = newInterval,
-                        priority = draft.priority.name,
-                        alertMode = draft.alertMode.name,
-                        offsetMinutesBeforeTask = draft.offsetMinutesBeforeTask,
-                        scheduleLinkType = resolvedLinkType,
-                        scheduledTimeZoneId = tz,
-                        isImportant = draft.isImportant,
-                        isActive = resolvedActive,
-                        isFired = resolvedFired,
-                        isSnoozed = resolvedSnoozed,
-                        disabledByTaskCompletion = resolvedDisabledByDone
-                    )
-                } else {
-                    ReminderEntity(
-                        taskId = linkedTaskId,
-                        title = formattedTitle,
-                        message = draft.message.ifBlank { prefs.customReminderMessage },
-                        triggerAtUtc = draft.triggerAtUtc,
-                        baseTriggerAtUtc = draft.triggerAtUtc,
-                        repeatRule = draft.repeatRule.name,
-                        repeatInterval = newInterval,
-                        priority = draft.priority.name,
-                        alertMode = draft.alertMode.name,
-                        offsetMinutesBeforeTask = draft.offsetMinutesBeforeTask,
-                        scheduleLinkType = resolvedLinkType,
-                        scheduledTimeZoneId = tz,
-                        isImportant = draft.isImportant,
-                        isActive = resolvedActive,
-                        isFired = resolvedFired,
-                        isSnoozed = false,
-                        disabledByTaskCompletion = false
-                    )
-                }
-
-                val savedId = if (current != null) {
-                    reminderScheduler.cancelReminder(current.id)
-                    repo.updateReminder(entity)
-                    current.id
-                } else {
-                    repo.createReminder(entity)
-                }
-                reminderScheduler.ensureNotificationChannel(draft.alertMode)
-                val savedEntity = repo.getReminderById(savedId)
-                if (savedEntity != null && savedEntity.isActive && !savedEntity.isFired) {
-                    reminderScheduler.scheduleReminder(savedEntity, draft.alertMode)
-                }
-                statusBanner.value = when {
-                    tryingToReEnableExpired -> "زمان این یادآور گذشته است؛ برای فعال‌سازی تاریخ و ساعت جدید انتخاب کن."
-                    current != null -> "یادآور ویرایش شد."
-                    else -> "یادآور با موفقیت تنظیم شد."
-                }
-            }
-
-            if (existing != null) {
-                ReminderLockRegistry.mutexFor(existing.id).withLock { performSave() }
-            } else {
-                performSave()
-            }
+            val msg = unifiedReminderService.saveReminder(existing, draft, linkedTaskId)
+            refreshReminderHealthReport()
+            statusBanner.value = msg
         }
     }
 
     fun toggleReminderActive(reminder: ReminderEntity) {
         viewModelScope.launch {
-            ReminderLockRegistry.mutexFor(reminder.id).withLock {
-                val current = repo.getReminderById(reminder.id) ?: return@withLock
-                val nextActive = !current.isActive
-                if (!nextActive) {
-                    repo.updateReminder(
-                        current.copy(
-                            isActive = false,
-                            disabledByTaskCompletion = false
-                        )
-                    )
-                    reminderScheduler.cancelReminder(current.id)
-                    return@withLock
-                }
-
-                val prefs = prefsRepo.getSnapshot()
-                val now = System.currentTimeMillis()
-                val rule = runCatching { RecurrenceRule.valueOf(current.repeatRule) }
-                    .getOrDefault(RecurrenceRule.NONE)
-                val tzId = current.scheduledTimeZoneId.ifBlank { prefs.timeZoneId }
-
-                if (rule == RecurrenceRule.NONE && current.triggerAtUtc <= now - 30_000L) {
-                    statusBanner.value = "زمان این یادآور گذشته است؛ برای فعال‌سازی تاریخ و ساعت جدید انتخاب کن."
-                    return@withLock
-                }
-
-                var targetTrigger = current.triggerAtUtc
-                var targetBase = current.effectiveBaseTriggerAtUtc()
-                if (rule != RecurrenceRule.NONE && targetTrigger <= now + 10_000L) {
-                    val advanced = JalaliCalendar.advanceRecurrenceToFutureUtc(
-                        baseUtcMillis = targetBase,
-                        ruleName = rule.name,
-                        interval = current.repeatInterval.coerceAtLeast(1),
-                        afterUtcMillis = now + 10_000L,
-                        timeZoneId = tzId
-                    )
-                    targetTrigger = advanced
-                    targetBase = advanced
-                }
-
-                val updated = current.copy(
-                    triggerAtUtc = targetTrigger,
-                    baseTriggerAtUtc = targetBase,
-                    isActive = true,
-                    isFired = false,
-                    isSnoozed = false,
-                    disabledByTaskCompletion = false
-                )
-                repo.updateReminder(updated)
-                val mode = runCatching { ReminderAlertMode.valueOf(updated.alertMode) }
-                    .getOrDefault(prefs.reminderAlertMode)
-                reminderScheduler.scheduleReminder(updated, mode)
+            val msg = unifiedReminderService.toggleReminderActive(reminder)
+            refreshReminderHealthReport()
+            if (msg != null) {
+                statusBanner.value = msg
             }
         }
     }
@@ -1257,36 +1215,15 @@ class MainViewModel(
         newTaskUtc: Long,
         prefs: UserPreferences
     ) {
-        val attached = repo.getRemindersForTask(taskId)
-        for (rem in attached) {
-            if (!rem.isLinkedToTaskSchedule()) continue
-            ReminderLockRegistry.mutexFor(rem.id).withLock {
-                val current = repo.getReminderById(rem.id) ?: return@withLock
-                val offsetMs = (current.offsetMinutesBeforeTask ?: 0).coerceAtLeast(0) * 60_000L
-                val nextTrigger = newTaskUtc - offsetMs
-                val updated = current.copy(
-                    triggerAtUtc = nextTrigger,
-                    baseTriggerAtUtc = nextTrigger,
-                    scheduledTimeZoneId = prefs.timeZoneId,
-                    isActive = current.isActive,
-                    isFired = if (current.isActive) false else current.isFired,
-                    isSnoozed = false
-                )
-                repo.updateReminder(updated)
-                reminderScheduler.cancelReminder(updated.id)
-                if (updated.isActive) {
-                    val mode = runCatching { ReminderAlertMode.valueOf(updated.alertMode) }
-                        .getOrDefault(prefs.reminderAlertMode)
-                    reminderScheduler.scheduleReminder(updated, mode)
-                }
-            }
-        }
+        unifiedReminderService.rescheduleTaskRemindersForNewTime(taskId, newTaskUtc, prefs)
+        refreshReminderHealthReport()
     }
 
     fun deleteTask(taskId: Long) {
         viewModelScope.launch {
             repo.getRemindersForTask(taskId).forEach { reminderScheduler.cancelReminder(it.id) }
             repo.deleteTaskById(taskId)
+            refreshReminderHealthReport()
         }
     }
 
@@ -1325,6 +1262,10 @@ class MainViewModel(
                 }
                 stepsToAdd.forEach { repo.addSubStep(task.id, it) }
                 statusBanner.value = "کار به ${JalaliCalendar.toPersianDigits(stepsToAdd.size.toString())} قدم کوچک تقسیم شد."
+            } catch (e: TimeoutCancellationException) {
+                if (turnEpoch == aiTurnEpoch.get()) {
+                    aiError.value = "مهلت پاسخ‌گویی مدل هوشمند تمام شد؛ لطفاً دوباره تلاش کن."
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -1332,6 +1273,9 @@ class MainViewModel(
                     aiError.value = toFriendlyAiErrorFa(e.localizedMessage)
                 }
             } finally {
+                if (activeAiJob === coroutineContext[Job]) {
+                    activeAiJob = null
+                }
                 if (turnEpoch == aiTurnEpoch.get()) {
                     isAiThinking.value = false
                 }
@@ -1415,6 +1359,10 @@ class MainViewModel(
                 } else {
                     "یادداشت هم‌زمان تغییر کرده بود؛ خلاصه قدیمی اعمال نشد."
                 }
+            } catch (e: TimeoutCancellationException) {
+                if (turnEpoch == aiTurnEpoch.get()) {
+                    aiError.value = "مهلت خلاصه‌سازی تمام شد؛ لطفاً دوباره تلاش کن."
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -1422,6 +1370,9 @@ class MainViewModel(
                     aiError.value = toFriendlyAiErrorFa(e.localizedMessage)
                 }
             } finally {
+                if (activeAiJob === coroutineContext[Job]) {
+                    activeAiJob = null
+                }
                 if (turnEpoch == aiTurnEpoch.get()) {
                     isAiThinking.value = false
                 }
@@ -1439,22 +1390,9 @@ class MainViewModel(
 
     fun snoozeReminder(reminderId: Long, minutes: Int) {
         viewModelScope.launch {
-            ReminderLockRegistry.mutexFor(reminderId).withLock {
-                val reminder = repo.getReminderById(reminderId) ?: return@withLock
-                val safeMins = minutes.coerceIn(1, 240)
-                val updated = reminder.copy(
-                    triggerAtUtc = System.currentTimeMillis() + safeMins * 60_000L,
-                    baseTriggerAtUtc = reminder.effectiveBaseTriggerAtUtc(),
-                    snoozeCount = reminder.snoozeCount + 1,
-                    isActive = true,
-                    isFired = false,
-                    isSnoozed = true,
-                    disabledByTaskCompletion = false
-                )
-                repo.updateReminder(updated)
-                val mode = runCatching { ReminderAlertMode.valueOf(updated.alertMode) }
-                    .getOrDefault(prefsRepo.getSnapshot().reminderAlertMode)
-                reminderScheduler.scheduleReminder(updated, mode)
+            val safeMins = minutes.coerceIn(1, 240)
+            val updated = unifiedReminderService.snoozeReminder(reminderId, safeMins)
+            if (updated != null) {
                 context.sendBroadcast(
                     Intent(context, ReminderReceiver::class.java).apply {
                         action = ReminderConstants.ACTION_DISMISS
@@ -1462,6 +1400,7 @@ class MainViewModel(
                     }
                 )
                 ReminderAlarmBus.emitDismissed(reminderId)
+                refreshReminderHealthReport()
                 statusBanner.value = "یادآوری ${JalaliCalendar.toPersianDigits(safeMins.toString())} دقیقه به تعویق افتاد."
             }
         }
@@ -1553,6 +1492,7 @@ class MainViewModel(
                     }
                 )
                 ReminderAlarmBus.emitDismissed(reminderId)
+                refreshReminderHealthReport()
             }
         }
     }
@@ -1569,8 +1509,8 @@ class MainViewModel(
 
     fun deleteReminder(reminderId: Long) {
         viewModelScope.launch {
-            reminderScheduler.cancelReminder(reminderId)
-            repo.deleteReminderById(reminderId)
+            unifiedReminderService.deleteReminder(reminderId)
+            refreshReminderHealthReport()
         }
     }
 
@@ -1626,16 +1566,25 @@ class MainViewModel(
         }
     }
 
-    fun setActiveProviderImmediate(providerId: AiProviderId) {
-        optimisticActiveProvider.value = providerId
-        viewModelScope.launch {
-            withContext(NonCancellable) {
-                prefsRepo.updateActiveProviderImmediate(providerId)
-            }
+    suspend fun selectActiveProviderChecked(providerId: AiProviderId): Result<Unit> {
+        val res = prefsRepo.updateActiveProviderIfReady(providerId)
+        if (res.isSuccess) {
+            optimisticActiveProvider.value = providerId
             prefsRepo.preferencesFlow.first { it.activeProvider == providerId }
             if (optimisticActiveProvider.value == providerId) {
                 optimisticActiveProvider.value = null
             }
+        } else {
+            optimisticActiveProvider.value = null
+            statusBanner.value = res.exceptionOrNull()?.message
+                ?: "تنظیمات ارائه‌دهنده «${providerId.displayNameFa}» کامل نیست."
+        }
+        return res
+    }
+
+    fun setActiveProviderImmediate(providerId: AiProviderId) {
+        viewModelScope.launch {
+            selectActiveProviderChecked(providerId)
         }
     }
 
@@ -1644,6 +1593,42 @@ class MainViewModel(
         baseUrl: String,
         apiKey: String
     ): Result<List<String>> = AiModelFetcher.fetchModels(providerId, baseUrl, apiKey)
+
+    suspend fun testAiProviderConnection(
+        providerId: AiProviderId,
+        candidatePrefs: UserPreferences? = null
+    ): ProviderDiagnosticReport {
+        isTestingAiConnectionFlow.value = true
+        return try {
+            val basePrefs = candidatePrefs ?: prefsRepo.getSnapshot()
+            val report = AiProviderConnectionTester.runDiagnosticTest(
+                providerId = providerId,
+                prefs = basePrefs,
+                isNetworkOnline = true,
+                customProviderInvoker = { req ->
+                    aiRouter.invokeSingleProviderForDiagnostics(providerId, req, basePrefs)
+                }
+            )
+            lastAiDiagnosticReportFlow.value = report
+            if (report.overallStatus.isHealthy && report.actualResponderModelId != null) {
+                prefsRepo.recordLastKnownWorkingAiConfig(providerId, report.actualResponderModelId)
+            }
+            report
+        } finally {
+            isTestingAiConnectionFlow.value = false
+        }
+    }
+
+    fun restoreLastWorkingAiConfig() {
+        viewModelScope.launch {
+            val res = prefsRepo.restoreLastKnownWorkingAiConfig()
+            res.onSuccess { restored ->
+                statusBanner.value = "تنظیمات سالم قبلی (${restored.providerId.displayNameFa} / ${restored.modelId}) بازیابی شد."
+            }.onFailure { err ->
+                statusBanner.value = err.message ?: "بازیابی تنظیمات قبلی ناموفق بود."
+            }
+        }
+    }
 
     fun updatePersonalizationSettings(
         fontScale: Float,
@@ -1698,6 +1683,7 @@ class MainViewModel(
                 customReminderMessage = customReminderMessage
             )
             reminderScheduler.ensureNotificationChannel(reminderAlertMode)
+            refreshReminderHealthReport()
             statusBanner.value = "تنظیمات هشدارها و زمان‌بندی یادآورها ذخیره شد."
         }
     }
@@ -1730,8 +1716,53 @@ class MainViewModel(
             if (reanchored.isNotEmpty()) {
                 reminderScheduler.rescheduleAllPending(reanchored, prefsRepo.getSnapshot().reminderAlertMode)
             }
+            refreshReminderHealthReport()
             statusBanner.value = "تنظیمات زمان‌بندی و منطقه زمانی ذخیره شد."
         }
+    }
+
+    suspend fun saveAiProviderSettingsChecked(
+        activeProvider: AiProviderId,
+        autoFailover: Boolean,
+        geminiDirectEnabled: Boolean,
+        geminiDirectKey: String,
+        geminiDirectModel: String,
+        firebaseEnabled: Boolean,
+        firebaseModel: String,
+        openRouterEnabled: Boolean,
+        openRouterKey: String,
+        openRouterModel: String,
+        nvidiaEnabled: Boolean,
+        nvidiaKey: String,
+        nvidiaModel: String,
+        ollamaEnabled: Boolean,
+        ollamaUrl: String,
+        ollamaModel: String
+    ): Result<Unit> {
+        val res = prefsRepo.updateAiProviderConfig(
+            activeProvider = activeProvider,
+            autoFailoverEnabled = autoFailover,
+            geminiDirectEnabled = geminiDirectEnabled,
+            geminiDirectApiKey = geminiDirectKey,
+            geminiDirectModelId = geminiDirectModel,
+            firebaseEnabled = firebaseEnabled,
+            firebaseModelId = firebaseModel,
+            openRouterEnabled = openRouterEnabled,
+            openRouterApiKey = openRouterKey,
+            openRouterModelId = openRouterModel,
+            nvidiaEnabled = nvidiaEnabled,
+            nvidiaApiKey = nvidiaKey,
+            nvidiaModelId = nvidiaModel,
+            localOllamaEnabled = ollamaEnabled,
+            localOllamaUrl = ollamaUrl,
+            localOllamaModelId = ollamaModel
+        )
+        statusBanner.value = if (res.isSuccess) {
+            "تنظیمات هوش مصنوعی با امنیت ذخیره شد."
+        } else {
+            res.exceptionOrNull()?.message ?: "خطا در ذخیره‌سازی امن کلیدهای هوش مصنوعی."
+        }
+        return res
     }
 
     fun updateAiProviderSettings(
@@ -1753,29 +1784,14 @@ class MainViewModel(
         ollamaModel: String
     ) {
         viewModelScope.launch {
-            val res = prefsRepo.updateAiProviderConfig(
-                activeProvider = activeProvider,
-                autoFailoverEnabled = autoFailover,
-                geminiDirectEnabled = geminiDirectEnabled,
-                geminiDirectApiKey = geminiDirectKey,
-                geminiDirectModelId = geminiDirectModel,
-                firebaseEnabled = firebaseEnabled,
-                firebaseModelId = firebaseModel,
-                openRouterEnabled = openRouterEnabled,
-                openRouterApiKey = openRouterKey,
-                openRouterModelId = openRouterModel,
-                nvidiaEnabled = nvidiaEnabled,
-                nvidiaApiKey = nvidiaKey,
-                nvidiaModelId = nvidiaModel,
-                localOllamaEnabled = ollamaEnabled,
-                localOllamaUrl = ollamaUrl,
-                localOllamaModelId = ollamaModel
+            saveAiProviderSettingsChecked(
+                activeProvider, autoFailover,
+                geminiDirectEnabled, geminiDirectKey, geminiDirectModel,
+                firebaseEnabled, firebaseModel,
+                openRouterEnabled, openRouterKey, openRouterModel,
+                nvidiaEnabled, nvidiaKey, nvidiaModel,
+                ollamaEnabled, ollamaUrl, ollamaModel
             )
-            statusBanner.value = if (res.isSuccess) {
-                "تنظیمات هوش مصنوعی با امنیت ذخیره شد."
-            } else {
-                res.exceptionOrNull()?.message ?: "خطا در ذخیره‌سازی امن کلیدهای هوش مصنوعی."
-            }
         }
     }
 

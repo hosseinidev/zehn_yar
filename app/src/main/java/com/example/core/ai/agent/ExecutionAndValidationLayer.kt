@@ -102,21 +102,29 @@ class ExecutionAndValidationLayer(
         toolCalls: List<AiToolCall>,
         prefs: UserPreferences,
         nowUtc: Long = System.currentTimeMillis(),
-        expectedMemoryEpoch: Long? = null
+        expectedMemoryEpoch: Long? = null,
+        userPromptText: String = ""
     ): Pair<ToolExecutionReport, ExecutionVerificationResult> {
         val validation = validateToolCalls(toolCalls)
         val beforeTaskIds = repo.getActiveTasksOnce().map { it.id }.toSet()
         val beforeRemIds = repo.getPendingReminders().map { it.id }.toSet()
         val beforeNoteIds = repo.searchNotes("").map { it.id }.toSet()
 
-        val report = toolExecutor.executeTools(validation.validToolCalls, prefs, nowUtc, expectedMemoryEpoch)
+        val report = toolExecutor.executeTools(
+            toolCalls = validation.validToolCalls,
+            prefs = prefs,
+            nowUtc = nowUtc,
+            expectedMemoryEpoch = expectedMemoryEpoch,
+            userPromptText = userPromptText
+        )
 
         val afterTasks = repo.getActiveTasksOnce()
         val afterRems = repo.getPendingReminders()
         val afterNotes = repo.searchNotes("")
 
         val createdTaskIds = afterTasks.map { it.id }.filter { it !in beforeTaskIds }
-        val createdRemIds = afterRems.map { it.id }.filter { it !in beforeRemIds }
+        val createdRems = afterRems.filter { it.id !in beforeRemIds && !it.isTestReminder }
+        val createdRemIds = createdRems.map { it.id }
         val createdNoteIds = afterNotes.map { it.id }.filter { it !in beforeNoteIds }
 
         val readOnlyTools = setOf("search_tasks", "search_notes", "search_user_memory", "get_overdue_tasks")
@@ -127,6 +135,15 @@ class ExecutionAndValidationLayer(
         val isVerified = (validation.rejectedReasonsFa.isEmpty() || validation.validToolCalls.isNotEmpty()) &&
             mutatingExecutedOrPending
 
+        val detailedExecStatus = when {
+            !isVerified -> AgentExecutionState.FAILED
+            createdRems.any { it.schedulingState == "FAILED" } -> AgentExecutionState.PARTIALLY_COMPLETED
+            createdRems.any { it.schedulingState == "SCHEDULED_INEXACT" } -> AgentExecutionState.SCHEDULED_INEXACT
+            createdRems.isNotEmpty() -> AgentExecutionState.SCHEDULED_EXACT
+            createdTaskIds.isNotEmpty() -> AgentExecutionState.TASK_SAVED
+            else -> AgentExecutionState.VERIFIED
+        }
+
         val verification = ExecutionVerificationResult(
             verified = isVerified,
             createdTaskIds = createdTaskIds,
@@ -136,7 +153,8 @@ class ExecutionAndValidationLayer(
                 ?: if (!mutatingExecutedOrPending) {
                     report.dynamicFindingsFa.firstOrNull() ?: "تغییر درخواستی در پایگاه‌داده اعمال نشد."
                 } else null,
-            summaryFa = report.executedSummariesFa.joinToString(" • ")
+            summaryFa = report.executedSummariesFa.joinToString(" • "),
+            executionStatus = detailedExecStatus
         )
         return report to verification
     }

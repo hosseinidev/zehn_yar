@@ -362,6 +362,27 @@ interface ReminderDao {
 
     @Query("UPDATE reminders SET ownerId = :newOwnerId WHERE ownerId = ''")
     suspend fun reassignGuestRemindersToOwner(newOwnerId: String)
+
+    @Query("SELECT * FROM reminders WHERE ownerId = :ownerId AND operationKey = :operationKey AND :operationKey != '' LIMIT 1")
+    suspend fun getByOperationKey(ownerId: String, operationKey: String): ReminderEntity?
+
+    @Query("SELECT * FROM reminders WHERE ownerId = :ownerId AND isTestReminder = 1 ORDER BY createdAtUtc DESC")
+    fun observeTestReminders(ownerId: String): Flow<List<ReminderEntity>>
+
+    @Query("SELECT * FROM reminders WHERE ownerId = :ownerId AND isTestReminder = 1 ORDER BY createdAtUtc DESC")
+    suspend fun getTestReminders(ownerId: String): List<ReminderEntity>
+
+    @Query("DELETE FROM reminders WHERE ownerId = :ownerId AND isTestReminder = 1")
+    suspend fun deleteTestReminders(ownerId: String)
+
+    @Query("SELECT * FROM reminders WHERE ownerId = :ownerId AND isActive = 1 AND isFired = 0 AND isTestReminder = 0 AND triggerAtUtc >= :nowUtc ORDER BY triggerAtUtc ASC LIMIT 1")
+    suspend fun getNextUpcomingUserReminder(ownerId: String, nowUtc: Long): ReminderEntity?
+
+    @Query("SELECT COUNT(*) FROM reminders WHERE ownerId = :ownerId AND isActive = 1 AND isFired = 0 AND isTestReminder = 0")
+    suspend fun countActiveUserReminders(ownerId: String): Int
+
+    @Query("UPDATE reminders SET schedulingState = :state, lastScheduledAtUtc = :scheduledAtUtc, lastScheduleError = :error WHERE id = :id AND ownerId = :ownerId")
+    suspend fun updateSchedulingStatus(id: Long, ownerId: String, state: String, scheduledAtUtc: Long?, error: String)
 }
 
 @Dao
@@ -490,5 +511,60 @@ interface NotificationDeliveryLogDao {
     suspend fun pruneOlderThan(beforeUtc: Long)
 
     @Query("DELETE FROM notification_delivery_logs WHERE ownerId = :ownerId")
+    suspend fun clearForOwner(ownerId: String)
+}
+
+@Dao
+interface PendingAssistantActionDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAction(action: PendingAssistantActionEntity)
+
+    @Query(
+        """
+        SELECT * FROM pending_assistant_actions
+        WHERE ownerId = :ownerId
+          AND conversationId = :conversationId
+          AND executionStatus IN ('NEEDS_MORE_INFO', 'AWAITING_CONFIRMATION')
+          AND expiresAtUtc > :nowUtc
+        ORDER BY createdAtUtc DESC
+        LIMIT 1
+        """
+    )
+    suspend fun getLatestActiveForOwner(
+        ownerId: String,
+        nowUtc: Long,
+        conversationId: String = "default"
+    ): PendingAssistantActionEntity?
+
+    @Query("SELECT * FROM pending_assistant_actions WHERE ownerId = :ownerId ORDER BY createdAtUtc DESC LIMIT 10")
+    suspend fun getRecentActionsForOwner(ownerId: String): List<PendingAssistantActionEntity>
+
+    @Query("SELECT * FROM pending_assistant_actions WHERE actionId = :actionId AND ownerId = :ownerId LIMIT 1")
+    suspend fun getActionByIdForOwner(actionId: String, ownerId: String): PendingAssistantActionEntity?
+
+    @Query("UPDATE pending_assistant_actions SET executionStatus = :status WHERE actionId = :actionId AND ownerId = :ownerId")
+    suspend fun updateStatus(actionId: String, ownerId: String, status: String)
+
+    @Query(
+        """
+        UPDATE pending_assistant_actions
+        SET executionStatus = 'EXPIRED'
+        WHERE expiresAtUtc <= :nowUtc
+          AND executionStatus IN ('NEEDS_MORE_INFO', 'AWAITING_CONFIRMATION')
+        """
+    )
+    suspend fun expireBefore(nowUtc: Long)
+
+    @Query(
+        """
+        UPDATE pending_assistant_actions
+        SET executionStatus = 'CANCELLED'
+        WHERE ownerId = :ownerId
+          AND executionStatus IN ('NEEDS_MORE_INFO', 'AWAITING_CONFIRMATION')
+        """
+    )
+    suspend fun cancelActiveForOwner(ownerId: String)
+
+    @Query("DELETE FROM pending_assistant_actions WHERE ownerId = :ownerId")
     suspend fun clearForOwner(ownerId: String)
 }

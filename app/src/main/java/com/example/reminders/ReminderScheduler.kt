@@ -70,6 +70,23 @@ data class ReminderCapabilities(
         get() = postNotificationsGranted && exactAlarmsAllowed
 }
 
+data class ReminderScheduleOutcome(
+    val scheduled: Boolean,
+    val isExact: Boolean,
+    val usedAlarmClock: Boolean,
+    val stateCode: String,
+    val scheduledForUtc: Long? = null,
+    val errorMessageFa: String = ""
+)
+
+data class NotificationChannelHealth(
+    val channelId: String,
+    val nameFa: String,
+    val exists: Boolean,
+    val importance: Int,
+    val isBlocked: Boolean
+)
+
 object ReminderLockRegistry {
     private val locks = ConcurrentHashMap<Long, Mutex>()
     fun mutexFor(reminderId: Long): Mutex = locks.computeIfAbsent(reminderId) { Mutex() }
@@ -166,6 +183,46 @@ class ReminderScheduler(private val context: Context) {
         runCatching { context.startActivity(intent) }
     }
 
+    fun openChannelSettings(channelId: String) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val intent = Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).apply {
+                putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                putExtra(Settings.EXTRA_CHANNEL_ID, channelId)
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK
+            }
+            val launched = runCatching { context.startActivity(intent) }.isSuccess
+            if (!launched) openNotificationSettings()
+        } else {
+            openNotificationSettings()
+        }
+    }
+
+    fun inspectChannelStatuses(): List<NotificationChannelHealth> {
+        ReminderAlertMode.entries.forEach { ensureNotificationChannel(it) }
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+        return ReminderAlertMode.entries.map { mode ->
+            val channelId = ReminderConstants.channelIdFor(mode)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && nm != null) {
+                val ch = nm.getNotificationChannel(channelId)
+                NotificationChannelHealth(
+                    channelId = channelId,
+                    nameFa = mode.labelFa,
+                    exists = ch != null,
+                    importance = ch?.importance ?: NotificationManager.IMPORTANCE_NONE,
+                    isBlocked = ch == null || ch.importance == NotificationManager.IMPORTANCE_NONE
+                )
+            } else {
+                NotificationChannelHealth(
+                    channelId = channelId,
+                    nameFa = mode.labelFa,
+                    exists = true,
+                    importance = NotificationManager.IMPORTANCE_HIGH,
+                    isBlocked = false
+                )
+            }
+        }
+    }
+
     fun schedulePeriodicReconciliation() {
         runCatching {
             val request = PeriodicWorkRequestBuilder<ReminderReconciliationWorker>(
@@ -259,10 +316,26 @@ class ReminderScheduler(private val context: Context) {
         reminder: ReminderEntity,
         defaultAlertMode: ReminderAlertMode = ReminderAlertMode.SOUND_AND_VIBRATE,
         allowMissedCatchUp: Boolean = false
-    ) {
-        if (!reminder.isActive) return
+    ): ReminderScheduleOutcome {
+        if (!reminder.isActive) {
+            return ReminderScheduleOutcome(
+                scheduled = false,
+                isExact = false,
+                usedAlarmClock = false,
+                stateCode = "INACTIVE",
+                errorMessageFa = "یادآور غیرفعال است."
+            )
+        }
         val now = System.currentTimeMillis()
-        if (!allowMissedCatchUp && reminder.triggerAtUtc <= now - 30_000L) return
+        if (!allowMissedCatchUp && reminder.triggerAtUtc <= now - 30_000L) {
+            return ReminderScheduleOutcome(
+                scheduled = false,
+                isExact = false,
+                usedAlarmClock = false,
+                stateCode = "EXPIRED",
+                errorMessageFa = "زمان یادآور گذشته است."
+            )
+        }
 
         val resolvedMode = runCatching {
             ReminderAlertMode.valueOf(reminder.alertMode)
@@ -277,7 +350,7 @@ class ReminderScheduler(private val context: Context) {
             resolvedMode == ReminderAlertMode.SOUND_AND_VIBRATE ||
             reminder.isImportant
 
-        try {
+        return try {
             val canExact = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || alarmManager.canScheduleExactAlarms()
             if (canExact && useAlarmClock) {
                 // setAlarmClock wakes Doze aggressively on screen-off & displays system alarm indicator
@@ -294,13 +367,61 @@ class ReminderScheduler(private val context: Context) {
                     AlarmManager.AlarmClockInfo(triggerAt, showIntent),
                     triggerPendingIntent
                 )
+                ReminderScheduleOutcome(
+                    scheduled = true,
+                    isExact = true,
+                    usedAlarmClock = true,
+                    stateCode = "SCHEDULED_EXACT",
+                    scheduledForUtc = triggerAt
+                )
             } else if (canExact) {
                 alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, triggerPendingIntent)
+                ReminderScheduleOutcome(
+                    scheduled = true,
+                    isExact = true,
+                    usedAlarmClock = false,
+                    stateCode = "SCHEDULED_EXACT",
+                    scheduledForUtc = triggerAt
+                )
             } else {
                 alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, triggerPendingIntent)
+                ReminderScheduleOutcome(
+                    scheduled = true,
+                    isExact = false,
+                    usedAlarmClock = false,
+                    stateCode = "SCHEDULED_INEXACT",
+                    scheduledForUtc = triggerAt,
+                    errorMessageFa = "مجوز آلارم دقیق فعال نیست؛ با زمان‌بندی تقریبی ثبت شد."
+                )
             }
         } catch (_: SecurityException) {
-            alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, triggerPendingIntent)
+            return try {
+                alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, triggerPendingIntent)
+                ReminderScheduleOutcome(
+                    scheduled = true,
+                    isExact = false,
+                    usedAlarmClock = false,
+                    stateCode = "SCHEDULED_INEXACT",
+                    scheduledForUtc = triggerAt,
+                    errorMessageFa = "مجوز آلارم دقیق توسط سیستم رد شد؛ به حالت تقریبی منتقل شد."
+                )
+            } catch (e: Exception) {
+                ReminderScheduleOutcome(
+                    scheduled = false,
+                    isExact = false,
+                    usedAlarmClock = false,
+                    stateCode = "FAILED",
+                    errorMessageFa = e.localizedMessage ?: "خطا در زمان‌بندی آلارم"
+                )
+            }
+        } catch (e: Exception) {
+            ReminderScheduleOutcome(
+                scheduled = false,
+                isExact = false,
+                usedAlarmClock = false,
+                stateCode = "FAILED",
+                errorMessageFa = e.localizedMessage ?: "خطا در زمان‌بندی آلارم"
+            )
         }
     }
 

@@ -82,12 +82,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.compose.material3.AssistChipDefaults
+import com.example.core.ai.AiModelCapabilityRegistry
 import com.example.core.ai.agent.AgentExecutionState
 import com.example.core.ai.agent.ClarifyingPromptState
 import com.example.core.ai.agent.ProposedTaskPlan
 import com.example.core.data.db.ChatMessageEntity
+import com.example.core.data.prefs.AiProviderId
 import com.example.core.time.JalaliCalendar
 import com.example.ui.MainUiState
+import com.example.ui.PendingVoiceRecoveryUiState
 import com.example.ui.theme.LiquidGlassCard
 import com.example.ui.theme.LiquidGlassPill
 import com.example.voice.OfflineModelDownloadState
@@ -115,7 +118,13 @@ fun AssistantScreen(
     onRejectProposedPlan: () -> Unit = {},
     onClearChat: () -> Unit,
     onOpenSettings: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onSendVoiceAudioWithSession: (ByteArray, String, Long) -> Unit = { bytes, mime, _ ->
+        onSendVoiceAudio(bytes, mime)
+    },
+    onRetryPendingVoiceText: (String) -> Unit = onSendMessage,
+    onRetryPendingVoiceAudio: () -> Unit = {},
+    onDismissPendingVoiceRecovery: () -> Unit = {}
 ) {
     val context = LocalContext.current
     var inputText by remember { mutableStateOf("") }
@@ -138,7 +147,7 @@ fun AssistantScreen(
         when (val vs = uiState.voiceState) {
             is VoiceUiState.AudioCaptured -> {
                 onConsumeVoiceResult()
-                onSendVoiceAudio(vs.audioBytes, vs.mimeType)
+                onSendVoiceAudioWithSession(vs.audioBytes, vs.mimeType, vs.sessionId)
             }
             is VoiceUiState.DictationResult -> {
                 onConsumeVoiceResult()
@@ -232,6 +241,16 @@ fun AssistantScreen(
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                            uiState.lastModelRoutingInfoFa?.takeIf { it.isNotBlank() }?.let { routingInfo ->
+                                Text(
+                                    text = routingInfo,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.testTag("assistant_model_routing_info")
+                                )
+                            }
                         }
                     }
                     Row {
@@ -482,7 +501,28 @@ fun AssistantScreen(
             }
         }
 
-        if (activeErrorBanner != null) {
+        uiState.pendingVoiceRecovery?.let { recovery ->
+            val activeModelId = when (uiState.prefs.activeProvider) {
+                AiProviderId.FIREBASE_GEMINI -> uiState.prefs.firebaseModelId
+                AiProviderId.GEMINI_DIRECT -> uiState.prefs.geminiDirectModelId
+                AiProviderId.OPENROUTER -> uiState.prefs.openRouterModelId
+                AiProviderId.NVIDIA_NIM -> uiState.prefs.nvidiaModelId
+                AiProviderId.LOCAL_OLLAMA -> uiState.prefs.localOllamaModelId
+                AiProviderId.OFFLINE_NLP -> "offline-persian-nlp-v2"
+            }
+            val supportsAudioRetry = recovery.audioBytes != null &&
+                AiModelCapabilityRegistry.resolve(uiState.prefs.activeProvider, activeModelId).supportsAudioInput
+            PendingVoiceRecoveryCard(
+                recovery = recovery,
+                supportsAudioRetry = supportsAudioRetry,
+                isBusy = uiState.isAiThinking,
+                onRetryAsText = onRetryPendingVoiceText,
+                onRetryAudio = onRetryPendingVoiceAudio,
+                onDismiss = onDismissPendingVoiceRecovery
+            )
+        }
+
+        if (activeErrorBanner != null && uiState.pendingVoiceRecovery == null) {
             Surface(
                 color = MaterialTheme.colorScheme.errorContainer,
                 modifier = Modifier.fillMaxWidth()
@@ -1251,4 +1291,90 @@ private fun ProposedPlanPreviewCard(
     }
 }
 
-
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PendingVoiceRecoveryCard(
+    recovery: PendingVoiceRecoveryUiState,
+    supportsAudioRetry: Boolean,
+    isBusy: Boolean,
+    onRetryAsText: (String) -> Unit,
+    onRetryAudio: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    var editedTranscript by remember(recovery.sessionId, recovery.transcriptDraft) {
+        mutableStateOf(recovery.transcriptDraft)
+    }
+    Surface(
+        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.92f),
+        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+        shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("pending_voice_recovery_card")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "بازیابی پیام صوتی ناموفق (${recovery.errorCategory.name})",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.weight(1f)
+                )
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.size(48.dp)
+                ) {
+                    Icon(Icons.Rounded.Close, contentDescription = "بستن کارت بازیابی")
+                }
+            }
+            Text(
+                text = recovery.errorMessageFa,
+                style = MaterialTheme.typography.bodySmall
+            )
+            OutlinedTextField(
+                value = editedTranscript,
+                onValueChange = { editedTranscript = it },
+                label = { Text("متن قابل ویرایش پیام صوتی") },
+                placeholder = { Text("در صورت نیاز متن را اصلاح و ارسال کن...") },
+                maxLines = 3,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("voice_recovery_text_input")
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Button(
+                    onClick = { onRetryAsText(editedTranscript) },
+                    enabled = !isBusy && editedTranscript.isNotBlank(),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("voice_recovery_retry_text_button")
+                ) {
+                    Text("تلاش مجدد با متن")
+                }
+                if (supportsAudioRetry) {
+                    OutlinedButton(
+                        onClick = onRetryAudio,
+                        enabled = !isBusy,
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("voice_recovery_retry_audio_button")
+                    ) {
+                        Text("ارسال مجدد صوت")
+                    }
+                }
+            }
+        }
+    }
+}

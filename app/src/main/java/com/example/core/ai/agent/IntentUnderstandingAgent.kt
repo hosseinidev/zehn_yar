@@ -52,7 +52,9 @@ class IntentUnderstandingAgent {
         if (containsAny(lower, listOf("عقب افتاده", "جا مونده", "چی بود", "کجا بود", "پیدا کن", "جستجو", "جست و جو", "کارهام چیا", "لیست کار"))) {
             return IntentClassification(UserIntentType.QUERY_OR_SEARCH, normalized)
         }
-        if (containsAny(lower, listOf("برنامه امروز", "برنامه ریزی امروز", "برنامه ریزی کن", "چیکار کنم امروز"))) {
+        if (!isComplexGoalOrProject(lower) &&
+            containsAny(lower, listOf("برنامه امروز", "برنامه ریزی امروز", "برنامه ریزی کن", "چیکار کنم امروز"))
+        ) {
             return IntentClassification(UserIntentType.DAILY_PLANNING, normalized)
         }
         if (containsAny(

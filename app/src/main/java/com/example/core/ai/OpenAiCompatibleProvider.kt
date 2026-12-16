@@ -20,27 +20,66 @@ class OpenAiCompatibleProvider(
     override val providerId: AiProviderId,
     private val baseUrlProvider: () -> String,
     private val apiKeyProvider: () -> String,
-    private val requiresApiKey: Boolean = true
+    private val requiresApiKey: Boolean = true,
+    private val client: OkHttpClient = defaultClient
 ) : AiProvider {
-
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(25, TimeUnit.SECONDS)
-        .writeTimeout(15, TimeUnit.SECONDS)
-        .build()
 
     override suspend fun generateStructuredReply(request: AiTurnRequest): AiProviderResult {
         val startMs = System.currentTimeMillis()
+        val modelId = request.preferredModelId.trim()
         val apiKey = apiKeyProvider().trim()
+
         if (requiresApiKey && apiKey.isBlank()) {
+            val cat = AiErrorCategory.AUTH_FAILURE
+            val meta = AiDiagnosticMetadata(
+                requestId = request.requestId,
+                providerId = providerId,
+                modelId = modelId,
+                processingStage = "OPENAI_COMPAT_AUTH_PRECHECK",
+                errorCategory = cat
+            )
+            AiDiagnosticsRecorder.record(meta)
             return AiProviderResult.Failure(
                 providerId = providerId,
-                modelId = request.preferredModelId,
+                modelId = modelId,
                 message = "کلید API برای ${providerId.displayNameFa} تنظیم نشده است.",
                 isTransient = false,
-                latencyMs = 0
+                latencyMs = 0,
+                errorCategory = cat,
+                diagnostics = meta
             )
         }
+
+        val caps = AiModelCapabilityRegistry.resolve(providerId, modelId)
+        if (!caps.availableForCurrentProvider || (request.requireAudioInput && !caps.supportsAudioInput)) {
+            val cat = if (request.requireAudioInput && !caps.supportsAudioInput) {
+                AiErrorCategory.UNSUPPORTED_MODALITY
+            } else {
+                AiErrorCategory.INVALID_MODEL
+            }
+            val meta = AiDiagnosticMetadata(
+                requestId = request.requestId,
+                providerId = providerId,
+                modelId = modelId,
+                processingStage = "OPENAI_COMPAT_CAPABILITY",
+                errorCategory = cat
+            )
+            AiDiagnosticsRecorder.record(meta)
+            return AiProviderResult.Failure(
+                providerId = providerId,
+                modelId = modelId,
+                message = AiErrorClassifier.friendlyMessageFa(cat, modelId, request.requireAudioInput),
+                isTransient = false,
+                latencyMs = System.currentTimeMillis() - startMs,
+                errorCategory = cat,
+                diagnostics = meta
+            )
+        }
+
+        val compatParams = AiModelCapabilityRegistry.buildCompatibleParams(
+            capabilities = caps,
+            requireStructuredOutput = true
+        )
 
         val jsonSchemaHint = """
 خروجی را دقیقاً در قالب یک JSON معتبر با این ساختار برگردان (بدون متن اضافی):
@@ -75,9 +114,9 @@ class OpenAiCompatibleProvider(
 """.trimIndent()
 
         val payload = JSONObject().apply {
-            put("model", request.preferredModelId)
-            put("temperature", 0.2)
-            put("max_tokens", 4096)
+            put("model", modelId)
+            compatParams.temperature?.let { put("temperature", it) }
+            put("max_tokens", compatParams.maxOutputTokens)
             put("messages", JSONArray().apply {
                 put(JSONObject().apply {
                     put("role", "system")
@@ -92,12 +131,23 @@ class OpenAiCompatibleProvider(
 
         val rawBase = baseUrlProvider().trim().trimEnd('/')
         if (!AiEndpointValidator.isAllowedEndpointUrl(rawBase)) {
+            val cat = AiErrorCategory.NETWORK_FAILURE
+            val meta = AiDiagnosticMetadata(
+                requestId = request.requestId,
+                providerId = providerId,
+                modelId = modelId,
+                processingStage = "OPENAI_COMPAT_ENDPOINT_CHECK",
+                errorCategory = cat
+            )
+            AiDiagnosticsRecorder.record(meta)
             return AiProviderResult.Failure(
                 providerId = providerId,
-                modelId = request.preferredModelId,
+                modelId = modelId,
                 message = "برای امنیت داده‌ها، آدرس سرور خارجی باید با https:// شروع شود (http فقط برای سرور محلی مجاز است).",
                 isTransient = false,
-                latencyMs = 0
+                latencyMs = 0,
+                errorCategory = cat,
+                diagnostics = meta
             )
         }
 
@@ -118,46 +168,110 @@ class OpenAiCompatibleProvider(
                         reqBuilder.header("X-Title", "ZehnYar ADHD Assistant")
                     }
 
-                    client.newCall(reqBuilder.build()).execute().use { resp ->
+                    client.newCall(reqBuilder.build()).awaitCancellable().use { resp ->
                         val bodyStr = resp.body?.string().orEmpty()
                         val latency = System.currentTimeMillis() - startMs
                         if (!resp.isSuccessful) {
-                            val isTransient = resp.code in listOf(408, 429, 500, 502, 503, 504)
+                            val cat = AiErrorClassifier.classifyHttpStatus(resp.code, bodyStr)
+                            val meta = AiDiagnosticMetadata(
+                                requestId = request.requestId,
+                                providerId = providerId,
+                                modelId = modelId,
+                                processingStage = "OPENAI_COMPAT_HTTP_${resp.code}",
+                                latencyMs = latency,
+                                errorCategory = cat
+                            )
+                            AiDiagnosticsRecorder.record(meta)
                             return@withContext AiProviderResult.Failure(
                                 providerId = providerId,
-                                modelId = request.preferredModelId,
-                                message = "خطای سرویس (${resp.code}): ${toFriendlyAiErrorFa(bodyStr.take(120))}",
-                                isTransient = isTransient,
-                                latencyMs = latency
+                                modelId = modelId,
+                                message = "خطای سرویس (${resp.code}): ${AiErrorClassifier.friendlyMessageFa(cat, bodyStr.take(120))}",
+                                isTransient = AiErrorClassifier.isRetryableCategory(cat),
+                                latencyMs = latency,
+                                errorCategory = cat,
+                                diagnostics = meta
                             )
                         }
+
                         val root = JSONObject(bodyStr)
-                        val content = root.optJSONArray("choices")
-                            ?.optJSONObject(0)
+                        val choice0 = root.optJSONArray("choices")?.optJSONObject(0)
+                        val finishReason = choice0?.optString("finish_reason")?.uppercase().orEmpty()
+                        val content = choice0
                             ?.optJSONObject("message")
                             ?.optString("content")
                             .orEmpty()
 
                         if (content.isBlank()) {
+                            val cat = AiErrorCategory.EMPTY_RESPONSE
+                            val meta = AiDiagnosticMetadata(
+                                requestId = request.requestId,
+                                providerId = providerId,
+                                modelId = modelId,
+                                processingStage = "OPENAI_COMPAT_EMPTY",
+                                latencyMs = latency,
+                                finishReason = finishReason.ifBlank { "EMPTY" },
+                                errorCategory = cat
+                            )
+                            AiDiagnosticsRecorder.record(meta)
                             return@withContext AiProviderResult.Failure(
                                 providerId = providerId,
-                                modelId = request.preferredModelId,
-                                message = "پاسخ خالی از سرویس دریافت شد.",
+                                modelId = modelId,
+                                message = AiErrorClassifier.friendlyMessageFa(cat),
                                 isTransient = true,
-                                latencyMs = latency
+                                latencyMs = latency,
+                                errorCategory = cat,
+                                diagnostics = meta
                             )
                         }
 
-                        val structured = runCatching { AiJsonParser.parseStructuredReply(content) }
-                            .getOrElse {
-                                AiStructuredReply(assistantReplyFa = content.trim())
+                        val parsed = runCatching { AiJsonParser.parseStructuredReplyDetailed(content) }
+                        if (parsed.isFailure || parsed.getOrNull()?.isTruncatedOrIncomplete == true) {
+                            val looksLikeBrokenJson = content.trimStart().startsWith("{") || content.trimStart().startsWith("```")
+                            if (request.requireStructuredAction || looksLikeBrokenJson || finishReason == "LENGTH") {
+                                val cat = if (finishReason == "LENGTH") AiErrorCategory.MAX_TOKENS else AiErrorCategory.INVALID_JSON
+                                val meta = AiDiagnosticMetadata(
+                                    requestId = request.requestId,
+                                    providerId = providerId,
+                                    modelId = modelId,
+                                    processingStage = "OPENAI_COMPAT_PARSE_FAIL",
+                                    latencyMs = latency,
+                                    finishReason = finishReason.ifBlank { null },
+                                    errorCategory = cat
+                                )
+                                AiDiagnosticsRecorder.record(meta)
+                                return@withContext AiProviderResult.Failure(
+                                    providerId = providerId,
+                                    modelId = modelId,
+                                    message = AiErrorClassifier.friendlyMessageFa(cat),
+                                    isTransient = true,
+                                    latencyMs = latency,
+                                    errorCategory = cat,
+                                    diagnostics = meta
+                                )
                             }
+                        }
+
+                        val structured = parsed.getOrNull()?.reply
+                            ?: AiStructuredReply(assistantReplyFa = content.trim())
+                        val okMeta = AiDiagnosticMetadata(
+                            requestId = request.requestId,
+                            providerId = providerId,
+                            modelId = modelId,
+                            processingStage = "OPENAI_COMPAT_OK",
+                            latencyMs = latency,
+                            finishReason = finishReason.ifBlank { "STOP" },
+                            errorCategory = AiErrorCategory.NONE
+                        )
+                        AiDiagnosticsRecorder.record(okMeta)
                         AiProviderResult.Success(
                             structured = structured,
                             providerId = providerId,
-                            modelId = request.preferredModelId,
+                            modelId = modelId,
                             latencyMs = latency,
-                            rawOutputLength = content.length
+                            rawOutputLength = content.length,
+                            requestedModelId = modelId,
+                            actualResponderModelId = modelId,
+                            diagnostics = okMeta
                         )
                     }
                 }
@@ -166,13 +280,35 @@ class OpenAiCompatibleProvider(
             throw e
         } catch (e: Exception) {
             Log.e(TAG, "Provider $providerId failed", e)
+            val classified = AiErrorClassifier.classifyThrowable(e)
+            val meta = AiDiagnosticMetadata(
+                requestId = request.requestId,
+                providerId = providerId,
+                modelId = modelId,
+                processingStage = "OPENAI_COMPAT_EXCEPTION",
+                latencyMs = System.currentTimeMillis() - startMs,
+                errorCategory = classified.category
+            )
+            AiDiagnosticsRecorder.record(meta)
             AiProviderResult.Failure(
                 providerId = providerId,
-                modelId = request.preferredModelId,
-                message = toFriendlyAiErrorFa(e.localizedMessage),
-                isTransient = true,
-                latencyMs = System.currentTimeMillis() - startMs
+                modelId = modelId,
+                message = classified.friendlyMessageFa,
+                isTransient = classified.retryable,
+                latencyMs = meta.latencyMs,
+                errorCategory = classified.category,
+                diagnostics = meta
             )
+        }
+    }
+
+    companion object {
+        private val defaultClient: OkHttpClient by lazy {
+            OkHttpClient.Builder()
+                .connectTimeout(15, TimeUnit.SECONDS)
+                .readTimeout(25, TimeUnit.SECONDS)
+                .writeTimeout(15, TimeUnit.SECONDS)
+                .build()
         }
     }
 }
@@ -231,14 +367,14 @@ object AiModelFetcher {
                         fetchOllamaTagsOrV1Models(cleanBase)
                     }
                     AiProviderId.FIREBASE_GEMINI -> AiModelCatalog.firebaseModels.map { it.id }
-                    AiProviderId.OFFLINE_NLP -> listOf("persian-offline-parser-v1")
+                    AiProviderId.OFFLINE_NLP -> listOf("persian-offline-parser-v2")
                     AiProviderId.GEMINI_DIRECT -> emptyList()
                 }
             }
         }
     }
 
-    private fun fetchOpenAiStyleModels(
+    private suspend fun fetchOpenAiStyleModels(
         url: String,
         apiKey: String,
         prioritizeFreeSuffix: Boolean
@@ -247,7 +383,7 @@ object AiModelFetcher {
         if (apiKey.isNotBlank()) {
             reqBuilder.header("Authorization", "Bearer ${apiKey.trim()}")
         }
-        client.newCall(reqBuilder.build()).execute().use { resp ->
+        client.newCall(reqBuilder.build()).awaitCancellable().use { resp ->
             val bodyStr = resp.body?.string().orEmpty()
             if (!resp.isSuccessful) {
                 error("خطا در دریافت لیست مدل‌ها (کد ${resp.code})")
@@ -267,10 +403,10 @@ object AiModelFetcher {
         }
     }
 
-    private fun fetchOllamaTagsOrV1Models(cleanBase: String): List<String> {
+    private suspend fun fetchOllamaTagsOrV1Models(cleanBase: String): List<String> {
         val tagsReq = Request.Builder().url("$cleanBase/api/tags").get().build()
         runCatching {
-            client.newCall(tagsReq).execute().use { resp ->
+            client.newCall(tagsReq).awaitCancellable().use { resp ->
                 if (resp.isSuccessful) {
                     val arr = JSONObject(resp.body?.string().orEmpty()).optJSONArray("models") ?: JSONArray()
                     val names = mutableListOf<String>()
@@ -289,4 +425,3 @@ object AiModelFetcher {
         )
     }
 }
-

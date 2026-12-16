@@ -268,6 +268,8 @@ fun ZehnYarAppShell(
     var showQuickAddNote by remember { mutableStateOf(false) }
     var editingNote by remember { mutableStateOf<NoteEntity?>(null) }
     var activeAlarmReminder by remember { mutableStateOf<ReminderEntity?>(null) }
+    var explicitlyRemovedTaskReminders by remember { mutableStateOf(false) }
+    val activeAlarmQueue by ReminderAlarmBus.activeQueue.collectAsStateWithLifecycle()
 
     // Keep foreground state, timezone, and lockscreen alarm permissions synced
     DisposableEffect(lifecycleOwner, viewModel) {
@@ -295,11 +297,28 @@ fun ZehnYarAppShell(
         }
     }
 
+    LaunchedEffect(activeAlarmQueue, uiState.reminders) {
+        val nextQueuedId = activeAlarmQueue.firstOrNull()
+        if (nextQueuedId != null) {
+            if (activeAlarmReminder?.id != nextQueuedId) {
+                val matched = viewModel.uiState.value.reminders.firstOrNull { it.id == nextQueuedId }
+                    ?: viewModel.repo.getReminderById(nextQueuedId)
+                if (matched != null) {
+                    activeAlarmReminder = matched
+                } else {
+                    ReminderAlarmBus.acknowledgeDismissed(nextQueuedId)
+                }
+            }
+        } else {
+            activeAlarmReminder = null
+        }
+    }
+
     LaunchedEffect(viewModel) {
         ReminderAlarmBus.triggeredReminderIds.collect { remId ->
             val matched = viewModel.uiState.value.reminders.firstOrNull { it.id == remId }
                 ?: viewModel.repo.getReminderById(remId)
-            if (matched != null) {
+            if (matched != null && activeAlarmReminder == null) {
                 activeAlarmReminder = matched
             }
         }
@@ -368,6 +387,35 @@ fun ZehnYarAppShell(
         viewModel.dismissBanner()
     }
 
+    // Render Foreground Alarm Dialog globally BEFORE subscreen early returns (`P4-ALARM-01`)
+    activeAlarmReminder?.let { alarmRem ->
+        ForegroundReminderAlarmDialog(
+            reminder = alarmRem,
+            timeZoneId = uiState.prefs.timeZoneId,
+            usePersianDigits = uiState.prefs.usePersianDigits,
+            onMarkDone = {
+                viewModel.completeReminderById(alarmRem.id)
+                activeAlarmReminder = null
+            },
+            onSnooze = { minutes ->
+                viewModel.snoozeReminder(alarmRem.id, minutes)
+                activeAlarmReminder = null
+            },
+            onDismiss = {
+                viewModel.dismissActiveAlarmReminder(alarmRem.id)
+                activeAlarmReminder = null
+            },
+            onOpenDetails = {
+                viewModel.dismissActiveAlarmReminder(alarmRem.id)
+                activeAlarmReminder = null
+                activeSubScreen = SubScreen.NONE
+                currentTab = AppTab.LISTS
+                openListsRemindersTab = true
+                editingReminder = alarmRem
+            }
+        )
+    }
+
     when (activeSubScreen) {
         SubScreen.SETTINGS -> {
             BackHandler { activeSubScreen = SubScreen.NONE }
@@ -409,7 +457,26 @@ fun ZehnYarAppShell(
                 onSaveScheduleSettings = { tz, ws, we, maxF, brk, pd, tts, autoTz ->
                     viewModel.updateSchedulePreferences(tz, ws, we, maxF, brk, pd, tts, autoTz)
                 },
-                onClearAllLogs = { viewModel.clearAllAssistantMemoryAndChat() }
+                onClearAllLogs = { viewModel.clearAllAssistantMemoryAndChat() },
+                reminderHealthReport = uiState.reminderHealthReport,
+                onOpenChannelSettings = { viewModel.openChannelSettings(it) },
+                onScheduleRealTestReminder60s = {
+                    ensureNotificationPermissionIfNeeded()
+                    viewModel.scheduleRealTestReminder60s()
+                },
+                onCleanupTestReminders = { viewModel.cleanupTestReminders() },
+                isTestingAiConnection = uiState.isTestingAiConnection,
+                lastAiDiagnosticReport = uiState.lastAiDiagnosticReport,
+                onSelectActiveProviderChecked = { pid -> viewModel.selectActiveProviderChecked(pid) },
+                onSaveAiSettingsChecked = { active, failover, gdEn, gdK, gdM, fbEn, fbM, orEn, orK, orM, nvEn, nvK, nvM, olEn, olU, olM ->
+                    viewModel.saveAiProviderSettingsChecked(
+                        active, failover, gdEn, gdK, gdM, fbEn, fbM, orEn, orK, orM, nvEn, nvK, nvM, olEn, olU, olM
+                    )
+                },
+                onTestAiProviderConnection = { pid, draftPrefs ->
+                    viewModel.testAiProviderConnection(pid, draftPrefs)
+                },
+                onRestoreLastWorkingAiConfig = { viewModel.restoreLastWorkingAiConfig() }
             )
             return
         }
@@ -464,6 +531,7 @@ fun ZehnYarAppShell(
             onDismiss = {
                 taskEditorListKey = null
                 editingTask = null
+                explicitlyRemovedTaskReminders = false
             },
             onSave = { title, desc, listKey, cat, prio, est, schedUtc, fixed, rec, interval, hint, rems ->
                 if (schedUtc != null || rems.isNotEmpty()) ensureNotificationPermissionIfNeeded()
@@ -480,9 +548,11 @@ fun ZehnYarAppShell(
                     recurrenceRule = rec,
                     recurrenceInterval = interval,
                     nextStepHint = hint,
-                    reminderDrafts = rems
+                    reminderDrafts = rems,
+                    explicitlyRemovedAllReminders = explicitlyRemovedTaskReminders
                 )
-            }
+            },
+            onExplicitlyRemovedRemindersChange = { explicitlyRemovedTaskReminders = it }
         )
     }
 
@@ -553,32 +623,7 @@ fun ZehnYarAppShell(
         )
     }
 
-    activeAlarmReminder?.let { alarmRem ->
-        ForegroundReminderAlarmDialog(
-            reminder = alarmRem,
-            timeZoneId = uiState.prefs.timeZoneId,
-            usePersianDigits = uiState.prefs.usePersianDigits,
-            onMarkDone = {
-                viewModel.completeReminderById(alarmRem.id)
-                activeAlarmReminder = null
-            },
-            onSnooze = { minutes ->
-                viewModel.snoozeReminder(alarmRem.id, minutes)
-                activeAlarmReminder = null
-            },
-            onDismiss = {
-                viewModel.dismissActiveAlarmReminder(alarmRem.id)
-                activeAlarmReminder = null
-            },
-            onOpenDetails = {
-                viewModel.dismissActiveAlarmReminder(alarmRem.id)
-                activeAlarmReminder = null
-                currentTab = AppTab.LISTS
-                openListsRemindersTab = true
-                editingReminder = alarmRem
-            }
-        )
-    }
+    // ForegroundReminderAlarmDialog is now rendered globally before subscreen early returns above.
 
     LiquidAmbientBackground {
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -762,7 +807,20 @@ fun ZehnYarAppShell(
                             onConfirmProposedPlan = { viewModel.confirmProposedPlan() },
                             onRejectProposedPlan = { viewModel.rejectProposedPlan() },
                             onClearChat = { viewModel.clearChatHistory() },
-                            onOpenSettings = { activeSubScreen = SubScreen.SETTINGS }
+                            onOpenSettings = { activeSubScreen = SubScreen.SETTINGS },
+                            onSendVoiceAudioWithSession = { bytes, mime, sessionId ->
+                                ensureNotificationPermissionIfNeeded()
+                                viewModel.sendVoiceAudio(bytes, mime, sessionId)
+                            },
+                            onRetryPendingVoiceText = { edited ->
+                                ensureNotificationPermissionIfNeeded()
+                                viewModel.retryPendingVoiceAsText(edited)
+                            },
+                            onRetryPendingVoiceAudio = {
+                                ensureNotificationPermissionIfNeeded()
+                                viewModel.retryPendingVoiceAudio()
+                            },
+                            onDismissPendingVoiceRecovery = { viewModel.dismissPendingVoiceRecovery() }
                         )
 
                         AppTab.LISTS -> DualListsScreen(

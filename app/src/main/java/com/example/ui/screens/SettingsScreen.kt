@@ -66,10 +66,12 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.core.ai.ProviderDiagnosticReport
 import com.example.core.data.db.TaskPriority
 import com.example.core.data.prefs.AiProviderId
 import com.example.core.data.prefs.ReminderAlertMode
 import com.example.core.data.prefs.UserPreferences
+import com.example.core.data.repo.ReminderHealthReport
 import com.example.core.time.JalaliCalendar
 import com.example.reminders.ReminderCapabilities
 import com.example.ui.theme.LiquidAmbientBackground
@@ -151,7 +153,20 @@ fun SettingsScreen(
         ttsEnabled: Boolean,
         autoSyncDeviceTimeZone: Boolean
     ) -> Unit,
-    onClearAllLogs: () -> Unit
+    onClearAllLogs: () -> Unit,
+    reminderHealthReport: ReminderHealthReport = ReminderHealthReport(),
+    onOpenChannelSettings: (String) -> Unit = {},
+    onScheduleRealTestReminder60s: () -> Unit = {},
+    onCleanupTestReminders: () -> Unit = {},
+    isTestingAiConnection: Boolean = false,
+    lastAiDiagnosticReport: ProviderDiagnosticReport? = null,
+    onSelectActiveProviderChecked: (suspend (AiProviderId) -> Result<Unit>)? = null,
+    onSaveAiSettingsChecked: (suspend (
+        AiProviderId, Boolean, Boolean, String, String, Boolean, String,
+        Boolean, String, String, Boolean, String, String, Boolean, String, String
+    ) -> Result<Unit>)? = null,
+    onTestAiProviderConnection: (suspend (AiProviderId, UserPreferences) -> ProviderDiagnosticReport)? = null,
+    onRestoreLastWorkingAiConfig: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -210,6 +225,25 @@ fun SettingsScreen(
         scope.launch { localSnackbar.showSnackbar(msg) }
     }
 
+    fun buildCandidateAiPrefs(targetProvider: AiProviderId = activeProvider): UserPreferences = prefs.copy(
+        activeProvider = targetProvider,
+        autoFailoverEnabled = autoFailover,
+        geminiDirectEnabled = geminiDirectEnabled,
+        geminiDirectApiKey = geminiDirectKey.trim(),
+        geminiDirectModelId = geminiDirectModel.trim().ifBlank { "gemini-2.5-flash" },
+        firebaseGeminiEnabled = firebaseEnabled,
+        firebaseModelId = firebaseModel.trim().ifBlank { "gemini-4-hydrogen" },
+        openRouterEnabled = openRouterEnabled,
+        openRouterApiKey = openRouterKey.trim(),
+        openRouterModelId = openRouterModel.trim(),
+        nvidiaEnabled = nvidiaEnabled,
+        nvidiaApiKey = nvidiaKey.trim(),
+        nvidiaModelId = nvidiaModel.trim(),
+        localOllamaEnabled = ollamaEnabled,
+        localOllamaUrl = ollamaUrl.trim().ifBlank { "http://10.0.2.2:11434" },
+        localOllamaModelId = ollamaModel.trim().ifBlank { "qwen2.5:7b" }
+    )
+
     fun saveAllSections() {
         onSetOfflineDictationImmediate(preferOfflineDictation)
         onSavePersonalizationSettings(
@@ -219,14 +253,6 @@ fun SettingsScreen(
         )
         onSaveAlertSettings(
             alertMode, leadMinutes, quietEnabled, quietStart, quietEnd, customReminderMsg
-        )
-        onSaveAiSettings(
-            activeProvider, autoFailover,
-            geminiDirectEnabled, geminiDirectKey, geminiDirectModel,
-            firebaseEnabled, firebaseModel,
-            openRouterEnabled, openRouterKey, openRouterModel,
-            nvidiaEnabled, nvidiaKey, nvidiaModel,
-            ollamaEnabled, ollamaUrl, ollamaModel
         )
         onSaveScheduleSettings(
             if (autoSyncTz) JalaliCalendar.deviceZoneId() else timeZoneId,
@@ -238,7 +264,35 @@ fun SettingsScreen(
             ttsEnabled,
             autoSyncTz
         )
-        showLocalToast("تمام تنظیمات ذخیره و اعمال شد.")
+        val checkedSaver = onSaveAiSettingsChecked
+        if (checkedSaver != null) {
+            scope.launch {
+                val res = checkedSaver(
+                    activeProvider, autoFailover,
+                    geminiDirectEnabled, geminiDirectKey, geminiDirectModel,
+                    firebaseEnabled, firebaseModel,
+                    openRouterEnabled, openRouterKey, openRouterModel,
+                    nvidiaEnabled, nvidiaKey, nvidiaModel,
+                    ollamaEnabled, ollamaUrl, ollamaModel
+                )
+                showLocalToast(
+                    res.fold(
+                        onSuccess = { "تمام تنظیمات با موفقیت ذخیره و اعمال شد." },
+                        onFailure = { "بخش عمومی ذخیره شد، اما تنظیمات هوش مصنوعی خطا داشت: ${it.message.orEmpty()}" }
+                    )
+                )
+            }
+        } else {
+            onSaveAiSettings(
+                activeProvider, autoFailover,
+                geminiDirectEnabled, geminiDirectKey, geminiDirectModel,
+                firebaseEnabled, firebaseModel,
+                openRouterEnabled, openRouterKey, openRouterModel,
+                nvidiaEnabled, nvidiaKey, nvidiaModel,
+                ollamaEnabled, ollamaUrl, ollamaModel
+            )
+            showLocalToast("تمام تنظیمات ذخیره و اعمال شد.")
+        }
     }
 
     LiquidAmbientBackground {
@@ -786,7 +840,7 @@ fun SettingsScreen(
                             modifier = Modifier.fillMaxWidth()
                         )
 
-                        // Lock-screen & Alarm Readiness Diagnostics
+                        // 14-point Reminder Health Dashboard & 60s Real Test Alarm (`BUG-P4-04`)
                         Surface(
                             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
                             shape = RoundedCornerShape(16.dp),
@@ -799,14 +853,14 @@ fun SettingsScreen(
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Text(
-                                    text = "وضعیت یادآور در صفحه قفل و آزمایش زنگ",
+                                    text = "سلامت سیستم یادآوری و آزمایش زنگ",
                                     style = MaterialTheme.typography.labelLarge,
                                     color = MaterialTheme.colorScheme.onSurface,
                                     fontWeight = FontWeight.Bold
                                 )
                                 CapabilityStatusRow(
-                                    title = "مجوز نمایش اعلان‌ها",
-                                    ready = reminderCapabilities.postNotificationsGranted,
+                                    title = "مجوز نمایش اعلان‌ها (POST_NOTIFICATIONS)",
+                                    ready = reminderHealthReport.postNotificationsGranted && reminderCapabilities.postNotificationsGranted,
                                     actionLabel = "فعال‌سازی",
                                     onFix = {
                                         onRequestNotificationPermission()
@@ -814,17 +868,120 @@ fun SettingsScreen(
                                     }
                                 )
                                 CapabilityStatusRow(
+                                    title = "اعلان‌های برنامه در سیستم",
+                                    ready = reminderHealthReport.appNotificationsEnabled,
+                                    actionLabel = "تنظیمات اعلان",
+                                    onFix = onOpenNotificationSettings
+                                )
+                                CapabilityStatusRow(
                                     title = "مجوز آلارم دقیق در حالت خواب دستگاه",
-                                    ready = reminderCapabilities.exactAlarmsAllowed,
+                                    ready = reminderHealthReport.exactAlarmsAllowed && reminderCapabilities.exactAlarmsAllowed,
                                     actionLabel = "باز کردن تنظیمات",
                                     onFix = onOpenExactAlarmSettings
                                 )
                                 CapabilityStatusRow(
                                     title = "آزادی از محدودیت بهینه‌سازی باتری",
-                                    ready = reminderCapabilities.batteryOptimizationIgnored,
+                                    ready = reminderHealthReport.batteryOptimizationIgnored && reminderCapabilities.batteryOptimizationIgnored,
                                     actionLabel = "تنظیم باتری",
                                     onFix = onOpenBatteryOptimizationSettings
                                 )
+
+                                Text(
+                                    text = "وضعیت ساعات سکوت: " +
+                                        if (reminderHealthReport.isInQuietHoursNow) {
+                                            "هم‌اکنون در ساعت سکوت (${reminderHealthReport.quietHoursRangeFa})"
+                                        } else {
+                                            "غیرفعال در این لحظه (${reminderHealthReport.quietHoursRangeFa.ifBlank { "تنظیم نشده" }})"
+                                        },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (reminderHealthReport.isInQuietHoursNow) {
+                                        MaterialTheme.colorScheme.tertiary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    }
+                                )
+
+                                if (reminderHealthReport.channelStatuses.isNotEmpty()) {
+                                    Text(
+                                        text = "وضعیت کانال‌های اعلان:",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    reminderHealthReport.channelStatuses.forEach { ch ->
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = "${ch.nameFa}: " +
+                                                    if (ch.isBlocked) "مسدود/بی‌صدا" else "فعال (اهمیت ${ch.importance})",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = if (ch.isBlocked) {
+                                                    MaterialTheme.colorScheme.error
+                                                } else {
+                                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                                },
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            TextButton(
+                                                onClick = { onOpenChannelSettings(ch.channelId) },
+                                                modifier = Modifier.heightIn(min = 48.dp)
+                                            ) {
+                                                Text("تنظیم کانال")
+                                            }
+                                        }
+                                    }
+                                }
+
+                                val nowHealth = System.currentTimeMillis()
+                                val fmtTime: (Long?) -> String = { ts ->
+                                    if (ts == null || ts <= 0L) "هنوز ثبت نشده"
+                                    else JalaliCalendar.formatRelativeDateTimeFa(ts, nowHealth, prefs.timeZoneId, persianDigits)
+                                }
+                                Text(
+                                    text = "آخرین زمان‌بندی: ${fmtTime(reminderHealthReport.lastReminderScheduledAtUtc)} (" +
+                                        (if (reminderHealthReport.lastReminderScheduleExact) "دقیق" else "تقریبی") + ")",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                if (reminderHealthReport.lastReminderScheduleError.isNotBlank()) {
+                                    Text(
+                                        text = "آخرین خطای زمان‌بندی: ${reminderHealthReport.lastReminderScheduleError}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.error
+                                    )
+                                }
+                                Text(
+                                    text = "آخرین اجرا (Trigger): ${fmtTime(reminderHealthReport.lastReminderTriggeredAtUtc)} | آخرین درخواست اعلان: ${fmtTime(reminderHealthReport.lastNotificationRequestedAtUtc)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                if (reminderHealthReport.lastNotificationChannelId.isNotBlank()) {
+                                    Text(
+                                        text = "آخرین کانال اعلان: ${reminderHealthReport.lastNotificationChannelId}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                if (reminderHealthReport.lastNotificationSkipReasonFa.isNotBlank()) {
+                                    Text(
+                                        text = "دلیل رد/عدم نمایش اعلان: ${reminderHealthReport.lastNotificationSkipReasonFa}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.error
+                                    )
+                                }
+                                val nextRemText = if (reminderHealthReport.nextUpcomingReminderAtUtc != null) {
+                                    "${reminderHealthReport.nextUpcomingReminderTitle} (${fmtTime(reminderHealthReport.nextUpcomingReminderAtUtc)})"
+                                } else {
+                                    "یادآور فعالی در پیش نیست"
+                                }
+                                Text(
+                                    text = "یادآورهای فعال کاربر: ${JalaliCalendar.toPersianDigits(reminderHealthReport.activeUserReminderCount.toString())} | بعدی: $nextRemText",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+
                                 OutlinedButton(
                                     onClick = onTestReminderNotification,
                                     modifier = Modifier
@@ -835,6 +992,32 @@ fun SettingsScreen(
                                     Icon(Icons.Rounded.Alarm, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(8.dp))
                                     Text("ارسال اعلان آزمایشی یادآور")
+                                }
+
+                                OutlinedButton(
+                                    onClick = onScheduleRealTestReminder60s,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .testTag("schedule_real_test_reminder_button")
+                                ) {
+                                    Icon(Icons.Rounded.NotificationsActive, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("آزمایش واقعی یادآور زمان‌بندی‌شده (۶۰ ثانیه)")
+                                }
+
+                                if (reminderHealthReport.activeTestReminderCount > 0) {
+                                    TextButton(
+                                        onClick = onCleanupTestReminders,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 48.dp)
+                                            .testTag("cleanup_test_reminders_button")
+                                    ) {
+                                        Text(
+                                            "پاک کردن آزمایش‌ها (${JalaliCalendar.toPersianDigits(reminderHealthReport.activeTestReminderCount.toString())})"
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -857,13 +1040,26 @@ fun SettingsScreen(
                 }
             }
 
-            // 4. AI Providers, Live Model Fetch & Keystore Security
+            // 4. AI Providers, Live Model Fetch, Connection Diagnostics & Keystore Security
             settingsAiProvidersSection(
                 activeProvider = activeProvider,
                 onSelectActiveProvider = { pid ->
                     activeProvider = pid
-                    onSelectActiveProviderImmediate(pid)
-                    showLocalToast("ارائه‌دهنده اصلی روی «${pid.displayNameFa}» ذخیره شد.")
+                    val checkedSelector = onSelectActiveProviderChecked
+                    if (checkedSelector != null) {
+                        scope.launch {
+                            val res = checkedSelector(pid)
+                            showLocalToast(
+                                res.fold(
+                                    onSuccess = { "ارائه‌دهنده اصلی روی «${pid.displayNameFa}» ذخیره شد." },
+                                    onFailure = { it.message ?: "پیش از فعال‌سازی، تنظیمات «${pid.displayNameFa}» را تکمیل و ذخیره کن." }
+                                )
+                            )
+                        }
+                    } else {
+                        onSelectActiveProviderImmediate(pid)
+                        showLocalToast("ارائه‌دهنده اصلی روی «${pid.displayNameFa}» تغییر یافت.")
+                    }
                 },
                 autoFailover = autoFailover,
                 onAutoFailoverChange = { autoFailover = it },
@@ -897,15 +1093,50 @@ fun SettingsScreen(
                 onOllamaModelChange = { ollamaModel = it },
                 onFetchModels = onFetchModels,
                 onSaveAiClick = {
-                    onSaveAiSettings(
-                        activeProvider, autoFailover,
-                        geminiDirectEnabled, geminiDirectKey, geminiDirectModel,
-                        firebaseEnabled, firebaseModel,
-                        openRouterEnabled, openRouterKey, openRouterModel,
-                        nvidiaEnabled, nvidiaKey, nvidiaModel,
-                        ollamaEnabled, ollamaUrl, ollamaModel
-                    )
-                    showLocalToast("تنظیمات هوش مصنوعی با امنیت ذخیره شد.")
+                    val checkedSaver = onSaveAiSettingsChecked
+                    if (checkedSaver != null) {
+                        scope.launch {
+                            val res = checkedSaver(
+                                activeProvider, autoFailover,
+                                geminiDirectEnabled, geminiDirectKey, geminiDirectModel,
+                                firebaseEnabled, firebaseModel,
+                                openRouterEnabled, openRouterKey, openRouterModel,
+                                nvidiaEnabled, nvidiaKey, nvidiaModel,
+                                ollamaEnabled, ollamaUrl, ollamaModel
+                            )
+                            showLocalToast(
+                                res.fold(
+                                    onSuccess = { "تنظیمات هوش مصنوعی با امنیت ذخیره شد." },
+                                    onFailure = { it.message ?: "ذخیره تنظیمات هوش مصنوعی ناموفق بود." }
+                                )
+                            )
+                        }
+                    } else {
+                        onSaveAiSettings(
+                            activeProvider, autoFailover,
+                            geminiDirectEnabled, geminiDirectKey, geminiDirectModel,
+                            firebaseEnabled, firebaseModel,
+                            openRouterEnabled, openRouterKey, openRouterModel,
+                            nvidiaEnabled, nvidiaKey, nvidiaModel,
+                            ollamaEnabled, ollamaUrl, ollamaModel
+                        )
+                        showLocalToast("تنظیمات هوش مصنوعی ذخیره شد.")
+                    }
+                },
+                isTestingConnection = isTestingAiConnection,
+                lastDiagnosticReport = lastAiDiagnosticReport,
+                lastKnownWorkingConfig = prefs.lastKnownWorkingAiConfig,
+                onTestConnectionClick = {
+                    val tester = onTestAiProviderConnection ?: return@settingsAiProvidersSection
+                    val candidate = buildCandidateAiPrefs(activeProvider)
+                    scope.launch {
+                        val report = tester(activeProvider, candidate)
+                        showLocalToast(report.summaryFa)
+                    }
+                },
+                onRestoreLastWorkingClick = {
+                    onRestoreLastWorkingAiConfig()
+                    showLocalToast("درخواست بازیابی آخرین تنظیمات سالم ارسال شد.")
                 }
             )
 

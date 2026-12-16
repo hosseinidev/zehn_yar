@@ -6,12 +6,29 @@ import com.example.core.data.db.TaskPriority
 
 enum class AgentExecutionState(val labelFa: String) {
     RECEIVED("دریافت پیام"),
+    VOICE_CAPTURED("ضبط صدا دریافت شد"),
+    AUDIO_VALIDATED("فایل صوتی معتبرسنجی شد"),
+    TRANSCRIBED("متن صوت استخراج شد"),
     ANALYZED("تحلیل نیت و بافت"),
+    ANALYZING("تحلیل نیت و بافت"),
+    INTENT_PARSED("نیت کاربر استخراج شد"),
+    TOOL_VALIDATED("ابزارها اعتبارسنجی شدند"),
     NEEDS_MORE_INFO("نیازمند تکمیل اطلاعات"),
+    AWAITING_MISSING_SLOT("در انتظار تکمیل زمان یا جزئیات"),
     AWAITING_CONFIRMATION("در انتظار تأیید برنامه"),
     EXECUTING("در حال ثبت و زمان‌بندی"),
+    TASK_SAVED("تسک ذخیره شد"),
+    REMINDER_SAVED("یادآور ذخیره شد"),
+    SCHEDULED("زمان‌بندی ثبت شد"),
+    SCHEDULED_EXACT("آلارم دقیق تنظیم شد"),
+    SCHEDULED_INEXACT("زمان‌بندی تقریبی تنظیم شد"),
+    BLOCKED_BY_PERMISSION("مسدود توسط مجوز سیستم"),
+    PARTIALLY_COMPLETED("اجرای ناقص با هشدار"),
+    VERIFIED("اجرا و راستی‌آزمایی شد"),
     SUCCEEDED("اجرا و راستی‌آزمایی شد"),
-    FAILED("خطای اعتبارسنجی یا اجرا")
+    CONFIRMED("تأیید و نهایی شد"),
+    FAILED("خطای اعتبارسنجی یا اجرا"),
+    CANCELLED("لغو شد")
 }
 
 enum class UserIntentType {
@@ -71,7 +88,8 @@ data class ExecutionVerificationResult(
     val createdReminderIds: List<Long> = emptyList(),
     val createdNoteIds: List<Long> = emptyList(),
     val verificationErrorFa: String? = null,
-    val summaryFa: String = ""
+    val summaryFa: String = "",
+    val executionStatus: AgentExecutionState = AgentExecutionState.SUCCEEDED
 )
 
 data class AgentTurnOutcome(
@@ -84,5 +102,9 @@ data class AgentTurnOutcome(
     val proposedPlan: ProposedTaskPlan? = null,
     val clarification: ClarifyingPromptState? = null,
     val pendingDeletion: PendingConfirmationAction? = null,
-    val verification: ExecutionVerificationResult? = null
+    val verification: ExecutionVerificationResult? = null,
+    val detailedStatus: AgentExecutionState? = null,
+    val requestedModelId: String = "",
+    val actualResponderModelId: String = "",
+    val failoverReasonFa: String? = null
 )

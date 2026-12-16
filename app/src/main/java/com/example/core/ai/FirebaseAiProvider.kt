@@ -7,12 +7,8 @@ import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.InlineDataPart
 import com.google.firebase.ai.type.PublicPreviewAPI
-import com.google.firebase.ai.type.QuotaExceededException
-import com.google.firebase.ai.type.RequestTimeoutException
 import com.google.firebase.ai.type.ResponseModality
-import com.google.firebase.ai.type.ResponseStoppedException
 import com.google.firebase.ai.type.Schema
-import com.google.firebase.ai.type.ServerException
 import com.google.firebase.ai.type.SpeechConfig
 import com.google.firebase.ai.type.SpeechMetadata
 import com.google.firebase.ai.type.ThinkingLevel
@@ -26,27 +22,14 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
+import org.json.JSONException
 import org.json.JSONObject
 
 private const val TAG = "FirebaseAiProvider"
 private const val PRIMARY_TIMEOUT_MS = 25_000L
-private const val FALLBACK_TIMEOUT_MS = 35_000L
-private const val DEFAULT_FIREBASE_MODEL = "gemini-4-hydrogen"
-private const val FALLBACK_FIREBASE_MODEL = "gemini-3.5-flash-lite"
-
-private val TRANSIENT_HTTP_REGEX = Regex("\\b(?:429|503|504)\\b")
-private val NON_TRANSIENT_HTTP_REGEX = Regex("\\b(?:400|401|403)\\b")
-private val TRANSIENT_PHRASES = listOf(
-    "unavailable",
-    "overloaded",
-    "high demand",
-    "resource exhausted",
-    "resource_exhausted",
-    "quota",
-    "rate limit",
-    "too many requests",
-    "deadline exceeded"
-)
+private const val FALLBACK_TIMEOUT_MS = 32_000L
+private const val MODEL_HYDROGEN = "gemini-4-hydrogen"
+private const val MODEL_FLASH_LITE = "gemini-3.5-flash-lite"
 
 class FirebaseAiProvider : AiProvider {
     override val providerId: AiProviderId = AiProviderId.FIREBASE_GEMINI
@@ -120,18 +103,24 @@ class FirebaseAiProvider : AiProvider {
 
     private fun buildModel(
         modelName: String,
-        level: ThinkingLevel,
+        params: CompatibleGenerationParams,
         sysInstr: String,
         schema: Schema = responseSchema
     ): GenerativeModel = Firebase.ai.generativeModel(
         modelName = modelName,
         systemInstruction = content { text(sysInstr) },
         generationConfig = generationConfig {
-            responseMimeType = "application/json"
-            responseSchema = schema
-            maxOutputTokens = 8192
-            thinkingConfig = thinkingConfig {
-                thinkingLevel = level
+            if (params.useStructuredJsonMimeType) {
+                responseMimeType = "application/json"
+            }
+            if (params.useResponseSchema) {
+                responseSchema = schema
+            }
+            maxOutputTokens = params.maxOutputTokens
+            params.thinkingLevel?.let { lvl ->
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = lvl
+                }
             }
         }
     )
@@ -152,127 +141,26 @@ class FirebaseAiProvider : AiProvider {
     private val primaryTtsModel by lazy { buildTtsModel("gemini-3.8-flash-lite-tts") }
     private val fallbackTtsModel by lazy { buildTtsModel("gemini-3.8-flash-tts") }
 
-    private fun isTransient(e: Exception): Boolean {
-        if (e is RequestTimeoutException || e is QuotaExceededException || e is ResponseStoppedException) return true
-        if (e is ServerException) {
-            val msg = e.message.orEmpty().lowercase()
-            if ("app check" in msg || NON_TRANSIENT_HTTP_REGEX.containsMatchIn(msg)) return false
-            return TRANSIENT_HTTP_REGEX.containsMatchIn(msg) || TRANSIENT_PHRASES.any { it in msg }
-        }
-        val msg = e.message.orEmpty().lowercase()
-        return "timeout" in msg || "unable to resolve host" in msg || "connection" in msg ||
-            "max_tokens" in msg || "content generation stopped" in msg
-    }
-
-    private fun resolveThinkingLevel(modelId: String): ThinkingLevel {
-        val lower = modelId.lowercase()
-        return if ("lite" in lower || "flash" in lower) ThinkingLevel.MINIMAL else ThinkingLevel.LOW
-    }
-
     override suspend fun generateStructuredReply(request: AiTurnRequest): AiProviderResult {
-        val startMs = System.currentTimeMillis()
-        val chosenPrimary = request.preferredModelId
+        val requestedModel = request.preferredModelId
             .trim()
             .removePrefix("models/")
-            .ifBlank { DEFAULT_FIREBASE_MODEL }
+            .ifBlank { MODEL_HYDROGEN }
 
-        val primaryModel = buildModel(
-            chosenPrimary,
-            resolveThinkingLevel(chosenPrimary),
-            request.systemInstruction
-        )
-        val fallbackModel = buildModel(
-            FALLBACK_FIREBASE_MODEL,
-            ThinkingLevel.MINIMAL,
-            request.systemInstruction
-        )
-
-        var usedModel = chosenPrimary
-        try {
-            val partialBuffer = StringBuilder()
-            val jsonText = try {
-                withTimeout(PRIMARY_TIMEOUT_MS) {
-                    primaryModel.generateContentStream(request.promptWithContext).collect { chunk ->
-                        val delta = chunk.text
-                        if (!delta.isNullOrEmpty()) partialBuffer.append(delta)
-                    }
-                    partialBuffer.toString()
-                }
-            } catch (e: TimeoutCancellationException) {
-                currentCoroutineContext().ensureActive()
-                if (chosenPrimary == FALLBACK_FIREBASE_MODEL) throw e
-                Log.w(TAG, "Primary model $chosenPrimary timed out; failing over to $FALLBACK_FIREBASE_MODEL", e)
-                usedModel = FALLBACK_FIREBASE_MODEL
-                withTimeout(FALLBACK_TIMEOUT_MS) {
-                    val buffer = StringBuilder()
-                    fallbackModel.generateContentStream(request.promptWithContext).collect { chunk ->
-                        val delta = chunk.text
-                        if (!delta.isNullOrEmpty()) buffer.append(delta)
-                    }
-                    buffer.toString()
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                val partialStr = partialBuffer.toString()
-                val repairedPartial = if (e is ResponseStoppedException && partialStr.contains("\"assistantReplyFa\"")) {
-                    runCatching { AiJsonParser.parseStructuredReply(partialStr); partialStr }.getOrNull()
-                } else null
-                if (repairedPartial != null) {
-                    repairedPartial
-                } else {
-                    if (!isTransient(e) || chosenPrimary == FALLBACK_FIREBASE_MODEL) throw e
-                    Log.w(TAG, "Primary model $chosenPrimary hit recoverable error; failing over to $FALLBACK_FIREBASE_MODEL", e)
-                    usedModel = FALLBACK_FIREBASE_MODEL
-                    withTimeout(FALLBACK_TIMEOUT_MS) {
-                        val buffer = StringBuilder()
-                        fallbackModel.generateContentStream(request.promptWithContext).collect { chunk ->
-                            val delta = chunk.text
-                            if (!delta.isNullOrEmpty()) buffer.append(delta)
-                        }
-                        buffer.toString()
-                    }
-                }
+        return executeFirebaseTurn(
+            request = request,
+            requestedModel = requestedModel,
+            isAudio = false,
+            schema = responseSchema,
+            audioBytes = null,
+            mimeType = null
+        ) { model ->
+            val buffer = StringBuilder()
+            model.generateContentStream(request.promptWithContext).collect { chunk ->
+                val delta = chunk.text
+                if (!delta.isNullOrEmpty()) buffer.append(delta)
             }
-
-            if (jsonText.isBlank()) {
-                return AiProviderResult.Failure(
-                    providerId = providerId,
-                    modelId = usedModel,
-                    message = "پاسخ خالی از مدل دریافت شد.",
-                    isTransient = true,
-                    latencyMs = System.currentTimeMillis() - startMs
-                )
-            }
-
-            val parsed = AiJsonParser.parseStructuredReply(jsonText)
-            return AiProviderResult.Success(
-                structured = parsed,
-                providerId = providerId,
-                modelId = usedModel,
-                latencyMs = System.currentTimeMillis() - startMs,
-                rawOutputLength = jsonText.length
-            )
-        } catch (e: TimeoutCancellationException) {
-            Log.e(TAG, "Firebase AI timed out", e)
-            return AiProviderResult.Failure(
-                providerId = providerId,
-                modelId = usedModel,
-                message = "زمان پاسخ‌گویی مدل به پایان رسید.",
-                isTransient = true,
-                latencyMs = System.currentTimeMillis() - startMs
-            )
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Log.e(TAG, "Firebase AI error", e)
-            return AiProviderResult.Failure(
-                providerId = providerId,
-                modelId = usedModel,
-                message = toFriendlyAiErrorFa(e.localizedMessage),
-                isTransient = isTransient(e),
-                latencyMs = System.currentTimeMillis() - startMs
-            )
+            buffer.toString()
         }
     }
 
@@ -281,24 +169,10 @@ class FirebaseAiProvider : AiProvider {
         mimeType: String,
         request: AiTurnRequest
     ): AiProviderResult {
-        val startMs = System.currentTimeMillis()
-        val chosenPrimary = request.preferredModelId
+        val requestedModel = request.preferredModelId
             .trim()
             .removePrefix("models/")
-            .ifBlank { DEFAULT_FIREBASE_MODEL }
-
-        val primaryModel = buildModel(
-            chosenPrimary,
-            resolveThinkingLevel(chosenPrimary),
-            request.systemInstruction,
-            voiceResponseSchema
-        )
-        val fallbackModel = buildModel(
-            FALLBACK_FIREBASE_MODEL,
-            ThinkingLevel.MINIMAL,
-            request.systemInstruction,
-            voiceResponseSchema
-        )
+            .ifBlank { MODEL_HYDROGEN }
 
         val audioPrompt = content {
             inlineData(audioBytes, mimeType)
@@ -312,85 +186,272 @@ class FirebaseAiProvider : AiProvider {
             )
         }
 
-        var usedModel = chosenPrimary
-        return try {
-            val jsonText = try {
-                withTimeout(PRIMARY_TIMEOUT_MS) {
-                    val buffer = StringBuilder()
-                    primaryModel.generateContentStream(audioPrompt).collect { chunk ->
-                        val delta = chunk.text
-                        if (!delta.isNullOrEmpty()) buffer.append(delta)
-                    }
-                    buffer.toString()
-                }
-            } catch (e: TimeoutCancellationException) {
-                currentCoroutineContext().ensureActive()
-                if (chosenPrimary == FALLBACK_FIREBASE_MODEL) throw e
-                Log.w(TAG, "Audio turn primary $chosenPrimary timed out; falling back", e)
-                usedModel = FALLBACK_FIREBASE_MODEL
-                withTimeout(FALLBACK_TIMEOUT_MS) {
-                    val buffer = StringBuilder()
-                    fallbackModel.generateContentStream(audioPrompt).collect { chunk ->
-                        val delta = chunk.text
-                        if (!delta.isNullOrEmpty()) buffer.append(delta)
-                    }
-                    buffer.toString()
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                if (!isTransient(e) || chosenPrimary == FALLBACK_FIREBASE_MODEL) throw e
-                Log.w(TAG, "Audio turn $chosenPrimary transient error; falling back", e)
-                usedModel = FALLBACK_FIREBASE_MODEL
-                withTimeout(FALLBACK_TIMEOUT_MS) {
-                    val buffer = StringBuilder()
-                    fallbackModel.generateContentStream(audioPrompt).collect { chunk ->
-                        val delta = chunk.text
-                        if (!delta.isNullOrEmpty()) buffer.append(delta)
-                    }
-                    buffer.toString()
-                }
+        return executeFirebaseTurn(
+            request = request,
+            requestedModel = requestedModel,
+            isAudio = true,
+            schema = voiceResponseSchema,
+            audioBytes = audioBytes,
+            mimeType = mimeType
+        ) { model ->
+            val buffer = StringBuilder()
+            model.generateContentStream(audioPrompt).collect { chunk ->
+                val delta = chunk.text
+                if (!delta.isNullOrEmpty()) buffer.append(delta)
             }
+            buffer.toString()
+        }
+    }
 
-            if (jsonText.isBlank()) {
-                return AiProviderResult.Failure(
-                    providerId = providerId,
-                    modelId = usedModel,
-                    message = "پاسخ خالی از پردازش صوتی دریافت شد.",
-                    isTransient = true,
-                    latencyMs = System.currentTimeMillis() - startMs
-                )
+    private suspend fun executeFirebaseTurn(
+        request: AiTurnRequest,
+        requestedModel: String,
+        isAudio: Boolean,
+        schema: Schema,
+        audioBytes: ByteArray?,
+        mimeType: String?,
+        streamBlock: suspend (GenerativeModel) -> String
+    ): AiProviderResult {
+        val startMs = System.currentTimeMillis()
+        val requestedCaps = AiModelCapabilityRegistry.resolve(providerId, requestedModel)
+        if (!requestedCaps.availableForCurrentProvider || (!isAudio && !requestedCaps.supportsText) || (isAudio && !requestedCaps.supportsAudioInput)) {
+            val cat = if (isAudio && !requestedCaps.supportsAudioInput && requestedCaps.supportsText) {
+                AiErrorCategory.UNSUPPORTED_MODALITY
+            } else {
+                AiErrorCategory.INVALID_MODEL
             }
-
-            val parsed = AiJsonParser.parseStructuredReply(jsonText)
-            AiProviderResult.Success(
-                structured = parsed,
+            val meta = AiDiagnosticMetadata(
+                requestId = request.requestId,
                 providerId = providerId,
-                modelId = usedModel,
+                modelId = requestedModel,
+                audioBytes = audioBytes?.size,
+                mimeType = mimeType,
+                processingStage = if (isAudio) "FIREBASE_AUDIO_CAPABILITY_CHECK" else "FIREBASE_TEXT_CAPABILITY_CHECK",
                 latencyMs = System.currentTimeMillis() - startMs,
-                rawOutputLength = jsonText.length
+                errorCategory = cat
             )
-        } catch (e: TimeoutCancellationException) {
-            Log.e(TAG, "Firebase AI audio timed out", e)
-            AiProviderResult.Failure(
+            AiDiagnosticsRecorder.record(meta)
+            return AiProviderResult.Failure(
                 providerId = providerId,
-                modelId = usedModel,
-                message = "زمان پردازش پیام صوتی به پایان رسید.",
-                isTransient = true,
-                latencyMs = System.currentTimeMillis() - startMs
-            )
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Log.e(TAG, "Firebase AI audio error", e)
-            AiProviderResult.Failure(
-                providerId = providerId,
-                modelId = usedModel,
-                message = toFriendlyAiErrorFa(e.localizedMessage),
-                isTransient = isTransient(e),
-                latencyMs = System.currentTimeMillis() - startMs
+                modelId = requestedModel,
+                message = AiErrorClassifier.friendlyMessageFa(cat, requestedModel, isAudio),
+                isTransient = false,
+                latencyMs = meta.latencyMs,
+                errorCategory = cat,
+                diagnostics = meta
             )
         }
+
+        val chain = buildFirebaseModelChain(
+            preferredModelId = requestedModel,
+            autoFailoverEnabled = request.autoFailoverEnabled,
+            requireAudio = isAudio
+        )
+
+        var lastFailure: AiProviderResult.Failure? = null
+        val failoverReasons = mutableListOf<String>()
+
+        for ((index, candidateModel) in chain.withIndex()) {
+            currentCoroutineContext().ensureActive()
+            val caps = AiModelCapabilityRegistry.resolve(providerId, candidateModel)
+            val params = AiModelCapabilityRegistry.buildCompatibleParams(
+                capabilities = caps,
+                requireStructuredOutput = true
+            )
+            val timeoutMs = if (index == 0) PRIMARY_TIMEOUT_MS else FALLBACK_TIMEOUT_MS
+            val attemptStart = System.currentTimeMillis()
+
+            val model = buildModel(
+                modelName = candidateModel,
+                params = params,
+                sysInstr = request.systemInstruction,
+                schema = schema
+            )
+
+            try {
+                val rawText = withTimeout(timeoutMs) {
+                    streamBlock(model)
+                }
+                val attemptLatency = System.currentTimeMillis() - attemptStart
+
+                if (rawText.isBlank()) {
+                    val emptyCat = AiErrorCategory.EMPTY_RESPONSE
+                    val meta = AiDiagnosticMetadata(
+                        requestId = request.requestId,
+                        providerId = providerId,
+                        modelId = candidateModel,
+                        audioBytes = audioBytes?.size,
+                        mimeType = mimeType,
+                        processingStage = if (isAudio) "FIREBASE_AUDIO_EMPTY" else "FIREBASE_TEXT_EMPTY",
+                        latencyMs = attemptLatency,
+                        errorCategory = emptyCat
+                    )
+                    AiDiagnosticsRecorder.record(meta)
+                    lastFailure = AiProviderResult.Failure(
+                        providerId = providerId,
+                        modelId = candidateModel,
+                        message = AiErrorClassifier.friendlyMessageFa(emptyCat, null, isAudio),
+                        isTransient = true,
+                        latencyMs = System.currentTimeMillis() - startMs,
+                        errorCategory = emptyCat,
+                        diagnostics = meta
+                    )
+                    failoverReasons += "$candidateModel: پاسخ خالی"
+                    continue
+                }
+
+                val detailed = AiJsonParser.parseStructuredReplyDetailed(rawText)
+                if (detailed.isTruncatedOrIncomplete) {
+                    val truncCat = AiErrorCategory.MAX_TOKENS
+                    val meta = AiDiagnosticMetadata(
+                        requestId = request.requestId,
+                        providerId = providerId,
+                        modelId = candidateModel,
+                        audioBytes = audioBytes?.size,
+                        mimeType = mimeType,
+                        processingStage = if (isAudio) "FIREBASE_AUDIO_TRUNCATED" else "FIREBASE_TEXT_TRUNCATED",
+                        latencyMs = attemptLatency,
+                        finishReason = "TRUNCATED_JSON",
+                        errorCategory = truncCat
+                    )
+                    AiDiagnosticsRecorder.record(meta)
+                    lastFailure = AiProviderResult.Failure(
+                        providerId = providerId,
+                        modelId = candidateModel,
+                        message = AiErrorClassifier.friendlyMessageFa(truncCat, "truncated", isAudio),
+                        isTransient = true,
+                        latencyMs = System.currentTimeMillis() - startMs,
+                        errorCategory = truncCat,
+                        diagnostics = meta,
+                        recoveredTranscriptFa = detailed.reply.transcribedUserTextFa
+                    )
+                    failoverReasons += "$candidateModel: خروجی ناقص"
+                    continue
+                }
+
+                val totalLatency = System.currentTimeMillis() - startMs
+                val successMeta = AiDiagnosticMetadata(
+                    requestId = request.requestId,
+                    providerId = providerId,
+                    modelId = candidateModel,
+                    audioBytes = audioBytes?.size,
+                    mimeType = mimeType,
+                    processingStage = if (isAudio) "FIREBASE_AUDIO_OK" else "FIREBASE_TEXT_OK",
+                    latencyMs = totalLatency,
+                    finishReason = "STOP",
+                    errorCategory = AiErrorCategory.NONE
+                )
+                AiDiagnosticsRecorder.record(successMeta)
+
+                val failoverNote = if (candidateModel != requestedModel && failoverReasons.isNotEmpty()) {
+                    "انتقال خودکار مدل از $requestedModel به $candidateModel (${failoverReasons.last()})"
+                } else null
+
+                return AiProviderResult.Success(
+                    structured = detailed.reply,
+                    providerId = providerId,
+                    modelId = candidateModel,
+                    latencyMs = totalLatency,
+                    rawOutputLength = rawText.length,
+                    requestedModelId = requestedModel,
+                    actualResponderModelId = candidateModel,
+                    failoverReasonFa = failoverNote,
+                    diagnostics = successMeta
+                )
+            } catch (e: TimeoutCancellationException) {
+                currentCoroutineContext().ensureActive()
+                val classified = AiErrorClassifier.classifyThrowable(e, isAudio)
+                val meta = AiDiagnosticMetadata(
+                    requestId = request.requestId,
+                    providerId = providerId,
+                    modelId = candidateModel,
+                    audioBytes = audioBytes?.size,
+                    mimeType = mimeType,
+                    processingStage = if (isAudio) "FIREBASE_AUDIO_TIMEOUT" else "FIREBASE_TEXT_TIMEOUT",
+                    latencyMs = System.currentTimeMillis() - attemptStart,
+                    finishReason = "TIMEOUT",
+                    errorCategory = classified.category
+                )
+                AiDiagnosticsRecorder.record(meta)
+                Log.w(TAG, "Model $candidateModel timed out (${request.requestId})")
+                lastFailure = AiProviderResult.Failure(
+                    providerId = providerId,
+                    modelId = candidateModel,
+                    message = classified.friendlyMessageFa,
+                    isTransient = true,
+                    latencyMs = System.currentTimeMillis() - startMs,
+                    errorCategory = classified.category,
+                    diagnostics = meta
+                )
+                failoverReasons += "$candidateModel: پایان مهلت پاسخ‌گویی"
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: JSONException) {
+                val cat = AiErrorCategory.INVALID_JSON
+                val meta = AiDiagnosticMetadata(
+                    requestId = request.requestId,
+                    providerId = providerId,
+                    modelId = candidateModel,
+                    audioBytes = audioBytes?.size,
+                    mimeType = mimeType,
+                    processingStage = if (isAudio) "FIREBASE_AUDIO_JSON_ERR" else "FIREBASE_TEXT_JSON_ERR",
+                    latencyMs = System.currentTimeMillis() - attemptStart,
+                    errorCategory = cat
+                )
+                AiDiagnosticsRecorder.record(meta)
+                lastFailure = AiProviderResult.Failure(
+                    providerId = providerId,
+                    modelId = candidateModel,
+                    message = AiErrorClassifier.friendlyMessageFa(cat, null, isAudio),
+                    isTransient = true,
+                    latencyMs = System.currentTimeMillis() - startMs,
+                    errorCategory = cat,
+                    diagnostics = meta
+                )
+                failoverReasons += "$candidateModel: ساختار JSON نامعتبر"
+            } catch (e: Exception) {
+                val classified = AiErrorClassifier.classifyThrowable(e, isAudio)
+                val meta = AiDiagnosticMetadata(
+                    requestId = request.requestId,
+                    providerId = providerId,
+                    modelId = candidateModel,
+                    audioBytes = audioBytes?.size,
+                    mimeType = mimeType,
+                    processingStage = if (isAudio) "FIREBASE_AUDIO_ERR" else "FIREBASE_TEXT_ERR",
+                    latencyMs = System.currentTimeMillis() - attemptStart,
+                    finishReason = classified.finishReasonName,
+                    errorCategory = classified.category
+                )
+                AiDiagnosticsRecorder.record(meta)
+                Log.w(TAG, "Firebase model $candidateModel failed: ${classified.category}", e)
+
+                val failure = AiProviderResult.Failure(
+                    providerId = providerId,
+                    modelId = candidateModel,
+                    message = classified.friendlyMessageFa,
+                    isTransient = classified.retryable,
+                    latencyMs = System.currentTimeMillis() - startMs,
+                    errorCategory = classified.category,
+                    diagnostics = meta
+                )
+                lastFailure = failure
+
+                // Never fail over on non-retryable / policy / security / config errors
+                if (!classified.retryable) {
+                    return failure
+                }
+                failoverReasons += "$candidateModel: ${classified.category.labelFa}"
+            }
+        }
+
+        return lastFailure ?: AiProviderResult.Failure(
+            providerId = providerId,
+            modelId = requestedModel,
+            message = AiErrorClassifier.friendlyMessageFa(AiErrorCategory.OTHER, null, isAudio),
+            isTransient = true,
+            latencyMs = System.currentTimeMillis() - startMs,
+            errorCategory = AiErrorCategory.OTHER
+        )
     }
 
     @OptIn(PublicPreviewAPI::class)
@@ -422,7 +483,8 @@ class FirebaseAiProvider : AiProvider {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            if (!isTransient(e)) throw e
+            val classified = AiErrorClassifier.classifyThrowable(e)
+            if (!classified.retryable) throw e
             Log.w(TAG, "Primary TTS transient failure; falling back to gemini-3.8-flash-tts", e)
             withTimeout(FALLBACK_TIMEOUT_MS) {
                 fallbackTtsModel.generateContent(ttsPrompt)
@@ -435,13 +497,85 @@ class FirebaseAiProvider : AiProvider {
 
         return part.inlineData
     }
+
+    companion object {
+        /**
+         * Loop-free bidirectional failover chain (`P4-GEMINI-01`):
+         * - gemini-4-hydrogen -> [gemini-4-hydrogen, gemini-3.5-flash-lite]
+         * - gemini-3.5-flash-lite -> [gemini-3.5-flash-lite, gemini-4-hydrogen]
+         * - other supported Firebase models -> [preferred, gemini-3.5-flash-lite, gemini-4-hydrogen]
+         */
+        fun buildFirebaseModelChain(
+            preferredModelId: String,
+            autoFailoverEnabled: Boolean,
+            requireAudio: Boolean = false
+        ): List<String> {
+            val primary = preferredModelId.trim().removePrefix("models/").ifBlank { MODEL_HYDROGEN }
+            val candidates = if (!autoFailoverEnabled) {
+                listOf(primary)
+            } else {
+                when (primary) {
+                    MODEL_HYDROGEN -> listOf(MODEL_HYDROGEN, MODEL_FLASH_LITE)
+                    MODEL_FLASH_LITE -> listOf(MODEL_FLASH_LITE, MODEL_HYDROGEN)
+                    else -> listOf(primary, MODEL_FLASH_LITE, MODEL_HYDROGEN).distinct()
+                }
+            }
+            return candidates.filter { modelId ->
+                val caps = AiModelCapabilityRegistry.resolve(AiProviderId.FIREBASE_GEMINI, modelId)
+                caps.availableForCurrentProvider && (!requireAudio || caps.supportsAudioInput)
+            }.ifEmpty { listOf(primary) }
+        }
+    }
 }
 
+data class ParsedStructuredOutput(
+    val reply: AiStructuredReply,
+    val isTruncatedOrIncomplete: Boolean = false,
+    val hadParseRecovery: Boolean = false
+)
+
 object AiJsonParser {
+
     fun parseStructuredReply(raw: String): AiStructuredReply {
-        val cleaned = extractJsonObject(raw)
-        val obj = JSONObject(cleaned)
-        val reply = obj.optString("assistantReplyFa").ifBlank {
+        val detailed = parseStructuredReplyDetailed(raw)
+        if (detailed.isTruncatedOrIncomplete) {
+            throw JSONException("Truncated JSON output recovered only partial text")
+        }
+        return detailed.reply
+    }
+
+    fun parseStructuredReplyDetailed(raw: String): ParsedStructuredOutput {
+        val trimmed = raw.trim()
+        val unwrapped = stripMarkdownCodeFences(trimmed)
+        val exactSlice = findCompleteJsonObjectSlice(unwrapped)
+        if (exactSlice != null) {
+            val obj = JSONObject(exactSlice)
+            return ParsedStructuredOutput(
+                reply = parseJsonObjectStrict(obj),
+                isTruncatedOrIncomplete = false,
+                hadParseRecovery = false
+            )
+        }
+
+        // Output is truncated or lacks closing braces: recover ONLY transcribedUserTextFa & plain text,
+        // NEVER execute incomplete toolCalls.
+        val recoveredTranscript = extractSafeStringField(unwrapped, "transcribedUserTextFa")
+        val recoveredReply = extractSafeStringField(unwrapped, "assistantReplyFa")
+            ?: "پاسخ مدل ناقص دریافت شد؛ لطفاً دوباره تلاش کن."
+        return ParsedStructuredOutput(
+            reply = AiStructuredReply(
+                assistantReplyFa = recoveredReply,
+                followUpQuestionFa = null,
+                toolCalls = emptyList(),
+                transcribedUserTextFa = recoveredTranscript
+            ),
+            isTruncatedOrIncomplete = true,
+            hadParseRecovery = true
+        )
+    }
+
+    private fun parseJsonObjectStrict(obj: JSONObject): AiStructuredReply {
+        val reply = obj.optString("assistantReplyFa").trim().ifBlank {
             "متوجه شدم، بررسی کردم."
         }
         val followUp = obj.optString("followUpQuestionFa").takeIf {
@@ -464,6 +598,8 @@ object AiJsonParser {
                         }
                     }
                 }
+                val rawHour = c.optStrictInt("hour24")?.takeIf { it in 0..23 }
+                val rawMin = c.optStrictInt("minute")?.takeIf { it in 0..59 }
                 add(
                     AiToolCall(
                         toolName = name,
@@ -471,21 +607,21 @@ object AiJsonParser {
                         description = c.optNullableString("description"),
                         listType = c.optNullableString("listType"),
                         priority = c.optNullableString("priority"),
-                        dayOffset = c.optNullableInt("dayOffset"),
-                        hour24 = c.optNullableInt("hour24"),
-                        minute = c.optNullableInt("minute"),
-                        estimatedMinutes = c.optNullableInt("estimatedMinutes"),
-                        isFixedEvent = if (c.has("isFixedEvent") && !c.isNull("isFixedEvent")) c.optBoolean("isFixedEvent") else null,
+                        dayOffset = c.optStrictInt("dayOffset"),
+                        hour24 = rawHour,
+                        minute = rawMin,
+                        estimatedMinutes = c.optStrictInt("estimatedMinutes")?.takeIf { it > 0 },
+                        isFixedEvent = c.optStrictBoolean("isFixedEvent"),
                         category = c.optNullableString("category"),
                         nextStepHint = c.optNullableString("nextStepHint"),
-                        targetTaskId = if (c.has("targetTaskId") && !c.isNull("targetTaskId")) c.optLong("targetTaskId") else null,
+                        targetTaskId = c.optStrictLong("targetTaskId"),
                         searchQuery = c.optNullableString("searchQuery"),
                         noteContent = c.optNullableString("noteContent"),
                         memoryKey = c.optNullableString("memoryKey"),
                         memoryValue = c.optNullableString("memoryValue"),
                         subSteps = subs,
                         recurrenceRule = c.optNullableString("recurrenceRule"),
-                        recurrenceInterval = c.optNullableInt("recurrenceInterval")
+                        recurrenceInterval = c.optStrictInt("recurrenceInterval")?.takeIf { it >= 1 }
                     )
                 )
             }
@@ -498,27 +634,21 @@ object AiJsonParser {
         )
     }
 
-    private fun extractJsonObject(raw: String): String {
-        val trimmed = raw.trim()
-        if (trimmed.startsWith("{") && trimmed.endsWith("}")) return trimmed
-        val start = trimmed.indexOf('{')
-        if (start < 0) return trimmed
-        val end = trimmed.lastIndexOf('}')
-        if (end > start) {
-            val slice = trimmed.substring(start, end + 1)
-            val valid = runCatching { JSONObject(slice) }.isSuccess
-            if (valid) return slice
-        }
-        // Recover partial JSON when truncated mid-output (e.g. MAX_TOKENS)
-        return repairTruncatedJson(trimmed.substring(start))
+    private fun stripMarkdownCodeFences(raw: String): String {
+        val clean = raw.trim()
+        if (!clean.startsWith("```")) return clean
+        val withoutFirstLine = clean.substringAfter('\n', clean)
+        return withoutFirstLine.substringBeforeLast("```").trim()
     }
 
-    private fun repairTruncatedJson(fragment: String): String {
-        val sb = StringBuilder(fragment.trimEnd())
+    private fun findCompleteJsonObjectSlice(raw: String): String? {
+        val start = raw.indexOf('{')
+        if (start < 0) return null
         var inString = false
         var escaped = false
-        val stack = ArrayDeque<Char>()
-        for (ch in sb) {
+        var depth = 0
+        for (i in start until raw.length) {
+            val ch = raw[i]
             if (escaped) {
                 escaped = false
                 continue
@@ -533,29 +663,76 @@ object AiJsonParser {
             }
             if (!inString) {
                 when (ch) {
-                    '{', '[' -> stack.addLast(ch)
-                    '}' -> if (stack.lastOrNull() == '{') stack.removeLast()
-                    ']' -> if (stack.lastOrNull() == '[') stack.removeLast()
+                    '{' -> depth++
+                    '}' -> {
+                        depth--
+                        if (depth == 0) {
+                            val candidate = raw.substring(start, i + 1)
+                            if (runCatching { JSONObject(candidate) }.isSuccess) {
+                                return candidate
+                            }
+                        }
+                    }
                 }
             }
         }
-        if (inString) sb.append('"')
-        val cleanStr = sb.toString().trimEnd().trimEnd(',', ':')
-        val out = StringBuilder(cleanStr)
-        while (stack.isNotEmpty()) {
-            out.append(if (stack.removeLast() == '{') '}' else ']')
-        }
-        return out.toString()
+        return null
+    }
+
+    fun extractSafeStringField(raw: String, fieldName: String): String? {
+        val regex = Regex("\"${Regex.escape(fieldName)}\"\\s*:\\s*\"((?:\\\\.|[^\"\\\\])*)\"")
+        val match = regex.find(raw) ?: return null
+        val decoded = runCatching {
+            JSONObject("{\"v\":\"${match.groupValues[1]}\"}").getString("v")
+        }.getOrNull()?.trim()
+        return decoded?.takeIf { it.isNotBlank() && it != "null" }
     }
 
     private fun JSONObject.optNullableString(key: String): String? {
         if (!has(key) || isNull(key)) return null
-        val s = optString(key).trim()
+        val rawVal = opt(key)
+        if (rawVal is JSONObject || rawVal is JSONArray) return null
+        val s = rawVal?.toString()?.trim().orEmpty()
         return if (s.isBlank() || s == "null") null else s
     }
 
-    private fun JSONObject.optNullableInt(key: String): Int? {
+    private fun JSONObject.optStrictInt(key: String): Int? {
         if (!has(key) || isNull(key)) return null
-        return optInt(key)
+        return when (val v = opt(key)) {
+            is Int -> v
+            is Long -> if (v in Int.MIN_VALUE..Int.MAX_VALUE) v.toInt() else null
+            is Double -> if (v.isFinite() && v % 1.0 == 0.0 && v in Int.MIN_VALUE.toDouble()..Int.MAX_VALUE.toDouble()) v.toInt() else null
+            is Number -> v.toInt()
+            is String -> {
+                val clean = PersianTextNormalizer.toAsciiDigits(v.trim())
+                clean.toIntOrNull()
+            }
+            else -> null
+        }
+    }
+
+    private fun JSONObject.optStrictLong(key: String): Long? {
+        if (!has(key) || isNull(key)) return null
+        return when (val v = opt(key)) {
+            is Long -> v
+            is Int -> v.toLong()
+            is Double -> if (v.isFinite() && v % 1.0 == 0.0) v.toLong() else null
+            is Number -> v.toLong()
+            is String -> PersianTextNormalizer.toAsciiDigits(v.trim()).toLongOrNull()
+            else -> null
+        }
+    }
+
+    private fun JSONObject.optStrictBoolean(key: String): Boolean? {
+        if (!has(key) || isNull(key)) return null
+        return when (val v = opt(key)) {
+            is Boolean -> v
+            is String -> when (v.trim().lowercase()) {
+                "true" -> true
+                "false" -> false
+                else -> null
+            }
+            else -> null
+        }
     }
 }

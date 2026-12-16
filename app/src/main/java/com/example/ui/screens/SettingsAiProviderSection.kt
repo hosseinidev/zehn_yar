@@ -16,9 +16,13 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
@@ -43,8 +47,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.example.core.ai.AiModelCatalog
+import com.example.core.ai.ProviderDiagnosticReport
 import com.example.core.ai.toFriendlyAiErrorFa
 import com.example.core.data.prefs.AiProviderId
+import com.example.core.data.prefs.LastKnownWorkingAiConfig
+import com.example.core.data.prefs.UserPreferences
+import com.example.core.data.prefs.UserPreferencesRepository
 import com.example.ui.theme.LiquidGlassCard
 import kotlinx.coroutines.launch
 
@@ -83,7 +91,12 @@ fun LazyListScope.settingsAiProvidersSection(
     ollamaModel: String,
     onOllamaModelChange: (String) -> Unit,
     onFetchModels: suspend (AiProviderId, String, String) -> Result<List<String>>,
-    onSaveAiClick: () -> Unit
+    onSaveAiClick: () -> Unit,
+    isTestingConnection: Boolean = false,
+    lastDiagnosticReport: ProviderDiagnosticReport? = null,
+    lastKnownWorkingConfig: LastKnownWorkingAiConfig? = null,
+    onTestConnectionClick: () -> Unit = {},
+    onRestoreLastWorkingClick: () -> Unit = {}
 ) {
     // 4a. Primary Provider Selector & Security Banner
     item(key = "ai_primary_selector") {
@@ -155,6 +168,151 @@ fun LazyListScope.settingsAiProvidersSection(
                         modifier = Modifier.weight(1f)
                     )
                     Switch(checked = autoFailover, onCheckedChange = onAutoFailoverChange)
+                }
+
+                // Live readiness & audio modality badge for selected provider
+                val draftPrefs = remember(
+                    activeProvider, autoFailover,
+                    geminiDirectEnabled, geminiDirectKey, geminiDirectModel,
+                    firebaseEnabled, firebaseModel,
+                    openRouterEnabled, openRouterKey, openRouterModel,
+                    nvidiaEnabled, nvidiaKey, nvidiaModel,
+                    ollamaEnabled, ollamaUrl, ollamaModel
+                ) {
+                    UserPreferences(
+                        activeProvider = activeProvider,
+                        autoFailoverEnabled = autoFailover,
+                        geminiDirectEnabled = geminiDirectEnabled,
+                        geminiDirectApiKey = geminiDirectKey.trim(),
+                        geminiDirectModelId = geminiDirectModel.trim(),
+                        firebaseGeminiEnabled = firebaseEnabled,
+                        firebaseModelId = firebaseModel.trim(),
+                        openRouterEnabled = openRouterEnabled,
+                        openRouterApiKey = openRouterKey.trim(),
+                        openRouterModelId = openRouterModel.trim(),
+                        nvidiaEnabled = nvidiaEnabled,
+                        nvidiaApiKey = nvidiaKey.trim(),
+                        nvidiaModelId = nvidiaModel.trim(),
+                        localOllamaEnabled = ollamaEnabled,
+                        localOllamaUrl = ollamaUrl.trim(),
+                        localOllamaModelId = ollamaModel.trim()
+                    )
+                }
+                val readiness = remember(draftPrefs, activeProvider) {
+                    UserPreferencesRepository.validateProviderReadiness(activeProvider, draftPrefs)
+                }
+                Surface(
+                    color = if (readiness.isReady) {
+                        MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f)
+                    } else {
+                        MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f)
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (readiness.isReady) Icons.Rounded.CheckCircle else Icons.Rounded.ErrorOutline,
+                            contentDescription = null,
+                            tint = if (readiness.isReady) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = "${activeProvider.displayNameFa}: ${readiness.reasonFa}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = onTestConnectionClick,
+                        enabled = !isTestingConnection,
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("test_ai_connection_button")
+                    ) {
+                        if (isTestingConnection) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                            Spacer(Modifier.width(6.dp))
+                            Text("در حال آزمایش ۸ مرحله‌ای...")
+                        } else {
+                            Icon(Icons.Rounded.VerifiedUser, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("آزمایش اتصال و مدل")
+                        }
+                    }
+
+                    if (lastKnownWorkingConfig != null) {
+                        OutlinedButton(
+                            onClick = onRestoreLastWorkingClick,
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("restore_last_working_ai_button")
+                        ) {
+                            Icon(Icons.Rounded.Restore, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("بازیابی آخرین تنظیمات سالم")
+                        }
+                    }
+                }
+
+                lastDiagnosticReport?.let { report ->
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("ai_diagnostic_report_card")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = "نتیجه آزمایش: ${report.overallStatus.labelFa}",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = if (report.overallStatus.isHealthy) {
+                                    MaterialTheme.colorScheme.secondary
+                                } else {
+                                    MaterialTheme.colorScheme.error
+                                }
+                            )
+                            Text(
+                                text = "مدل درخواستی: ${report.requestedModelId}" +
+                                    (report.actualResponderModelId?.let { " | مدل پاسخ‌گو: $it" } ?: "") +
+                                    " (${report.latencyMs}ms)",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = report.summaryFa,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            report.steps.forEach { st ->
+                                Text(
+                                    text = "${if (st.passed) "✓" else "✗"} ${st.step.titleFa}: ${st.detailFa}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (st.passed) {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    } else {
+                                        MaterialTheme.colorScheme.error
+                                    }
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }

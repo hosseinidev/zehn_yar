@@ -73,10 +73,16 @@ class ReminderReceiver : BroadcastReceiver() {
                                 isActive = true
                             )
                             scheduler.cancelReminder(reminder.id)
-                            repo.updateReminder(updated)
                             val mode = runCatching { ReminderAlertMode.valueOf(updated.alertMode) }
                                 .getOrDefault(prefs.reminderAlertMode)
-                            scheduler.scheduleReminder(updated, mode)
+                            val schedOutcome = scheduler.scheduleReminder(updated, mode)
+                            repo.updateReminder(
+                                updated.copy(
+                                    schedulingState = schedOutcome.stateCode,
+                                    lastScheduledAtUtc = schedOutcome.scheduledForUtc,
+                                    lastScheduleError = schedOutcome.errorMessageFa
+                                )
+                            )
                             dismissNotification(appContext, reminderId.toInt())
                             ReminderAlarmBus.emitDismissed(reminderId)
                         }
@@ -103,7 +109,13 @@ class ReminderReceiver : BroadcastReceiver() {
                                 outcome?.createdReminders?.forEach { nextRem ->
                                     val mode = runCatching { ReminderAlertMode.valueOf(nextRem.alertMode) }
                                         .getOrDefault(prefs.reminderAlertMode)
-                                    scheduler.scheduleReminder(nextRem, mode)
+                                    val schedOutcome = scheduler.scheduleReminder(nextRem, mode)
+                                    repo.updateReminderSchedulingStatus(
+                                        reminderId = nextRem.id,
+                                        state = schedOutcome.stateCode,
+                                        scheduledAtUtc = schedOutcome.scheduledForUtc,
+                                        error = schedOutcome.errorMessageFa
+                                    )
                                 }
                             } else {
                                 // Standalone reminder (FIX-06): if recurring, advance to next occurrence; otherwise finalize.
@@ -139,10 +151,16 @@ class ReminderReceiver : BroadcastReceiver() {
                                         isSnoozed = false,
                                         disabledByTaskCompletion = false
                                     )
-                                    repo.updateReminder(nextRem)
                                     val mode = runCatching { ReminderAlertMode.valueOf(nextRem.alertMode) }
                                         .getOrDefault(prefs.reminderAlertMode)
-                                    scheduler.scheduleReminder(nextRem, mode)
+                                    val schedOutcome = scheduler.scheduleReminder(nextRem, mode)
+                                    repo.updateReminder(
+                                        nextRem.copy(
+                                            schedulingState = schedOutcome.stateCode,
+                                            lastScheduledAtUtc = schedOutcome.scheduledForUtc,
+                                            lastScheduleError = schedOutcome.errorMessageFa
+                                        )
+                                    )
                                 } else {
                                     repo.updateReminder(
                                         reminder.copy(
@@ -167,7 +185,7 @@ class ReminderReceiver : BroadcastReceiver() {
                                 return@withLock
                             }
 
-                            // Guard against rapid duplicate broadcasts (<15s) for reminders
+                            // Guard against rapid duplicate broadcasts (<15s) only after a confirmed notification delivery
                             val now = System.currentTimeMillis()
                             val lastFiredAt = recentTriggerTimestamps[reminderId]
                             if (lastFiredAt != null && now - lastFiredAt < 15_000L) {
@@ -193,7 +211,8 @@ class ReminderReceiver : BroadcastReceiver() {
                                 reminder.priority == TaskPriority.URGENT.name ||
                                 reminder.priority == TaskPriority.HIGH.name
 
-                            if (prefs.quietHoursEnabled &&
+                            if (!reminder.isTestReminder &&
+                                prefs.quietHoursEnabled &&
                                 !isUrgentOrImportant &&
                                 ReminderQuietHoursPolicy.isInQuietHours(now, tzId, prefs.quietHoursStart, prefs.quietHoursEnd)
                             ) {
@@ -209,25 +228,46 @@ class ReminderReceiver : BroadcastReceiver() {
                                     isSnoozed = true,
                                     isFired = false
                                 )
-                                repo.updateReminder(deferred)
                                 val mode = runCatching { ReminderAlertMode.valueOf(deferred.alertMode) }
                                     .getOrDefault(prefs.reminderAlertMode)
-                                scheduler.scheduleReminder(deferred, mode)
+                                val schedOutcome = scheduler.scheduleReminder(deferred, mode)
+                                repo.updateReminder(
+                                    deferred.copy(
+                                        schedulingState = schedOutcome.stateCode,
+                                        lastScheduledAtUtc = schedOutcome.scheduledForUtc,
+                                        lastScheduleError = schedOutcome.errorMessageFa
+                                    )
+                                )
                                 return@withLock
                             }
 
-                            recentTriggerTimestamps[reminderId] = now
-                            val delivered = ReminderNotificationPresenter.showReminderNotification(
+                            val notifOutcome = ReminderNotificationPresenter.showReminderNotificationDetailed(
                                 context = appContext,
                                 reminder = reminder,
                                 linkedTask = linkedTask,
                                 prefs = prefs
                             )
+                            val delivered = notifOutcome.delivered
+
+                            // Update dedup guard strictly after delivery succeeded so blocked notifications can recover
                             if (delivered) {
-                                val deliveryLogDao = db.notificationDeliveryLogDao()
-                                deliveryLogDao.pruneOlderThan(now - 3_600_000L)
-                                deliveryLogDao.insertLog(ownerId, reminder.id, now)
+                                recentTriggerTimestamps[reminderId] = now
+                                if (!reminder.isTestReminder) {
+                                    val deliveryLogDao = db.notificationDeliveryLogDao()
+                                    deliveryLogDao.pruneOlderThan(now - 3_600_000L)
+                                    deliveryLogDao.insertLog(ownerId, reminder.id, now)
+                                }
                             }
+
+                            prefsRepo.recordReminderDeliveryTelemetry(
+                                triggeredAtUtc = now,
+                                notificationRequestedAtUtc = now,
+                                channelId = notifOutcome.channelId,
+                                skipReasonFa = notifOutcome.skipReasonFa
+                            )
+
+                            // Foreground in-app alarm queue always fires regardless of POST_NOTIFICATIONS state (P4-ALARM-01)
+                            ReminderAlarmBus.emitTriggered(reminder.id)
 
                             val mode = runCatching { ReminderAlertMode.valueOf(reminder.alertMode) }
                                 .getOrDefault(prefs.reminderAlertMode)
@@ -260,15 +300,20 @@ class ReminderReceiver : BroadcastReceiver() {
                                         isSnoozed = false,
                                         isFired = false
                                     )
-                                    repo.updateReminder(next)
-                                    scheduler.scheduleReminder(next, mode)
-                                    ReminderAlarmBus.emitTriggered(reminder.id)
+                                    val schedOutcome = scheduler.scheduleReminder(next, mode)
+                                    repo.updateReminder(
+                                        next.copy(
+                                            schedulingState = schedOutcome.stateCode,
+                                            lastScheduledAtUtc = schedOutcome.scheduledForUtc,
+                                            lastScheduleError = schedOutcome.errorMessageFa
+                                        )
+                                    )
                                 } else {
                                     // Delivery blocked (permission/channel disabled): preserve missed trigger for reconciler catch-up
                                     // while waking AlarmManager at the future cadence if still blocked later.
                                     scheduler.scheduleReminder(reminder.copy(triggerAtUtc = nextUtc), mode)
                                 }
-                            } else if (delivered) {
+                            } else if (delivered || reminder.isTestReminder) {
                                 repo.updateReminder(
                                     reminder.copy(
                                         isFired = true,
@@ -276,7 +321,6 @@ class ReminderReceiver : BroadcastReceiver() {
                                         isSnoozed = false
                                     )
                                 )
-                                ReminderAlarmBus.emitTriggered(reminder.id)
                             }
                         }
                     }

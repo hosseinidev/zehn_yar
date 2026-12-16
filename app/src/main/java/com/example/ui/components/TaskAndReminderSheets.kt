@@ -119,7 +119,8 @@ fun TaskEditorSheet(
         recurrenceInterval: Int,
         nextStepHint: String,
         reminders: List<ReminderDraft>
-    ) -> Unit
+    ) -> Unit,
+    onExplicitlyRemovedRemindersChange: (Boolean) -> Unit = {}
 ) {
     val tzId = prefs.timeZoneId
     val now = remember { System.currentTimeMillis() }
@@ -202,6 +203,9 @@ fun TaskEditorSheet(
     var showTimePicker by remember { mutableStateOf(false) }
     var editingReminderIdx by remember { mutableIntStateOf(-1) }
     var showNestedReminderDialog by remember { mutableStateOf(false) }
+    var userExplicitlyRemovedAllReminders by remember {
+        mutableStateOf(existingTask?.reminderDisabledByUser ?: false)
+    }
 
     fun computeScheduledUtc(): Long? {
         if (pickedJalaliTriple == null && pickedHour == null) return null
@@ -275,6 +279,7 @@ fun TaskEditorSheet(
                 } else {
                     reminderDrafts.add(savedDraft)
                 }
+                userExplicitlyRemovedAllReminders = false
                 showNestedReminderDialog = false
                 editingReminderIdx = -1
             }
@@ -645,7 +650,12 @@ fun TaskEditorSheet(
                                 Icon(Icons.Rounded.Edit, contentDescription = "ویرایش یادآور", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             IconButton(
-                                onClick = { reminderDrafts.removeAt(idx) },
+                                onClick = {
+                                    if (reminderDrafts.size <= 1) {
+                                        userExplicitlyRemovedAllReminders = true
+                                    }
+                                    reminderDrafts.removeAt(idx)
+                                },
                                 modifier = Modifier.size(48.dp)
                             ) {
                                 Icon(Icons.Rounded.DeleteOutline, contentDescription = "حذف یادآور", tint = MaterialTheme.colorScheme.error)
@@ -684,6 +694,9 @@ fun TaskEditorSheet(
                                 scheduleLinkType = if (isRelative) ReminderLinkType.RELATIVE_TO_TASK.name else ReminderLinkType.INDEPENDENT.name
                             )
                         }
+                        onExplicitlyRemovedRemindersChange(
+                            reminderDrafts.isEmpty() && userExplicitlyRemovedAllReminders
+                        )
                         onSave(
                             title.trim(),
                             description.trim(),

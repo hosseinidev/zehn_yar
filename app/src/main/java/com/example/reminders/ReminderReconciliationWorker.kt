@@ -80,10 +80,12 @@ object ReminderReconciler {
                     val isUrgentOrImportant = rem.isImportant ||
                         rem.priority == TaskPriority.URGENT.name ||
                         rem.priority == TaskPriority.HIGH.name
-                    val quietNow = prefs.quietHoursEnabled &&
+                    val quietNow = !rem.isTestReminder && prefs.quietHoursEnabled &&
                         ReminderQuietHoursPolicy.isInQuietHours(nowMillis, tzId, prefs.quietHoursStart, prefs.quietHoursEnd)
                     val allowedByQuiet = !quietNow || isUrgentOrImportant
-                    val allowedByRateCap = deliveredInHourCount < hourlyCap || rem.priority == TaskPriority.URGENT.name
+                    val allowedByRateCap = rem.isTestReminder ||
+                        deliveredInHourCount < hourlyCap ||
+                        rem.priority == TaskPriority.URGENT.name
 
                     if (rule != RecurrenceRule.NONE) {
                         val safeInterval = rem.repeatInterval.coerceAtLeast(1)
@@ -104,8 +106,14 @@ object ReminderReconciler {
                                     isSnoozed = true,
                                     isFired = false
                                 )
-                                repo.updateReminder(deferred)
-                                scheduler.scheduleReminder(deferred, mode)
+                                val schedOutcome = scheduler.scheduleReminder(deferred, mode)
+                                repo.updateReminder(
+                                    deferred.copy(
+                                        schedulingState = schedOutcome.stateCode,
+                                        lastScheduledAtUtc = schedOutcome.scheduledForUtc,
+                                        lastScheduleError = schedOutcome.errorMessageFa
+                                    )
+                                )
                                 reconciledCount++
                                 return@withLock
                             }
@@ -117,23 +125,43 @@ object ReminderReconciler {
                                     isSnoozed = true,
                                     isFired = false
                                 )
-                                repo.updateReminder(deferred)
-                                scheduler.scheduleReminder(deferred, mode)
+                                val schedOutcome = scheduler.scheduleReminder(deferred, mode)
+                                repo.updateReminder(
+                                    deferred.copy(
+                                        schedulingState = schedOutcome.stateCode,
+                                        lastScheduledAtUtc = schedOutcome.scheduledForUtc,
+                                        lastScheduleError = schedOutcome.errorMessageFa
+                                    )
+                                )
                                 reconciledCount++
                                 return@withLock
                             }
 
-                            val delivered = ReminderNotificationPresenter.showReminderNotification(
+                            val notifOutcome = ReminderNotificationPresenter.showReminderNotificationDetailed(
                                 context = context,
                                 reminder = rem,
                                 linkedTask = linkedTask,
                                 prefs = prefs,
                                 isCatchUp = true
                             )
+                            val delivered = notifOutcome.delivered
+
+                            prefsRepo.recordReminderDeliveryTelemetry(
+                                triggeredAtUtc = nowMillis,
+                                notificationRequestedAtUtc = nowMillis,
+                                channelId = notifOutcome.channelId,
+                                skipReasonFa = notifOutcome.skipReasonFa
+                            )
+
+                            if (ReminderAlarmBus.isAppInForeground.value) {
+                                ReminderAlarmBus.emitTriggered(rem.id)
+                            }
 
                             if (delivered) {
-                                deliveryLogDao.insertLog(ownerId, rem.id, nowMillis)
-                                deliveredInHourCount++
+                                if (!rem.isTestReminder) {
+                                    deliveryLogDao.insertLog(ownerId, rem.id, nowMillis)
+                                    deliveredInHourCount++
+                                }
                             } else {
                                 // Notifications are currently blocked by system permission/channel; retain catch-up in DB
                                 // while ensuring the next future cadence alarm is armed in AlarmManager.
@@ -171,21 +199,39 @@ object ReminderReconciler {
                             isSnoozed = false,
                             isFired = false
                         )
-                        repo.updateReminder(advanced)
-                        scheduler.scheduleReminder(advanced, mode)
+                        val schedOutcome = scheduler.scheduleReminder(advanced, mode)
+                        repo.updateReminder(
+                            advanced.copy(
+                                schedulingState = schedOutcome.stateCode,
+                                lastScheduledAtUtc = schedOutcome.scheduledForUtc,
+                                lastScheduleError = schedOutcome.errorMessageFa
+                            )
+                        )
                     } else if (rem.triggerAtUtc >= nowMillis - 7L * 86_400_000L) {
                         if (deliverMissedNotifications && !rem.isFired) {
                             if (allowedByQuiet && allowedByRateCap) {
-                                val delivered = ReminderNotificationPresenter.showReminderNotification(
+                                val notifOutcome = ReminderNotificationPresenter.showReminderNotificationDetailed(
                                     context = context,
                                     reminder = rem,
                                     linkedTask = linkedTask,
                                     prefs = prefs,
                                     isCatchUp = true
                                 )
-                                if (delivered) {
-                                    deliveryLogDao.insertLog(ownerId, rem.id, nowMillis)
-                                    deliveredInHourCount++
+                                val delivered = notifOutcome.delivered
+                                prefsRepo.recordReminderDeliveryTelemetry(
+                                    triggeredAtUtc = nowMillis,
+                                    notificationRequestedAtUtc = nowMillis,
+                                    channelId = notifOutcome.channelId,
+                                    skipReasonFa = notifOutcome.skipReasonFa
+                                )
+                                if (ReminderAlarmBus.isAppInForeground.value) {
+                                    ReminderAlarmBus.emitTriggered(rem.id)
+                                }
+                                if (delivered || rem.isTestReminder) {
+                                    if (delivered && !rem.isTestReminder) {
+                                        deliveryLogDao.insertLog(ownerId, rem.id, nowMillis)
+                                        deliveredInHourCount++
+                                    }
                                     repo.updateReminder(
                                         rem.copy(
                                             isFired = true,
@@ -212,8 +258,14 @@ object ReminderReconciler {
                                     baseTriggerAtUtc = rem.effectiveBaseTriggerAtUtc(),
                                     isSnoozed = true
                                 )
-                                repo.updateReminder(deferred)
-                                scheduler.scheduleReminder(deferred, mode)
+                                val schedOutcome = scheduler.scheduleReminder(deferred, mode)
+                                repo.updateReminder(
+                                    deferred.copy(
+                                        schedulingState = schedOutcome.stateCode,
+                                        lastScheduledAtUtc = schedOutcome.scheduledForUtc,
+                                        lastScheduleError = schedOutcome.errorMessageFa
+                                    )
+                                )
                             }
                         } else if (!rem.isFired) {
                             scheduler.scheduleReminder(rem, mode, allowMissedCatchUp = true)
@@ -226,7 +278,13 @@ object ReminderReconciler {
                     }
                     reconciledCount++
                 } else {
-                    scheduler.scheduleReminder(rem, mode)
+                    val schedOutcome = scheduler.scheduleReminder(rem, mode)
+                    repo.updateReminderSchedulingStatus(
+                        reminderId = rem.id,
+                        state = schedOutcome.stateCode,
+                        scheduledAtUtc = schedOutcome.scheduledForUtc,
+                        error = schedOutcome.errorMessageFa
+                    )
                     reconciledCount++
                 }
             }

@@ -47,4 +47,6 @@ object PersianTextNormalizer {
             .replace("،", "")
             .replace(".", "")
             .replace("؛", "")
+
+    fun toAsciiDigits(input: String): String = JalaliCalendar.toEnglishDigits(input)
 }

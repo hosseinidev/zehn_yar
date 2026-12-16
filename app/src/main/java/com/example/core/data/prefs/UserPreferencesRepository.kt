@@ -8,8 +8,11 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStoreFile
+import com.example.core.ai.AiEndpointValidator
+import com.example.core.ai.AiModelCapabilityRegistry
 import com.example.core.data.db.EnergyLevel
 import com.example.core.data.db.TaskPriority
 import com.example.core.security.KeyVaultEncryptionException
@@ -38,6 +41,27 @@ enum class ReminderAlertMode(val labelFa: String, val descFa: String) {
     SILENT_BANNER("اعلان بی‌صدا (آرام)", "فقط نمایش نوتیفیکیشن بدون صدا و لرزش"),
     PERSISTENT_URGENT("هشدار فوری و پیگیر", "هشدار زنگ‌دار پرتکرار برای کارهای حیاتی")
 }
+
+data class LastKnownWorkingAiConfig(
+    val providerId: AiProviderId,
+    val modelId: String,
+    val verifiedAtUtc: Long
+)
+
+data class ProviderReadiness(
+    val providerId: AiProviderId,
+    val isEnabled: Boolean,
+    val isReady: Boolean,
+    val supportsAudioInput: Boolean,
+    val reasonFa: String
+)
+
+data class AiConfigValidationResult(
+    val isReady: Boolean,
+    val activeProviderReady: Boolean,
+    val issuesFa: List<String>,
+    val providerStatuses: Map<AiProviderId, ProviderReadiness>
+)
 
 data class UserPreferences(
     val language: String = "fa",
@@ -87,7 +111,16 @@ data class UserPreferences(
     val nvidiaModelId: String = "qwen/qwen2.5-72b-instruct",
     val localOllamaEnabled: Boolean = false,
     val localOllamaUrl: String = "http://10.0.2.2:11434",
-    val localOllamaModelId: String = "qwen2.5:7b"
+    val localOllamaModelId: String = "qwen2.5:7b",
+    val lastKnownWorkingAiConfig: LastKnownWorkingAiConfig? = null,
+    // Reminder Health Telemetry (Phase 4)
+    val lastReminderScheduledAtUtc: Long? = null,
+    val lastReminderScheduleError: String = "",
+    val lastReminderScheduleExact: Boolean = true,
+    val lastReminderTriggeredAtUtc: Long? = null,
+    val lastNotificationRequestedAtUtc: Long? = null,
+    val lastNotificationChannelId: String = "",
+    val lastNotificationSkipReasonFa: String = ""
 ) {
     fun priorityLabel(priority: TaskPriority): String = when (priority) {
         TaskPriority.URGENT -> priorityUrgentLabel.ifBlank { priority.labelFa }
@@ -158,6 +191,18 @@ class UserPreferencesRepository(
         val OLLAMA_ENABLED = booleanPreferencesKey("ollama_enabled")
         val OLLAMA_URL = stringPreferencesKey("ollama_url")
         val OLLAMA_MODEL = stringPreferencesKey("ollama_model")
+
+        val LAST_WORKING_PROVIDER = stringPreferencesKey("last_working_ai_provider")
+        val LAST_WORKING_MODEL = stringPreferencesKey("last_working_ai_model")
+        val LAST_WORKING_TIME = longPreferencesKey("last_working_ai_time")
+
+        val REM_LAST_SCHED_AT = longPreferencesKey("rem_last_sched_at")
+        val REM_LAST_SCHED_ERR = stringPreferencesKey("rem_last_sched_err")
+        val REM_LAST_SCHED_EXACT = booleanPreferencesKey("rem_last_sched_exact")
+        val REM_LAST_TRIG_AT = longPreferencesKey("rem_last_trig_at")
+        val REM_LAST_NOTIF_AT = longPreferencesKey("rem_last_notif_at")
+        val REM_LAST_NOTIF_CH = stringPreferencesKey("rem_last_notif_ch")
+        val REM_LAST_SKIP_REASON = stringPreferencesKey("rem_last_skip_reason")
     }
 
     val preferencesFlow: Flow<UserPreferences> = dataStore.data.map { p ->
@@ -178,6 +223,15 @@ class UserPreferencesRepository(
             JalaliCalendar.deviceZoneId()
         } else {
             p[Keys.TIMEZONE]?.takeIf { it.isNotBlank() } ?: JalaliCalendar.deviceZoneId()
+        }
+
+        val lastWorking = p[Keys.LAST_WORKING_PROVIDER]?.let { provName ->
+            val pid = runCatching { AiProviderId.valueOf(provName) }.getOrNull()
+            val mod = p[Keys.LAST_WORKING_MODEL].orEmpty()
+            val ts = p[Keys.LAST_WORKING_TIME] ?: 0L
+            if (pid != null && mod.isNotBlank() && ts > 0L) {
+                LastKnownWorkingAiConfig(pid, mod, ts)
+            } else null
         }
 
         UserPreferences(
@@ -235,7 +289,15 @@ class UserPreferencesRepository(
             nvidiaModelId = p[Keys.NVIDIA_MODEL] ?: "qwen/qwen2.5-72b-instruct",
             localOllamaEnabled = p[Keys.OLLAMA_ENABLED] ?: false,
             localOllamaUrl = p[Keys.OLLAMA_URL] ?: "http://10.0.2.2:11434",
-            localOllamaModelId = p[Keys.OLLAMA_MODEL] ?: "qwen2.5:7b"
+            localOllamaModelId = p[Keys.OLLAMA_MODEL] ?: "qwen2.5:7b",
+            lastKnownWorkingAiConfig = lastWorking,
+            lastReminderScheduledAtUtc = p[Keys.REM_LAST_SCHED_AT],
+            lastReminderScheduleError = p[Keys.REM_LAST_SCHED_ERR].orEmpty(),
+            lastReminderScheduleExact = p[Keys.REM_LAST_SCHED_EXACT] ?: true,
+            lastReminderTriggeredAtUtc = p[Keys.REM_LAST_TRIG_AT],
+            lastNotificationRequestedAtUtc = p[Keys.REM_LAST_NOTIF_AT],
+            lastNotificationChannelId = p[Keys.REM_LAST_NOTIF_CH].orEmpty(),
+            lastNotificationSkipReasonFa = p[Keys.REM_LAST_SKIP_REASON].orEmpty()
         )
     }.flowOn(Dispatchers.IO)
 
@@ -249,8 +311,96 @@ class UserPreferencesRepository(
         dataStore.edit { it[Keys.PREFER_OFFLINE_DICTATION] = preferOffline }
     }
 
-    suspend fun updateActiveProviderImmediate(providerId: AiProviderId) {
+    suspend fun updateActiveProviderIfReady(providerId: AiProviderId): Result<Unit> {
+        val current = getSnapshot()
+        val readiness = validateProviderReadiness(providerId, current)
+        if (!readiness.isReady) {
+            return Result.failure(IllegalStateException(readiness.reasonFa))
+        }
         dataStore.edit { it[Keys.ACTIVE_PROVIDER] = providerId.name }
+        return Result.success(Unit)
+    }
+
+    suspend fun updateActiveProviderImmediate(providerId: AiProviderId) {
+        updateActiveProviderIfReady(providerId)
+    }
+
+    suspend fun recordLastKnownWorkingAiConfig(providerId: AiProviderId, modelId: String, nowUtc: Long = System.currentTimeMillis()) {
+        if (modelId.isBlank()) return
+        dataStore.edit {
+            it[Keys.LAST_WORKING_PROVIDER] = providerId.name
+            it[Keys.LAST_WORKING_MODEL] = modelId.trim()
+            it[Keys.LAST_WORKING_TIME] = nowUtc
+        }
+    }
+
+    suspend fun restoreLastKnownWorkingAiConfig(): Result<LastKnownWorkingAiConfig> {
+        val snapshot = getSnapshot()
+        val last = snapshot.lastKnownWorkingAiConfig
+            ?: return Result.failure(IllegalStateException("هنوز تنظیمات تأییدشده قبلی ثبت نشده است."))
+        val readiness = validateProviderReadiness(last.providerId, snapshot)
+        if (!readiness.isReady) {
+            return Result.failure(
+                IllegalStateException("تنظیمات قبلی (${last.providerId.displayNameFa}) در حال حاضر آماده نیست: ${readiness.reasonFa}")
+            )
+        }
+        dataStore.edit {
+            it[Keys.ACTIVE_PROVIDER] = last.providerId.name
+            when (last.providerId) {
+                AiProviderId.FIREBASE_GEMINI -> {
+                    it[Keys.FIREBASE_ENABLED] = true
+                    it[Keys.FIREBASE_MODEL] = last.modelId
+                }
+                AiProviderId.GEMINI_DIRECT -> {
+                    it[Keys.GEMINI_DIRECT_ENABLED] = true
+                    it[Keys.GEMINI_DIRECT_MODEL] = last.modelId
+                }
+                AiProviderId.OPENROUTER -> {
+                    it[Keys.OPENROUTER_ENABLED] = true
+                    it[Keys.OPENROUTER_MODEL] = last.modelId
+                }
+                AiProviderId.NVIDIA_NIM -> {
+                    it[Keys.NVIDIA_ENABLED] = true
+                    it[Keys.NVIDIA_MODEL] = last.modelId
+                }
+                AiProviderId.LOCAL_OLLAMA -> {
+                    it[Keys.OLLAMA_ENABLED] = true
+                    it[Keys.OLLAMA_MODEL] = last.modelId
+                }
+                AiProviderId.OFFLINE_NLP -> Unit
+            }
+        }
+        return Result.success(last)
+    }
+
+    suspend fun recordReminderSchedulingTelemetry(
+        scheduledAtUtc: Long,
+        isExact: Boolean,
+        errorFa: String = ""
+    ) {
+        dataStore.edit {
+            it[Keys.REM_LAST_SCHED_AT] = scheduledAtUtc
+            it[Keys.REM_LAST_SCHED_EXACT] = isExact
+            it[Keys.REM_LAST_SCHED_ERR] = errorFa
+        }
+    }
+
+    suspend fun recordReminderDeliveryTelemetry(
+        triggeredAtUtc: Long,
+        notificationRequestedAtUtc: Long? = null,
+        channelId: String = "",
+        skipReasonFa: String = ""
+    ) {
+        dataStore.edit {
+            it[Keys.REM_LAST_TRIG_AT] = triggeredAtUtc
+            if (notificationRequestedAtUtc != null) {
+                it[Keys.REM_LAST_NOTIF_AT] = notificationRequestedAtUtc
+            }
+            if (channelId.isNotBlank()) {
+                it[Keys.REM_LAST_NOTIF_CH] = channelId
+            }
+            it[Keys.REM_LAST_SKIP_REASON] = skipReasonFa
+        }
     }
 
     suspend fun updateDualListNames(
@@ -380,17 +530,48 @@ class UserPreferencesRepository(
         localOllamaUrl: String,
         localOllamaModelId: String
     ): Result<Unit> {
-        // Save encrypted secrets atomically first; never fall back to plaintext or overwrite valid keys on failure
+        val candidatePrefs = UserPreferences(
+            activeProvider = activeProvider,
+            autoFailoverEnabled = autoFailoverEnabled,
+            geminiDirectEnabled = geminiDirectEnabled,
+            geminiDirectApiKey = geminiDirectApiKey.trim(),
+            geminiDirectModelId = geminiDirectModelId.trim().ifBlank { "gemini-2.5-flash" },
+            firebaseGeminiEnabled = firebaseEnabled,
+            firebaseModelId = firebaseModelId.trim().ifBlank { "gemini-4-hydrogen" },
+            openRouterEnabled = openRouterEnabled,
+            openRouterApiKey = openRouterApiKey.trim(),
+            openRouterModelId = openRouterModelId.trim(),
+            nvidiaEnabled = nvidiaEnabled,
+            nvidiaApiKey = nvidiaApiKey.trim(),
+            nvidiaModelId = nvidiaModelId.trim(),
+            localOllamaEnabled = localOllamaEnabled,
+            localOllamaUrl = localOllamaUrl.trim().ifBlank { "http://10.0.2.2:11434" },
+            localOllamaModelId = localOllamaModelId.trim().ifBlank { "qwen2.5:7b" }
+        )
+
+        val validation = validateAiConfiguration(candidatePrefs)
+        if (!validation.activeProviderReady) {
+            return Result.failure(
+                IllegalArgumentException(
+                    validation.issuesFa.firstOrNull()
+                        ?: "تنظیمات ارائه‌دهنده انتخاب‌شده کامل یا معتبر نیست و ذخیره نشد."
+                )
+            )
+        }
+
+        // Save encrypted secrets atomically first with full 3-key rollback; never overwrite valid keys on failure
         try {
             val prevGemini = vault.getSecret(SecureKeyVault.KEY_GEMINI_DIRECT)
             val prevOpenRouter = vault.getSecret(SecureKeyVault.KEY_OPENROUTER)
+            val prevNvidia = vault.getSecret(SecureKeyVault.KEY_NVIDIA)
             try {
-                vault.saveSecret(SecureKeyVault.KEY_GEMINI_DIRECT, geminiDirectApiKey)
-                vault.saveSecret(SecureKeyVault.KEY_OPENROUTER, openRouterApiKey)
-                vault.saveSecret(SecureKeyVault.KEY_NVIDIA, nvidiaApiKey)
+                vault.saveSecret(SecureKeyVault.KEY_GEMINI_DIRECT, geminiDirectApiKey.trim())
+                vault.saveSecret(SecureKeyVault.KEY_OPENROUTER, openRouterApiKey.trim())
+                vault.saveSecret(SecureKeyVault.KEY_NVIDIA, nvidiaApiKey.trim())
             } catch (e: Exception) {
                 runCatching { vault.saveSecret(SecureKeyVault.KEY_GEMINI_DIRECT, prevGemini) }
                 runCatching { vault.saveSecret(SecureKeyVault.KEY_OPENROUTER, prevOpenRouter) }
+                runCatching { vault.saveSecret(SecureKeyVault.KEY_NVIDIA, prevNvidia) }
                 throw e
             }
         } catch (e: KeyVaultEncryptionException) {
@@ -405,24 +586,132 @@ class UserPreferencesRepository(
             it[Keys.ACTIVE_PROVIDER] = activeProvider.name
             it[Keys.AUTO_FAILOVER] = autoFailoverEnabled
             it[Keys.GEMINI_DIRECT_ENABLED] = geminiDirectEnabled
-            it[Keys.GEMINI_DIRECT_MODEL] = geminiDirectModelId.trim().ifBlank { "gemini-2.5-flash" }
+            it[Keys.GEMINI_DIRECT_MODEL] = candidatePrefs.geminiDirectModelId
             it[Keys.FIREBASE_ENABLED] = firebaseEnabled
-            it[Keys.FIREBASE_MODEL] = firebaseModelId.trim().ifBlank { "gemini-4-hydrogen" }
+            it[Keys.FIREBASE_MODEL] = candidatePrefs.firebaseModelId
             it[Keys.OPENROUTER_ENABLED] = openRouterEnabled
             it.remove(Keys.OPENROUTER_KEY_LEGACY)
-            it[Keys.OPENROUTER_MODEL] = openRouterModelId.trim()
+            it[Keys.OPENROUTER_MODEL] = candidatePrefs.openRouterModelId
             it[Keys.NVIDIA_ENABLED] = nvidiaEnabled
             it.remove(Keys.NVIDIA_KEY_LEGACY)
-            it[Keys.NVIDIA_MODEL] = nvidiaModelId.trim()
+            it[Keys.NVIDIA_MODEL] = candidatePrefs.nvidiaModelId
             it[Keys.OLLAMA_ENABLED] = localOllamaEnabled
-            it[Keys.OLLAMA_URL] = localOllamaUrl.trim().ifBlank { "http://10.0.2.2:11434" }
-            it[Keys.OLLAMA_MODEL] = localOllamaModelId.trim().ifBlank { "qwen2.5:7b" }
+            it[Keys.OLLAMA_URL] = candidatePrefs.localOllamaUrl
+            it[Keys.OLLAMA_MODEL] = candidatePrefs.localOllamaModelId
         }
         return Result.success(Unit)
     }
 
     companion object {
         private val dataStores = ConcurrentHashMap<String, DataStore<Preferences>>()
+
+        fun validateProviderReadiness(providerId: AiProviderId, prefs: UserPreferences): ProviderReadiness {
+            return when (providerId) {
+                AiProviderId.GEMINI_DIRECT -> {
+                    val caps = AiModelCapabilityRegistry.resolve(providerId, prefs.geminiDirectModelId)
+                    val reason = when {
+                        !prefs.geminiDirectEnabled -> "این ارائه‌دهنده غیرفعال است؛ ابتدا کلید آن را روشن کن."
+                        prefs.geminiDirectApiKey.isBlank() -> "کلید شخصی Gemini API وارد نشده است."
+                        !caps.availableForCurrentProvider -> "نام مدل جمینای مستقیم معتبر نیست."
+                        else -> if (caps.supportsAudioInput) "آماده (متن و صوت)" else "آماده (فقط متن)"
+                    }
+                    ProviderReadiness(
+                        providerId = providerId,
+                        isEnabled = prefs.geminiDirectEnabled,
+                        isReady = prefs.geminiDirectEnabled && prefs.geminiDirectApiKey.isNotBlank() && caps.availableForCurrentProvider,
+                        supportsAudioInput = caps.supportsAudioInput,
+                        reasonFa = reason
+                    )
+                }
+                AiProviderId.FIREBASE_GEMINI -> {
+                    val caps = AiModelCapabilityRegistry.resolve(providerId, prefs.firebaseModelId)
+                    val reason = when {
+                        !prefs.firebaseGeminiEnabled -> "جمینای داخلی غیرفعال است."
+                        !caps.availableForCurrentProvider || !caps.supportsText -> "مدل انتخاب‌شده در جمینای داخلی معتبر نیست."
+                        else -> "آماده (متن و صوت)"
+                    }
+                    ProviderReadiness(
+                        providerId = providerId,
+                        isEnabled = prefs.firebaseGeminiEnabled,
+                        isReady = prefs.firebaseGeminiEnabled && caps.availableForCurrentProvider && caps.supportsText,
+                        supportsAudioInput = caps.supportsAudioInput,
+                        reasonFa = reason
+                    )
+                }
+                AiProviderId.OPENROUTER -> {
+                    val caps = AiModelCapabilityRegistry.resolve(providerId, prefs.openRouterModelId)
+                    val reason = when {
+                        !prefs.openRouterEnabled -> "OpenRouter غیرفعال است."
+                        prefs.openRouterApiKey.isBlank() -> "کلید API برای OpenRouter وارد نشده است."
+                        !caps.availableForCurrentProvider -> "شناسه مدل OpenRouter خالی است."
+                        else -> "آماده (فقط متن)"
+                    }
+                    ProviderReadiness(
+                        providerId = providerId,
+                        isEnabled = prefs.openRouterEnabled,
+                        isReady = prefs.openRouterEnabled && prefs.openRouterApiKey.isNotBlank() && caps.availableForCurrentProvider,
+                        supportsAudioInput = false,
+                        reasonFa = reason
+                    )
+                }
+                AiProviderId.NVIDIA_NIM -> {
+                    val caps = AiModelCapabilityRegistry.resolve(providerId, prefs.nvidiaModelId)
+                    val reason = when {
+                        !prefs.nvidiaEnabled -> "NVIDIA NIM غیرفعال است."
+                        prefs.nvidiaApiKey.isBlank() -> "کلید API برای NVIDIA NIM وارد نشده است."
+                        !caps.availableForCurrentProvider -> "نام مدل NVIDIA NIM خالی است."
+                        else -> "آماده (فقط متن)"
+                    }
+                    ProviderReadiness(
+                        providerId = providerId,
+                        isEnabled = prefs.nvidiaEnabled,
+                        isReady = prefs.nvidiaEnabled && prefs.nvidiaApiKey.isNotBlank() && caps.availableForCurrentProvider,
+                        supportsAudioInput = false,
+                        reasonFa = reason
+                    )
+                }
+                AiProviderId.LOCAL_OLLAMA -> {
+                    val caps = AiModelCapabilityRegistry.resolve(providerId, prefs.localOllamaModelId)
+                    val urlOk = AiEndpointValidator.isAllowedEndpointUrl(prefs.localOllamaUrl)
+                    val reason = when {
+                        !prefs.localOllamaEnabled -> "سرور محلی غیرفعال است."
+                        !urlOk -> "آدرس سرور باید https:// یا آدرس شبکه محلی باشد."
+                        !caps.availableForCurrentProvider -> "نام مدل سرور محلی خالی است."
+                        else -> "آماده (فقط متن محلی)"
+                    }
+                    ProviderReadiness(
+                        providerId = providerId,
+                        isEnabled = prefs.localOllamaEnabled,
+                        isReady = prefs.localOllamaEnabled && urlOk && caps.availableForCurrentProvider,
+                        supportsAudioInput = false,
+                        reasonFa = reason
+                    )
+                }
+                AiProviderId.OFFLINE_NLP -> ProviderReadiness(
+                    providerId = providerId,
+                    isEnabled = true,
+                    isReady = true,
+                    supportsAudioInput = false,
+                    reasonFa = "همیشه آماده (آفلاین فارسی، بدون صوت ضبطی)"
+                )
+            }
+        }
+
+        fun validateAiConfiguration(prefs: UserPreferences): AiConfigValidationResult {
+            val statuses = AiProviderId.entries.associateWith { validateProviderReadiness(it, prefs) }
+            val activeStatus = statuses[prefs.activeProvider]
+            val issues = buildList {
+                if (activeStatus != null && !activeStatus.isReady) {
+                    add("${prefs.activeProvider.displayNameFa}: ${activeStatus.reasonFa}")
+                }
+            }
+            return AiConfigValidationResult(
+                isReady = activeStatus?.isReady == true,
+                activeProviderReady = activeStatus?.isReady == true,
+                issuesFa = issues,
+                providerStatuses = statuses
+            )
+        }
 
         private fun ownerHash(ownerId: String): String {
             val digest = MessageDigest.getInstance("SHA-256").digest(ownerId.toByteArray(Charsets.UTF_8))

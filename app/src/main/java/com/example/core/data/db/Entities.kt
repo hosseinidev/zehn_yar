@@ -134,7 +134,8 @@ data class TaskEntity(
     val legacyRemoteDocId: String = "",
     val isDeleted: Boolean = false,
     val deletedAtUtc: Long? = null,
-    val generatedNextTaskId: Long? = null
+    val generatedNextTaskId: Long? = null,
+    val reminderDisabledByUser: Boolean = false
 )
 
 @Entity(
@@ -191,7 +192,8 @@ data class NoteEntity(
     tableName = "reminders",
     indices = [
         Index(value = ["ownerId", "isActive", "isFired"]),
-        Index(value = ["taskId"])
+        Index(value = ["taskId"]),
+        Index(value = ["ownerId", "operationKey"])
     ]
 )
 data class ReminderEntity(
@@ -215,7 +217,12 @@ data class ReminderEntity(
     val createdAtUtc: Long = System.currentTimeMillis(),
     val ownerId: String = "",
     val baseTriggerAtUtc: Long = 0L,
-    val scheduleLinkType: String = ""
+    val scheduleLinkType: String = "",
+    val isTestReminder: Boolean = false,
+    val operationKey: String = "",
+    val schedulingState: String = "SCHEDULED",
+    val lastScheduledAtUtc: Long? = null,
+    val lastScheduleError: String = ""
 ) {
     fun effectiveBaseTriggerAtUtc(): Long = if (baseTriggerAtUtc > 0L) baseTriggerAtUtc else triggerAtUtc
 
@@ -315,4 +322,36 @@ data class NotificationDeliveryLogEntity(
     val ownerId: String = "",
     val reminderId: Long,
     val deliveredAtUtc: Long
+)
+
+@Entity(
+    tableName = "pending_assistant_actions",
+    indices = [
+        Index(value = ["ownerId", "conversationId", "executionStatus"]),
+        Index(value = ["ownerId", "expiresAtUtc"])
+    ]
+)
+data class PendingAssistantActionEntity(
+    @PrimaryKey val actionId: String,
+    val ownerId: String = "",
+    val conversationId: String = "default",
+    val actionType: String,
+    val targetTaskId: Long? = null,
+    val targetReminderId: Long? = null,
+    val originalUserMessage: String,
+    val title: String = "",
+    val description: String = "",
+    val parsedDateKey: String = "",
+    val dayOffset: Int? = null,
+    val parsedHour24: Int? = null,
+    val parsedMinute: Int? = null,
+    val durationMinutes: Int? = null,
+    val recurrenceRule: String = RecurrenceRule.NONE.name,
+    val recurrenceInterval: Int = 1,
+    val timeZoneId: String = "",
+    val missingFieldsCsv: String = "",
+    val clarificationQuestion: String = "",
+    val createdAtUtc: Long = System.currentTimeMillis(),
+    val expiresAtUtc: Long = System.currentTimeMillis() + 30 * 60_000L,
+    val executionStatus: String = "NEEDS_MORE_INFO"
 )

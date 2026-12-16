@@ -20,9 +20,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ChatMessageEntity::class,
         ActivityLogEntity::class,
         AiUsageLogEntity::class,
-        NotificationDeliveryLogEntity::class
+        NotificationDeliveryLogEntity::class,
+        PendingAssistantActionEntity::class
     ],
-    version = 5,
+    version = 6,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -36,6 +37,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun chatDao(): ChatDao
     abstract fun trackingDao(): TrackingDao
     abstract fun notificationDeliveryLogDao(): NotificationDeliveryLogDao
+    abstract fun pendingAssistantActionDao(): PendingAssistantActionDao
 
     companion object {
         val MIGRATION_1_2 = object : Migration(1, 2) {
@@ -314,6 +316,56 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `tasks` ADD COLUMN `reminderDisabledByUser` INTEGER NOT NULL DEFAULT 0")
+
+                db.execSQL("ALTER TABLE `reminders` ADD COLUMN `isTestReminder` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `reminders` ADD COLUMN `operationKey` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `reminders` ADD COLUMN `schedulingState` TEXT NOT NULL DEFAULT 'SCHEDULED'")
+                db.execSQL("ALTER TABLE `reminders` ADD COLUMN `lastScheduledAtUtc` INTEGER")
+                db.execSQL("ALTER TABLE `reminders` ADD COLUMN `lastScheduleError` TEXT NOT NULL DEFAULT ''")
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_reminders_ownerId_operationKey` ON `reminders` (`ownerId`, `operationKey`)"
+                )
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `pending_assistant_actions` (
+                        `actionId` TEXT NOT NULL PRIMARY KEY,
+                        `ownerId` TEXT NOT NULL DEFAULT '',
+                        `conversationId` TEXT NOT NULL DEFAULT 'default',
+                        `actionType` TEXT NOT NULL,
+                        `targetTaskId` INTEGER,
+                        `targetReminderId` INTEGER,
+                        `originalUserMessage` TEXT NOT NULL,
+                        `title` TEXT NOT NULL DEFAULT '',
+                        `description` TEXT NOT NULL DEFAULT '',
+                        `parsedDateKey` TEXT NOT NULL DEFAULT '',
+                        `dayOffset` INTEGER,
+                        `parsedHour24` INTEGER,
+                        `parsedMinute` INTEGER,
+                        `durationMinutes` INTEGER,
+                        `recurrenceRule` TEXT NOT NULL DEFAULT 'NONE',
+                        `recurrenceInterval` INTEGER NOT NULL DEFAULT 1,
+                        `timeZoneId` TEXT NOT NULL DEFAULT '',
+                        `missingFieldsCsv` TEXT NOT NULL DEFAULT '',
+                        `clarificationQuestion` TEXT NOT NULL DEFAULT '',
+                        `createdAtUtc` INTEGER NOT NULL,
+                        `expiresAtUtc` INTEGER NOT NULL,
+                        `executionStatus` TEXT NOT NULL DEFAULT 'NEEDS_MORE_INFO'
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_pending_assistant_actions_ownerId_conversationId_executionStatus` ON `pending_assistant_actions` (`ownerId`, `conversationId`, `executionStatus`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_pending_assistant_actions_ownerId_expiresAtUtc` ON `pending_assistant_actions` (`ownerId`, `expiresAtUtc`)"
+                )
+            }
+        }
+
         @Volatile
         private var INSTANCE: AppDatabase? = null
 
@@ -324,7 +376,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "zehnyar_local.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                     .build()
                     .also { INSTANCE = it }
             }

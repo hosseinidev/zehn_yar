@@ -21,27 +21,49 @@ import com.example.core.data.prefs.ReminderAlertMode
 import com.example.core.data.prefs.UserPreferences
 import com.example.core.time.JalaliCalendar
 
+data class NotificationDispatchOutcome(
+    val delivered: Boolean,
+    val channelId: String,
+    val skipReasonFa: String = ""
+)
+
 object ReminderNotificationPresenter {
 
-    fun canDisplayNotification(context: Context, mode: ReminderAlertMode): Boolean {
+    fun diagnoseNotificationPermission(context: Context, mode: ReminderAlertMode): NotificationDispatchOutcome {
+        val channelId = ReminderConstants.channelIdFor(mode)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
-            return false
+            return NotificationDispatchOutcome(
+                delivered = false,
+                channelId = channelId,
+                skipReasonFa = "مجوز ارسال اعلان (POST_NOTIFICATIONS) هنوز داده نشده است."
+            )
         }
         if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) {
-            return false
+            return NotificationDispatchOutcome(
+                delivered = false,
+                channelId = channelId,
+                skipReasonFa = "اعلان‌های برنامه در تنظیمات سیستم غیرفعال است."
+            )
         }
         ReminderScheduler(context).ensureNotificationChannel(mode)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
-            val channel = nm?.getNotificationChannel(ReminderConstants.channelIdFor(mode))
+            val channel = nm?.getNotificationChannel(channelId)
             if (channel != null && channel.importance == NotificationManager.IMPORTANCE_NONE) {
-                return false
+                return NotificationDispatchOutcome(
+                    delivered = false,
+                    channelId = channelId,
+                    skipReasonFa = "کانال اعلان «${channel.name}» در تنظیمات گوشی مسدود شده است."
+                )
             }
         }
-        return true
+        return NotificationDispatchOutcome(delivered = true, channelId = channelId, skipReasonFa = "")
     }
+
+    fun canDisplayNotification(context: Context, mode: ReminderAlertMode): Boolean =
+        diagnoseNotificationPermission(context, mode).delivered
 
     fun showReminderNotification(
         context: Context,
@@ -49,11 +71,26 @@ object ReminderNotificationPresenter {
         linkedTask: TaskEntity?,
         prefs: UserPreferences,
         isCatchUp: Boolean = false
-    ): Boolean {
+    ): Boolean = showReminderNotificationDetailed(
+        context = context,
+        reminder = reminder,
+        linkedTask = linkedTask,
+        prefs = prefs,
+        isCatchUp = isCatchUp
+    ).delivered
+
+    fun showReminderNotificationDetailed(
+        context: Context,
+        reminder: ReminderEntity,
+        linkedTask: TaskEntity?,
+        prefs: UserPreferences,
+        isCatchUp: Boolean = false
+    ): NotificationDispatchOutcome {
         val mode = runCatching { ReminderAlertMode.valueOf(reminder.alertMode) }
             .getOrDefault(prefs.reminderAlertMode)
-        if (!canDisplayNotification(context, mode)) {
-            return false
+        val permissionDiagnosis = diagnoseNotificationPermission(context, mode)
+        if (!permissionDiagnosis.delivered) {
+            return permissionDiagnosis
         }
 
         val priorityEnum = runCatching { TaskPriority.valueOf(reminder.priority) }
@@ -154,7 +191,7 @@ object ReminderNotificationPresenter {
                     .bigText(richBody)
             )
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .setOnlyAlertOnce(true)
+            .setOnlyAlertOnce(false)
             .setWhen(reminder.triggerAtUtc)
             .setShowWhen(true)
             .setColor(
@@ -194,10 +231,10 @@ object ReminderNotificationPresenter {
 
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         nm.notify(reminder.id.toInt(), notification)
-        return true
+        return NotificationDispatchOutcome(delivered = true, channelId = channelId, skipReasonFa = "")
     }
 
-    fun showTestNotification(context: Context, prefs: UserPreferences): Boolean {
+    fun showTestNotificationDetailed(context: Context, prefs: UserPreferences): NotificationDispatchOutcome {
         val now = System.currentTimeMillis()
         val dummy = ReminderEntity(
             id = 999_991L,
@@ -209,9 +246,10 @@ object ReminderNotificationPresenter {
             alertMode = prefs.reminderAlertMode.name,
             scheduledTimeZoneId = prefs.timeZoneId,
             isImportant = true,
-            isActive = true
+            isActive = true,
+            isTestReminder = true
         )
-        return showReminderNotification(
+        return showReminderNotificationDetailed(
             context = context,
             reminder = dummy,
             linkedTask = null,
@@ -219,6 +257,9 @@ object ReminderNotificationPresenter {
             isCatchUp = false
         )
     }
+
+    fun showTestNotification(context: Context, prefs: UserPreferences): Boolean =
+        showTestNotificationDetailed(context, prefs).delivered
 
     private fun buildSnoozePendingIntent(
         context: Context,

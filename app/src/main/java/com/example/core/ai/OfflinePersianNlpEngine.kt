@@ -98,12 +98,14 @@ class OfflinePersianNlpEngine : AiProvider {
             )
         }
 
-        // Split compound Persian sentences cleanly
-        val clauses = splitPersianClauses(normalized)
+        // Split compound Persian sentences cleanly without breaking trailing time/duration modifiers
+        val resolver = PersianTemporalResolver(clock = { nowUtc }, timeZoneId = timeZoneId)
+        val clauses = resolver.splitClausesSmart(normalized)
         val calls = mutableListOf<AiToolCall>()
         val invalidTimeTokens = mutableListOf<String>()
         val negatedNoticeClauses = mutableListOf<String>()
         var missingTimeCount = 0
+        var pastTimeRolledNote: String? = null
 
         val completePhrases = listOf(
             "انجام شد", "انجامش دادم", "انجام دادم",
@@ -122,9 +124,9 @@ class OfflinePersianNlpEngine : AiProvider {
 
         for (clause in clauses) {
             if (clause.length < 3) continue
-            val timeResult = detectTime24hDetailed(clause)
-            if (timeResult.invalidToken != null) {
-                invalidTimeTokens.add(timeResult.invalidToken)
+            val temporal = resolver.resolve(clause, nowUtc, timeZoneId)
+            if (temporal.invalidTimeToken != null) {
+                invalidTimeTokens.add(temporal.invalidTimeToken)
                 continue
             }
 
@@ -133,11 +135,25 @@ class OfflinePersianNlpEngine : AiProvider {
                 continue
             }
 
-            val hour24 = timeResult.hour24
-            val minute = timeResult.minute
-            val dayOffset = detectDayOffset(clause, nowUtc, timeZoneId, hour24)
-            val explicitDuration = detectExplicitDurationMinutes(clause)
-            val (recurrenceRule, recurrenceInterval) = detectRecurrence(clause)
+            // Never turn a bare standalone time expression (e.g. "8:15", "هشت و ربع") into a fake task
+            if (resolver.isPureTemporalFollowUp(clause) && clauses.size == 1) {
+                return AiStructuredReply(
+                    assistantReplyFa = "زمان را متوجه شدم، اما هنوز نگفتی برای چه کاری یادآور تنظیم کنم.",
+                    followUpQuestionFa = "لطفاً بگو چه کاری یا یادآوری را در این ساعت ثبت کنم؟",
+                    toolCalls = emptyList()
+                )
+            }
+
+            val hour24 = temporal.hour24
+            val minute = temporal.minute
+            val dayOffset = temporal.dayOffset
+            val explicitDuration = temporal.durationMinutes
+            val recurrenceRule = temporal.recurrenceRule
+            val recurrenceInterval = temporal.recurrenceInterval
+            if (temporal.rolledToTomorrowNoteFa != null) {
+                pastTimeRolledNote = temporal.rolledToTomorrowNoteFa
+            }
+
             val isReminder = containsAny(clause, listOf("یادم بنداز", "یادآوری", "فراموش نکنم", "یادم نره"))
             val isNote = containsAny(clause, listOf("یادداشت کن", "یادداشت", "ایده دارم", "ایده:", "بنویس"))
             val isComplete = containsAny(clause, completePhrases)
@@ -262,6 +278,9 @@ class OfflinePersianNlpEngine : AiProvider {
         }
         if (negatedNoticeClauses.isNotEmpty()) {
             followUpParts.add("برای بخش منفی پیام، تغییری در وضعیت کارها اعمال نشد.")
+        }
+        if (pastTimeRolledNote != null) {
+            followUpParts.add(pastTimeRolledNote)
         }
         if (missingTimeCount > 0) {
             followUpParts.add("برای موردی که زمانش مشخص نیست، دوست داری چه ساعتی یا چه روزی انجامش بدی؟")
@@ -576,21 +595,27 @@ class OfflinePersianNlpEngine : AiProvider {
         }
 
         // Strip temporal / recurrence / duration modifiers from the short title using Persian-aware boundaries
-        core = Regex("(?<=^|\\s|[،.؛:؟!\\-])(?:پس[\\s\u200c]*فردا|فردا|امروز|امشب)(?=$|\\s|[،.؛:؟!\\-])").replace(core, " ")
+        core = PersianTextNormalizer.toAsciiDigits(core).replace('：', ':')
+            .replace(Regex("(\\d)\\s*:\\s*(\\d)"), "$1:$2")
+        core = Regex("(?<=^|\\s|[،.؛:؟!\\-])(?:پس[\\s\u200c]*فردا|فردا|امروز|امشب|(?:هفته\\s*(?:بعد|آینده|دیگه)\\s*)?(?:پنج|چهار|سه|دو|یک)?[\\s\u200c]*شنبه|جمعه)(?=$|\\s|[،.؛:؟!\\-])").replace(core, " ")
+        core = Regex("(?:ساعت\\s*)?(?:(?:یک|یه)\\s+)?ربع\\s+به\\s+(?:\\d{1,2}|[آ-ی]+)").replace(core, " ")
+        core = Regex("(?:ساعت\\s*)?(?:\\d{1,2}|پنج|ده|پانزده|پونزده|بیست|بیست و پنج)\\s*دقیقه\\s+به\\s+(?:\\d{1,2}|[آ-ی]+)").replace(core, " ")
+        core = Regex("(?:ساعت\\s*)?(?:\\d{1,2}|دوازده|یازده|ده|نه|هشت|هفت|شش|شیش|پنج|چهار|سه|دو|یک)\\s+و\\s+(?:سه ربع|ربع|نیم|پانزده|پونزده|چهل و پنج|بیست|سی|ده|پنج|\\d{1,2})(?:\\s*دقیقه)?").replace(core, " ")
         core = Regex(
-            "(?:(?:برای\\s*)?ساعت\\s*\\d{1,2}(?::\\d{1,2})?(?:\\s*و\\s*نیم)?(?:\\s*(?:صبح|ظهر|عصر|بعدازظهر|بعد از ظهر|شب|بامداد|نیمه‌شب|نیمه شب))?|" +
+            "(?:(?:برای\\s*)?ساعت\\s*(?:\\d{1,2}|دوازده|یازده|ده|نه|هشت|هفت|شش|شیش|پنج|چهار|سه|دو|یک)(?::\\d{1,2})?(?:\\s*و\\s*نیم)?(?:\\s*(?:صبح|ظهر|عصر|بعدازظهر|بعد از ظهر|شب|بامداد|نیمه‌شب|نیمه شب))?|" +
                 "(?:برای\\s*)?\\d{1,2}:\\d{1,2}(?:\\s*(?:صبح|ظهر|عصر|بعدازظهر|بعد از ظهر|شب|بامداد|نیمه‌شب|نیمه شب))?|" +
                 "(?:برای\\s*)?\\d{1,2}(?:\\s*و\\s*نیم)?\\s+(?:صبح|ظهر|عصر|بعدازظهر|بعد از ظهر|شب|بامداد|نیمه‌شب|نیمه شب))"
         ).replace(core, " ")
-        core = Regex("(?:\\d+\\s*(?:دقیقه|ساعت)(?:\\s*و\\s*نیم)?|نیم ساعت|یه ربع|یک ربع)").replace(core, " ")
+        core = Regex("(?:تا\\s+)?(?:\\d+|دو|سه|چهار|پنج|نیم|یک|یه)\\s*(?:دقیقه|ساعت)(?:\\s*و\\s*نیم)?(?:\\s*(?:دیگه|دیگر))?").replace(core, " ")
+        core = Regex("(?:یک|یه)\\s*ربع(?:\\s*(?:دیگه|دیگر))?").replace(core, " ")
         core = Regex("هر\\s*(?:\\d+\\s*)?(?:روز|هفته|ماه|ساعت)").replace(core, " ")
-        core = Regex("(?<=^|\\s)(?:صبح|ظهر|عصر|بعدازظهر|بعد از ظهر|شب|بامداد)(?=$|\\s)").replace(core, " ")
+        core = Regex("(?<=^|\\s)(?:صبح|ظهر|عصر|بعدازظهر|بعد از ظهر|شب|بامداد|دیگه|دیگر)(?=$|\\s)").replace(core, " ")
 
         val fillers = listOf(
             " راستی ", " ولی ", " اما ", " یادم بنداز که ", " یادم بنداز ", " یادآوری کن ", " یادآوری ", " ریماندر ", " ریمایندر ",
             " یادداشت کن ", " یادداشت ", " فراموش نکنم ", " یادم نره ", " بنویس ",
             " لطفاً ", " لطفا ", " می‌خوام ", " میخوام ", " قراره ", " باید ",
-            " یه زمانی هم برای ", " یه زمانی برای ", " برای ", " تنظیم کن ", " بزار ", " بذار ", " حتماً ", " حتما ",
+            " یه زمانی هم برای ", " یه زمانی برای ", " به مدت ", " برای ", " تنظیم کن ", " بزار ", " بذار ", " حتماً ", " حتما ",
             " هم ", " رو ", " را "
         )
         for (f in fillers) {

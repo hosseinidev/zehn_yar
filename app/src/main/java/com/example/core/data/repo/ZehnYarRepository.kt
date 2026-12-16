@@ -11,6 +11,7 @@ import com.example.core.data.db.CustomTaskListEntity
 import com.example.core.data.db.DailyPlanSlotEntity
 import com.example.core.data.db.MemoryFactEntity
 import com.example.core.data.db.NoteEntity
+import com.example.core.data.db.PendingAssistantActionEntity
 import com.example.core.data.db.RecurrenceRule
 import com.example.core.data.db.ReminderEntity
 import com.example.core.data.db.ReminderLinkType
@@ -105,6 +106,7 @@ class ZehnYarRepository(
     private val memoryDao = db.memoryDao()
     private val chatDao = db.chatDao()
     private val trackingDao = db.trackingDao()
+    private val pendingAssistantActionDao = db.pendingAssistantActionDao()
 
     private val syncScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val bgSyncLock = Any()
@@ -557,6 +559,7 @@ class ZehnYarRepository(
                     isDeleted = false,
                     deletedAtUtc = dbCurrent.deletedAtUtc,
                     generatedNextTaskId = dbCurrent.generatedNextTaskId ?: existingTask.generatedNextTaskId,
+                    reminderDisabledByUser = taskDraft.reminderDisabledByUser,
                     scheduledTimeZoneId = if (taskDraft.scheduledAtUtc != null) tz else "",
                     createdAtUtc = dbCurrent.createdAtUtc,
                     updatedAtUtc = now
@@ -1141,6 +1144,11 @@ class ZehnYarRepository(
         noteDao.getNoteById(id)?.takeIf { it.ownerId == ownerId }
 
     suspend fun createReminder(reminder: ReminderEntity): Long {
+        if (reminder.operationKey.isNotBlank()) {
+            reminderDao.getByOperationKey(ownerId, reminder.operationKey)?.let { existing ->
+                return existing.id
+            }
+        }
         val tz = reminder.scheduledTimeZoneId.ifBlank { prefsRepo.getSnapshot().timeZoneId }
         val resolvedBase = if (reminder.baseTriggerAtUtc > 0L) reminder.baseTriggerAtUtc else reminder.triggerAtUtc
         val resolvedLinkType = reminder.scheduleLinkType.ifBlank {
@@ -1195,6 +1203,60 @@ class ZehnYarRepository(
 
     suspend fun deleteRemindersForTask(taskId: Long) =
         reminderDao.deleteRemindersForTaskForOwner(taskId, ownerId)
+
+    fun observeTestReminders(): Flow<List<ReminderEntity>> =
+        reminderDao.observeTestReminders(ownerId)
+
+    suspend fun getTestReminders(): List<ReminderEntity> =
+        reminderDao.getTestReminders(ownerId)
+
+    suspend fun deleteTestReminders() {
+        reminderDao.deleteTestReminders(ownerId)
+    }
+
+    suspend fun getNextUpcomingUserReminder(nowUtc: Long = System.currentTimeMillis()): ReminderEntity? =
+        reminderDao.getNextUpcomingUserReminder(ownerId, nowUtc)
+
+    suspend fun countActiveUserReminders(): Int =
+        reminderDao.countActiveUserReminders(ownerId)
+
+    suspend fun updateReminderSchedulingStatus(
+        reminderId: Long,
+        state: String,
+        scheduledAtUtc: Long?,
+        error: String = ""
+    ) {
+        reminderDao.updateSchedulingStatus(
+            id = reminderId,
+            ownerId = ownerId,
+            state = state,
+            scheduledAtUtc = scheduledAtUtc,
+            error = error
+        )
+    }
+
+    suspend fun getLatestActivePendingAction(
+        conversationId: String = "default",
+        nowUtc: Long = System.currentTimeMillis()
+    ): PendingAssistantActionEntity? {
+        pendingAssistantActionDao.expireBefore(nowUtc)
+        return pendingAssistantActionDao.getLatestActiveForOwner(ownerId, nowUtc, conversationId)
+    }
+
+    suspend fun upsertPendingAssistantAction(action: PendingAssistantActionEntity) {
+        pendingAssistantActionDao.upsertAction(action.copy(ownerId = ownerId))
+    }
+
+    suspend fun updatePendingAssistantActionStatus(actionId: String, status: String) {
+        pendingAssistantActionDao.updateStatus(actionId, ownerId, status)
+    }
+
+    suspend fun cancelActivePendingAssistantActions() {
+        pendingAssistantActionDao.cancelActiveForOwner(ownerId)
+    }
+
+    suspend fun getRecentPendingAssistantActions(): List<PendingAssistantActionEntity> =
+        pendingAssistantActionDao.getRecentActionsForOwner(ownerId)
 
     fun currentMemoryEpoch(): Long = memoryEpoch.get()
 
@@ -1264,6 +1326,7 @@ class ZehnYarRepository(
         memoryMutex.withLock {
             db.withTransaction {
                 chatDao.clearHistory(ownerId)
+                pendingAssistantActionDao.cancelActiveForOwner(ownerId)
                 if (clearConversationMemories) {
                     memoryDao.deleteBySourceType(ownerId, "CONVERSATION")
                 }
@@ -1276,6 +1339,7 @@ class ZehnYarRepository(
         memoryMutex.withLock {
             db.withTransaction {
                 chatDao.clearHistory(ownerId)
+                pendingAssistantActionDao.clearForOwner(ownerId)
                 memoryDao.clearAllFacts(ownerId)
             }
         }
@@ -1620,6 +1684,7 @@ class ZehnYarRepository(
                             recurrenceInterval = record.recurrenceInterval.coerceAtLeast(1),
                             scheduledTimeZoneId = record.scheduledTimeZoneId.ifBlank { existing.scheduledTimeZoneId },
                             nextStepHint = record.nextStepHint,
+                            reminderDisabledByUser = existing.reminderDisabledByUser,
                             updatedAtUtc = remoteUpdated
                         )
                     )
@@ -1803,6 +1868,7 @@ class ZehnYarRepository(
 
     suspend fun clearAllUserData() {
         chatDao.clearHistory(ownerId)
+        pendingAssistantActionDao.clearForOwner(ownerId)
         memoryDao.clearAllFacts(ownerId)
         trackingDao.clearActivityLogs(ownerId)
         trackingDao.clearAiUsageLogs(ownerId)

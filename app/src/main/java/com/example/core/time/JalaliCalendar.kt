@@ -13,6 +13,16 @@ data class JalaliDate(
 ) {
     fun toKey(): String = "%04d-%02d-%02d".format(year, month, day)
 
+    fun toEpochDay(): Long {
+        val (gy, gm, gd) = JalaliCalendar.jalaliToGregorian(year, month, day)
+        val y = gy - (if (gm <= 2) 1 else 0)
+        val era = if (y >= 0) y / 400 else (y - 399) / 400
+        val yoe = y - era * 400
+        val doy = (153 * (gm + (if (gm > 2) -3 else 9)) + 2) / 5 + gd - 1
+        val doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+        return era * 146097L + doe - 719468L
+    }
+
     fun monthNameFa(): String = PERSIAN_MONTHS.getOrElse(month - 1) { "" }
 
     fun dayOfWeekNameFa(): String = when (dayOfWeek) {

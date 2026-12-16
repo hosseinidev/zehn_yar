@@ -85,8 +85,14 @@ class ReminderAgent(
         )
         val newId = repo.createReminder(reminder)
         reminderScheduler.ensureNotificationChannel(prefs.reminderAlertMode)
-        repo.getReminderById(newId)?.let {
-            reminderScheduler.scheduleReminder(it, prefs.reminderAlertMode)
+        repo.getReminderById(newId)?.let { saved ->
+            val schedOutcome = reminderScheduler.scheduleReminder(saved, prefs.reminderAlertMode)
+            repo.updateReminderSchedulingStatus(
+                reminderId = newId,
+                state = schedOutcome.stateCode,
+                scheduledAtUtc = schedOutcome.scheduledForUtc,
+                error = schedOutcome.errorMessageFa
+            )
         }
         return newId
     }

@@ -3,10 +3,20 @@ package com.example.core.ai
 import com.example.core.data.db.ChatMessageEntity
 import com.example.core.data.db.MemoryFactEntity
 import com.example.core.data.db.NoteEntity
+import com.example.core.data.db.PendingAssistantActionEntity
+import com.example.core.data.db.ReminderEntity
+import com.example.core.data.db.SubStepEntity
 import com.example.core.data.db.TaskEntity
 import com.example.core.data.prefs.AiProviderId
 import com.example.core.data.prefs.UserPreferences
 import com.example.core.time.JalaliCalendar
+import java.util.UUID
+
+enum class ContextBudgetMode {
+    FULL,
+    VOICE_INTENT_MINIMAL,
+    DIAGNOSTIC
+}
 
 data class AiModelOption(
     val id: String,
@@ -142,7 +152,12 @@ data class AiTurnRequest(
     val systemInstruction: String,
     val promptWithContext: String,
     val preferredModelId: String,
-    val timeZoneId: String = JalaliCalendar.deviceZoneId()
+    val timeZoneId: String = JalaliCalendar.deviceZoneId(),
+    val autoFailoverEnabled: Boolean = true,
+    val requireAudioInput: Boolean = false,
+    val contextBudgetMode: ContextBudgetMode = ContextBudgetMode.FULL,
+    val requireStructuredAction: Boolean = false,
+    val requestId: String = UUID.randomUUID().toString().take(12)
 )
 
 sealed interface AiProviderResult {
@@ -151,7 +166,12 @@ sealed interface AiProviderResult {
         val providerId: AiProviderId,
         val modelId: String,
         val latencyMs: Long,
-        val rawOutputLength: Int
+        val rawOutputLength: Int,
+        val requestedModelId: String = modelId,
+        val actualResponderModelId: String = modelId,
+        val failoverReasonFa: String? = null,
+        val diagnostics: AiDiagnosticMetadata? = null,
+        val recoveredTranscriptOnly: Boolean = false
     ) : AiProviderResult
 
     data class Failure(
@@ -159,7 +179,10 @@ sealed interface AiProviderResult {
         val modelId: String,
         val message: String,
         val isTransient: Boolean,
-        val latencyMs: Long
+        val latencyMs: Long,
+        val errorCategory: AiErrorCategory = AiErrorClassifier.classifyRawText(message),
+        val diagnostics: AiDiagnosticMetadata? = null,
+        val recoveredTranscriptFa: String? = null
     ) : AiProviderResult
 }
 
@@ -169,6 +192,20 @@ interface AiProvider {
 }
 
 object AssistantPromptBuilder {
+    private val ACTION_HINT_KEYWORDS = listOf(
+        "یادم بنداز", "یادآوری", "یادآور", "تسک", "کار", "اضافه کن", "ثبت کن", "بساز",
+        "یادداشت", "نت بردار", "تکمیل", "انجام شد", "پاک کن", "حذف کن", "تغییر", "جابه جا",
+        "ساعت", "فردا", "امروز", "پس‌فردا", "پس فردا", "برنامه", "جستجو", "پیدا کن",
+        "بسط", "خرد کن", "عقب افتاده", "عقب‌افتاده"
+    )
+
+    fun requiresStructuredActionHint(userMessage: String): Boolean {
+        val normalized = PersianTextNormalizer.normalizeForSearch(userMessage)
+        if (normalized.isBlank()) return false
+        if (ACTION_HINT_KEYWORDS.any { it in normalized }) return true
+        return Regex("\\d{1,2}\\s*[:：]\\s*\\d{1,2}").containsMatchIn(normalized)
+    }
+
     fun buildSystemInstruction(prefs: UserPreferences): String = """
 تو «ذهن‌یار» هستی؛ یک ایجنت دستیار شخصی هوشمند، دقیق، آرام و عمل‌گرا به زبان فارسی برای کمک به افراد دارای ADHD.
 قوانین اصلی:
@@ -177,12 +214,14 @@ object AssistantPromptBuilder {
    - از صحبت کاربر، یک عنوان کوتاه، شفاف و فعلی (۳ تا ۷ کلمه، حداکثر حدود ۴۰ کاراکتر) در title استخراج کن؛ مثل «ارسال گزارش مالی به حسابداری» یا «رزرو وقت دندانپزشکی».
    - تمام ظرافت‌ها، جزئیات فرعی، پیش‌شرط‌ها («اگر...»، «چون...»)، نام افراد، مکان و توضیحات تکمیلی جمله را در description ذخیره کن تا هیچ نکته‌ای گم نشود.
    - برای کارهای پیچیده، ترکیبی یا دارای چند جزء، ۲ تا ۴ زیرمرحله عملیاتی کوتاه در subSteps بساز و کوچک‌ترین قدم شروع (۲ دقیقه‌ای) را در nextStepHint بنویس.
-   - اگر کاربر چند کار مستقل در یک پیام گفت، برای هر کدام toolCall جداگانه بساز.
+   - اگر کاربر چند کار مستقل در یک پیام گفت، برای هر کدام toolCall جداگانه بساز؛ اما برای یک کار واحد با ساعت مشخص (مثل «یادم بنداز فردا ساعت ۸:۱۵ به علی زنگ بزنم») فقط یک create_task بساز و هم‌زمان create_reminder تکراری تولید نکن.
 2. مدیریت زمان، تکرار و مدت‌زمان (بدون حدس اشتباه):
+   - عبارات محاوره‌ای مثل «هشت و ربع» (=08:15)، «یک ربع به نه» (=08:45)، «هشت و نیم» (=08:30)، «دو ساعت دیگه» و «۱۲ شب/ظهر» را دقیق به hour24 و minute تبدیل کن.
    - اگر کاربر ساعت مشخصی نگفته است، hour24 و minute را حتماً null بگذار (هرگز ساعت ساختگی نساز).
    - اگر مدت‌زمان مشخصی نگفت، estimatedMinutes را null بگذار؛ اما اگر عدد صریح داد (مثل «۳۰ دقیقه» یا «یک ساعت و نیم»)، مقدار دقیق آن را بگذار.
    - تکرارها را دقیق تشخیص بده: recurrenceRule یکی از [NONE, DAILY, WEEKLY, MONTHLY, CUSTOM_HOURS, CUSTOM_DAYS, CUSTOM_WEEKS] و recurrenceInterval عدد تکرار (مثلاً «هر ۳ روز» -> CUSTOM_DAYS و ۳).
-3. تفکر ایجنت‌محور (Multi-Step Agent):
+3. تفکر ایجنت‌محور و تداوم گفتگو (Multi-Step & Multi-Turn):
+   - اگر پیام کاربر ادامه یک اقدام معلق قبلی است (مثلاً فقط ساعت مثل «۸:۱۵» یا اصلاح «نه منظورم ۹:۳۰ بود»)، با توجه به «اقدام معلق در انتظار تکمیل»، آن را تکمیل یا اصلاح کن.
    - وقتی کاربر درباره کارها، یادداشت‌ها، کارهای عقب‌افتاده یا سابقه قبلی سؤال می‌پرسد، ابتدا ابزارهای جست‌وجو/بررسی (search_tasks, search_notes, get_overdue_tasks, search_user_memory) را صدا بزن. اگر در بخش «مشاهدات ابزارها» نتیجه مرحله قبل به تو داده شده، بر اساس آن پاسخ دقیق و نهایی و اقدامات تکمیلی را برگردان و کارهای تکراری نساز.
    - وقتی کاربر می‌خواهد کاری را بازتر، خردتر یا بسط‌داده‌شده ببیند، از ابزار expand_task استفاده کن.
 4. لحن پاسخ فارسی باید گرم، کوتاه، شفاف، امیدوارکننده و بدون سرزنش باشد.
@@ -206,6 +245,39 @@ object AssistantPromptBuilder {
 7. همیشه خروجی JSON معتبر مطابق اسکیما برگردان. اگر پیامی صرفاً سلام یا گفتگو است، toolCalls را خالی بگذار و پاسخ همدلانه بده.
 """.trimIndent()
 
+    /**
+     * P4-VOICE-03: Strict Context Budget for Voice Intent turns.
+     * Avoids dumping full notes, chat history, sub-steps, and large task bodies into short voice requests.
+     */
+    fun buildVoiceAudioContextPrompt(
+        prefs: UserPreferences,
+        activeTasks: List<TaskEntity>,
+        pendingAction: PendingAssistantActionEntity? = null,
+        nowUtc: Long = System.currentTimeMillis()
+    ): String {
+        val jalaliNow = JalaliCalendar.fromUtcMillis(nowUtc, prefs.timeZoneId)
+        val timeNow = JalaliCalendar.formatTime24h(nowUtc, prefs.timeZoneId, usePersianDigits = false)
+        val pendingBlock = if (pendingAction != null &&
+            (pendingAction.executionStatus == "NEEDS_MORE_INFO" || pendingAction.executionStatus == "AWAITING_CONFIRMATION")
+        ) {
+            "\nاقدام معلق در انتظار تکمیل: عنوان=«${pendingAction.title.take(50)}» | روز=${pendingAction.dayOffset ?: "نامشخص"} | ساعت=${pendingAction.parsedHour24 ?: "نامشخص"}"
+        } else {
+            ""
+        }
+        val compactTasks = if (activeTasks.isEmpty()) {
+            "ندارد"
+        } else {
+            activeTasks.take(6).joinToString(" | ") { t ->
+                "[${t.id}] ${t.title.take(36)}"
+            }
+        }
+        return """
+زمان فعلی: ${jalaliNow.formatFa(usePersianDigits = false)} ساعت $timeNow (منطقه: ${prefs.timeZoneId})
+سطح انرژی: ${prefs.currentEnergyLevel.labelFa}$pendingBlock
+چند عنوان کار فعال اخیر (صرفاً برای ارجاع در صورت اشاره کاربر): $compactTasks
+""".trimIndent()
+    }
+
     fun buildContextPrompt(
         userMessage: String,
         prefs: UserPreferences,
@@ -214,9 +286,10 @@ object AssistantPromptBuilder {
         memoryFacts: List<MemoryFactEntity>,
         recentChat: List<ChatMessageEntity>,
         nowUtc: Long = System.currentTimeMillis(),
-        activeReminders: List<com.example.core.data.db.ReminderEntity> = emptyList(),
-        subStepsByTaskId: Map<Long, List<com.example.core.data.db.SubStepEntity>> = emptyMap(),
-        agentObservations: String? = null
+        activeReminders: List<ReminderEntity> = emptyList(),
+        subStepsByTaskId: Map<Long, List<SubStepEntity>> = emptyMap(),
+        agentObservations: String? = null,
+        pendingAction: PendingAssistantActionEntity? = null
     ): String {
         val jalaliNow = JalaliCalendar.fromUtcMillis(nowUtc, prefs.timeZoneId)
         val timeNow = JalaliCalendar.formatTime24h(nowUtc, prefs.timeZoneId, usePersianDigits = false)
@@ -224,7 +297,7 @@ object AssistantPromptBuilder {
         val tasksSummary = if (activeTasks.isEmpty()) {
             "هیچ تسک فعالی ثبت نشده است."
         } else {
-            activeTasks.take(18).joinToString("\n") { t ->
+            activeTasks.take(14).joinToString("\n") { t ->
                 val sched = t.scheduledAtUtc?.let {
                     JalaliCalendar.formatRelativeDateTimeFa(it, nowUtc, prefs.timeZoneId, false)
                 } ?: "بدون زمان"
@@ -233,7 +306,7 @@ object AssistantPromptBuilder {
                 val stepText = if (steps.isNotEmpty()) {
                     " | زیرمراحل=" + steps.joinToString("، ") { (if (it.isDone) "✓" else "•") + it.title }
                 } else ""
-                val descText = if (t.description.isNotBlank()) " | جزئیات=${t.description.take(70)}" else ""
+                val descText = if (t.description.isNotBlank()) " | جزئیات=${t.description.take(60)}" else ""
                 "- [id=${t.id}] ${t.title} | فهرست=${t.listType} | اولویت=${t.priority} | زمان=$sched$dur$stepText$descText"
             }
         }
@@ -241,7 +314,7 @@ object AssistantPromptBuilder {
         val remindersSummary = if (activeReminders.isEmpty()) {
             "ندارد"
         } else {
-            activeReminders.filter { it.isActive }.take(8).joinToString("\n") { r ->
+            activeReminders.filter { it.isActive && !it.isTestReminder }.take(6).joinToString("\n") { r ->
                 val whenLabel = JalaliCalendar.formatRelativeDateTimeFa(r.triggerAtUtc, nowUtc, prefs.timeZoneId, false)
                 "- [remId=${r.id}] ${r.title} | زمان=$whenLabel | اولویت=${r.priority}"
             }.ifBlank { "ندارد" }
@@ -250,16 +323,16 @@ object AssistantPromptBuilder {
         val notesSummary = if (recentNotes.isEmpty()) {
             "ندارد"
         } else {
-            recentNotes.take(8).joinToString("\n") { n ->
-                "- [noteId=${n.id}] ${n.title}: ${n.content.take(90)}"
+            recentNotes.take(6).joinToString("\n") { n ->
+                "- [noteId=${n.id}] ${n.title}: ${n.content.take(70)}"
             }
         }
 
         val memorySummary = if (memoryFacts.isEmpty()) {
             "ندارد"
         } else {
-            memoryFacts.take(10).joinToString("\n") { f ->
-                "- ${f.factKey}: ${f.content}"
+            memoryFacts.take(8).joinToString("\n") { f ->
+                "- ${f.factKey}: ${f.content.take(80)}"
             }
         }
 
@@ -267,8 +340,16 @@ object AssistantPromptBuilder {
             "ندارد"
         } else {
             recentChat.takeLast(6).joinToString("\n") { m ->
-                "${m.role}: ${m.text.take(150)}"
+                "${m.role}: ${m.text.take(140)}"
             }
+        }
+
+        val pendingSection = if (pendingAction != null &&
+            (pendingAction.executionStatus == "NEEDS_MORE_INFO" || pendingAction.executionStatus == "AWAITING_CONFIRMATION")
+        ) {
+            "\n\nاقدام معلق در انتظار تکمیل/اصلاح کاربر:\n- نوع=${pendingAction.actionType} | عنوان=«${pendingAction.title}» | dayOffset=${pendingAction.dayOffset ?: "نامشخص"} | hour24=${pendingAction.parsedHour24 ?: "نامشخص"} | هدف=${pendingAction.targetTaskId ?: "جدید"}"
+        } else {
+            ""
         }
 
         val obsSection = if (!agentObservations.isNullOrBlank()) {
@@ -277,7 +358,7 @@ object AssistantPromptBuilder {
 
         return """
 زمان فعلی کاربر: ${jalaliNow.formatFa(usePersianDigits = false)} ساعت $timeNow (منطقه زمانی: ${prefs.timeZoneId})
-سطح انرژی فعلی کاربر: ${prefs.currentEnergyLevel.labelFa}
+سطح انرژی فعلی کاربر: ${prefs.currentEnergyLevel.labelFa}$pendingSection
 
 وظایف فعال کاربر:
 $tasksSummary

@@ -15,8 +15,12 @@ import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.util.Log
+import com.example.core.ai.AiDiagnosticMetadata
+import com.example.core.ai.AiDiagnosticsRecorder
+import com.example.core.ai.AiErrorCategory
 import com.example.core.ai.AiProviderRouter
 import com.example.core.ai.toFriendlyAiErrorFa
+import com.example.core.data.prefs.AiProviderId
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -37,9 +41,21 @@ import org.vosk.android.RecognitionListener as VoskRecognitionListener
 import org.vosk.android.SpeechService
 import java.io.File
 import java.util.Locale
+import java.util.UUID
 import java.util.concurrent.atomic.AtomicLong
 
 private const val VOICE_TAG = "PersianVoiceManager"
+private const val VOICE_SESSION_TTL_MS = 30 * 60_000L
+
+data class PendingVoiceSession(
+    val sessionId: Long,
+    val filePath: String,
+    val audioBytes: ByteArray,
+    val mimeType: String,
+    val durationMs: Long,
+    val operationKey: String,
+    val createdAtUtc: Long = System.currentTimeMillis()
+)
 
 sealed interface VoiceUiState {
     data object Idle : VoiceUiState
@@ -51,7 +67,13 @@ sealed interface VoiceUiState {
         val partialText: String = "",
         val isLoading: Boolean = false
     ) : VoiceUiState
-    data class AudioCaptured(val audioBytes: ByteArray, val mimeType: String = "audio/mp4") : VoiceUiState
+    data class AudioCaptured(
+        val audioBytes: ByteArray,
+        val mimeType: String = "audio/mp4",
+        val sessionId: Long = 0L,
+        val durationMs: Long = 0L,
+        val operationKey: String = ""
+    ) : VoiceUiState
     data class DictationResult(val text: String) : VoiceUiState
     data class Error(val messageFa: String) : VoiceUiState
 }
@@ -95,6 +117,7 @@ class PersianVoiceManager(
     private var currentRecordingFile: File? = null
     private var recordingMeterJob: Job? = null
     private var recordingStartMs: Long = 0L
+    private var pendingVoiceSession: PendingVoiceSession? = null
 
     private var speechRecognizer: SpeechRecognizer? = null
 
@@ -140,6 +163,43 @@ class PersianVoiceManager(
         voskModel = null
         voskModelLoadedPath = null
         offlineModelManager.deleteModel()
+    }
+
+    fun getPendingVoiceSession(): PendingVoiceSession? {
+        val current = pendingVoiceSession ?: return null
+        if (System.currentTimeMillis() - current.createdAtUtc > VOICE_SESSION_TTL_MS) {
+            clearPendingVoiceSession()
+            return null
+        }
+        return current
+    }
+
+    fun acknowledgeVoiceSessionProcessed(sessionId: Long) {
+        val current = pendingVoiceSession ?: return
+        if (sessionId == 0L || current.sessionId == sessionId) {
+            clearPendingVoiceSession()
+        }
+    }
+
+    fun clearPendingVoiceSession() {
+        val prev = pendingVoiceSession
+        pendingVoiceSession = null
+        if (prev != null) {
+            runCatching { File(prev.filePath).delete() }
+        }
+    }
+
+    private fun cleanupExpiredVoiceTempFiles() {
+        val now = System.currentTimeMillis()
+        val keepPath = pendingVoiceSession?.filePath
+        runCatching {
+            appContext.cacheDir.listFiles { _, name -> name.startsWith("zehnyar_voice_") && name.endsWith(".m4a") }
+                ?.forEach { f ->
+                    if (f.absolutePath != keepPath && now - f.lastModified() > VOICE_SESSION_TTL_MS) {
+                        runCatching { f.delete() }
+                    }
+                }
+        }
     }
 
     /**
@@ -208,6 +268,7 @@ class PersianVoiceManager(
         stopAudioRecordingInternal(deleteFile = true)
         stopSpeechRecognizerInternal()
         stopVoskInternal()
+        cleanupExpiredVoiceTempFiles()
 
         val outFile = File(appContext.cacheDir, "zehnyar_voice_${System.currentTimeMillis()}.m4a")
         currentRecordingFile = outFile
@@ -261,6 +322,14 @@ class PersianVoiceManager(
         } catch (e: Exception) {
             Log.e(VOICE_TAG, "Failed to start MediaRecorder", e)
             stopAudioRecordingInternal(deleteFile = true)
+            AiDiagnosticsRecorder.record(
+                AiDiagnosticMetadata(
+                    providerId = AiProviderId.FIREBASE_GEMINI,
+                    modelId = "mic",
+                    processingStage = "VOICE_CAPTURE_START",
+                    errorCategory = AiErrorCategory.RECORDING_FAILURE
+                )
+            )
             if (isDeviceSpeechRecognitionAvailable()) {
                 startSpeechRecognizerDictation(preferOffline = false)
             } else {
@@ -276,7 +345,7 @@ class PersianVoiceManager(
         recordingMeterJob?.cancel()
         recordingMeterJob = null
         val file = currentRecordingFile
-        val durationMs = System.currentTimeMillis() - recordingStartMs
+        val durationMs = (System.currentTimeMillis() - recordingStartMs).coerceAtLeast(0L)
 
         val stoppedCleanly = runCatching {
             mediaRecorder?.stop()
@@ -285,24 +354,96 @@ class PersianVoiceManager(
         mediaRecorder = null
         currentRecordingFile = null
 
-        if (!stoppedCleanly || file == null || !file.exists() || durationMs < 400L || file.length() < 512L) {
+        if (!stoppedCleanly || file == null || !file.exists()) {
             runCatching { file?.delete() }
+            AiDiagnosticsRecorder.record(
+                AiDiagnosticMetadata(
+                    providerId = AiProviderId.FIREBASE_GEMINI,
+                    modelId = "mic",
+                    audioDurationMs = durationMs,
+                    mimeType = "audio/mp4",
+                    processingStage = "VOICE_CAPTURE_STOP",
+                    errorCategory = AiErrorCategory.RECORDING_FAILURE
+                )
+            )
             if (sessionId == voiceSessionCounter.get()) {
-                _voiceState.value = VoiceUiState.Error("پیام صوتی خیلی کوتاه بود؛ کمی بیشتر صحبت کن و دوباره ارسال کن.")
+                _voiceState.value = VoiceUiState.Error("پیام صوتی خیلی کوتاه بود یا کامل ضبط نشد؛ کمی واضح‌تر صحبت کن و دوباره ارسال کن.")
             }
             return
         }
 
         scope.launch {
             val bytes = withContext(Dispatchers.IO) {
-                runCatching { file.readBytes() }.also { runCatching { file.delete() } }.getOrNull()
+                runCatching { file.readBytes() }.getOrNull()
             }
-            if (sessionId != voiceSessionCounter.get()) return@launch
+            if (sessionId != voiceSessionCounter.get()) {
+                runCatching { file.delete() }
+                return@launch
+            }
             if (bytes == null || bytes.isEmpty()) {
+                runCatching { file.delete() }
                 _voiceState.value = VoiceUiState.Error("فایل صوتی قابل خواندن نبود.")
-            } else {
-                _voiceState.value = VoiceUiState.AudioCaptured(bytes, "audio/mp4")
+                return@launch
             }
+
+            val validation = withContext(Dispatchers.IO) {
+                VoiceAudioValidator.validate(
+                    audioBytes = bytes,
+                    mimeType = "audio/mp4",
+                    durationMs = durationMs,
+                    audioFile = file
+                )
+            }
+            if (sessionId != voiceSessionCounter.get()) {
+                runCatching { file.delete() }
+                return@launch
+            }
+            if (!validation.isValid) {
+                runCatching { file.delete() }
+                AiDiagnosticsRecorder.record(
+                    AiDiagnosticMetadata(
+                        providerId = AiProviderId.FIREBASE_GEMINI,
+                        modelId = "mic",
+                        audioDurationMs = durationMs,
+                        audioBytes = bytes.size,
+                        mimeType = "audio/mp4",
+                        processingStage = "VOICE_PAYLOAD_VALIDATION",
+                        errorCategory = validation.errorCategory
+                    )
+                )
+                _voiceState.value = VoiceUiState.Error(validation.reasonFa)
+                return@launch
+            }
+
+            // Retain PendingVoiceSession until downstream processing explicitly succeeds or user cancels/re-records (`P4-VOICE-02`)
+            clearPendingVoiceSession()
+            val opKey = "voice_${UUID.randomUUID()}"
+            pendingVoiceSession = PendingVoiceSession(
+                sessionId = sessionId,
+                filePath = file.absolutePath,
+                audioBytes = bytes,
+                mimeType = "audio/mp4",
+                durationMs = durationMs,
+                operationKey = opKey
+            )
+            AiDiagnosticsRecorder.record(
+                AiDiagnosticMetadata(
+                    providerId = AiProviderId.FIREBASE_GEMINI,
+                    modelId = "mic",
+                    audioDurationMs = durationMs,
+                    audioBytes = bytes.size,
+                    mimeType = "audio/mp4",
+                    processingStage = "VOICE_CAPTURE_VALIDATED",
+                    errorCategory = AiErrorCategory.NONE
+                )
+            )
+            _voiceState.value = VoiceUiState.AudioCaptured(
+                audioBytes = bytes,
+                mimeType = "audio/mp4",
+                sessionId = sessionId,
+                durationMs = durationMs,
+                operationKey = opKey
+            )
         }
     }
 
@@ -793,6 +934,7 @@ class PersianVoiceManager(
 
     fun release() {
         cancelVoiceInput()
+        clearPendingVoiceSession()
         stopSpeaking()
         stopVoskInternal()
         runCatching { voskModel?.close() }
