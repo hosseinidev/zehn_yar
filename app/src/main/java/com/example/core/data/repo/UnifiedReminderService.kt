@@ -1,6 +1,7 @@
 package com.example.core.data.repo
 
 import android.content.Context
+import android.content.Intent
 import androidx.core.app.NotificationManagerCompat
 import com.example.core.data.db.RecurrenceRule
 import com.example.core.data.db.ReminderEntity
@@ -13,12 +14,20 @@ import com.example.core.data.prefs.UserPreferences
 import com.example.core.data.prefs.UserPreferencesRepository
 import com.example.core.time.JalaliCalendar
 import com.example.reminders.NotificationChannelHealth
+import com.example.reminders.NotificationDispatchOutcome
+import com.example.reminders.ReminderConstants
 import com.example.reminders.ReminderLockRegistry
 import com.example.reminders.ReminderNotificationPresenter
+import com.example.reminders.ReminderReceiver
 import com.example.reminders.ReminderScheduleOutcome
 import com.example.reminders.ReminderScheduler
 import com.example.ui.components.ReminderDraft
 import kotlinx.coroutines.sync.withLock
+
+data class FullScreenAlarmTestResult(
+    val reminder: ReminderEntity,
+    val dispatchOutcome: NotificationDispatchOutcome?
+)
 
 data class ReminderHealthReport(
     val postNotificationsGranted: Boolean = true,
@@ -37,6 +46,8 @@ data class ReminderHealthReport(
     val lastNotificationRequestedAtUtc: Long? = null,
     val lastNotificationChannelId: String = "",
     val lastNotificationSkipReasonFa: String = "",
+    val fsiUsed: Boolean = false,
+    val fsiDeniedReason: String = "",
     val activeUserReminderCount: Int = 0,
     val failedReminderScheduleCount: Int = 0,
     val nextUpcomingReminderAtUtc: Long? = null,
@@ -69,7 +80,39 @@ class UnifiedReminderService(
         nextStepHint: String,
         reminderDrafts: List<ReminderDraft>,
         explicitlyRemovedAllReminders: Boolean = false
-    ): SavedTaskRemindersOutcome {
+    ): SavedTaskRemindersOutcome = saveTaskWithRemindersDetailed(
+        existingTask = existingTask,
+        title = title,
+        description = description,
+        listKey = listKey,
+        category = category,
+        priority = priority,
+        estimatedMinutes = estimatedMinutes,
+        scheduledAtUtc = scheduledAtUtc,
+        isFixedEvent = isFixedEvent,
+        recurrenceRule = recurrenceRule,
+        recurrenceInterval = recurrenceInterval,
+        nextStepHint = nextStepHint,
+        reminderDrafts = reminderDrafts,
+        explicitlyRemovedAllReminders = explicitlyRemovedAllReminders
+    ).first
+
+    suspend fun saveTaskWithRemindersDetailed(
+        existingTask: TaskEntity?,
+        title: String,
+        description: String,
+        listKey: String,
+        category: String,
+        priority: TaskPriority,
+        estimatedMinutes: Int?,
+        scheduledAtUtc: Long?,
+        isFixedEvent: Boolean,
+        recurrenceRule: RecurrenceRule,
+        recurrenceInterval: Int,
+        nextStepHint: String,
+        reminderDrafts: List<ReminderDraft>,
+        explicitlyRemovedAllReminders: Boolean = false
+    ): Pair<SavedTaskRemindersOutcome, List<ReminderScheduleOutcome>> {
         val prefs = prefsRepo.getSnapshot()
         val cleanTitle = title.trim()
         val tz = prefs.timeZoneId
@@ -186,10 +229,10 @@ class UnifiedReminderService(
             prefs = prefs
         )
         outcome.canceledReminderIds.forEach { scheduler.cancelReminder(it) }
-        outcome.remindersToSchedule.forEach { savedRem ->
+        val scheduleOutcomes = outcome.remindersToSchedule.map { savedRem ->
             scheduleAndRecordTelemetry(savedRem, prefs.reminderAlertMode)
         }
-        return outcome
+        return outcome to scheduleOutcomes
     }
 
     suspend fun saveReminder(
@@ -291,13 +334,22 @@ class UnifiedReminderService(
                 }
             }
             val savedEntity = repo.getReminderById(savedId)
-            if (savedEntity != null && savedEntity.isActive && !savedEntity.isFired) {
+            val schedOutcome = if (savedEntity != null && savedEntity.isActive && !savedEntity.isFired) {
                 scheduleAndRecordTelemetry(savedEntity, draft.alertMode)
+            } else {
+                null
             }
+            val fsiAllowed = scheduler.canUseFullScreenIntent()
             when {
                 tryingToReEnableExpired -> "زمان این یادآور گذشته است؛ برای فعال‌سازی تاریخ و ساعت جدید انتخاب کن."
-                current != null -> "یادآور ویرایش شد."
-                else -> "یادآور با موفقیت تنظیم شد."
+                schedOutcome?.securityExceptionOccurred == true ->
+                    "هشدار SecurityException: یادآور در حالت تقریبی تنظیم شد (${schedOutcome.errorMessageFa})."
+                schedOutcome != null && !schedOutcome.isExact ->
+                    "هشدار: مجوز آلارم دقیق فعال نیست؛ یادآور در حالت تقریبی ثبت شد."
+                schedOutcome?.scheduled == true && !fsiAllowed ->
+                    "هشدار: یادآور ذخیره شد اما مجوز نمایش تمام‌صفحه روی صفحه قفل غیرفعال است."
+                current != null -> "یادآور با زنگ دقیق ویرایش و تنظیم شد."
+                else -> "یادآور با زنگ دقیق تنظیم شد."
             }
         }
 
@@ -356,8 +408,14 @@ class UnifiedReminderService(
                 disabledByTaskCompletion = false
             )
             repo.updateReminder(updated)
-            scheduleAndRecordTelemetry(updated, prefs.reminderAlertMode)
-            null
+            val schedOutcome = scheduleAndRecordTelemetry(updated, prefs.reminderAlertMode)
+            when {
+                schedOutcome.securityExceptionOccurred ->
+                    "هشدار SecurityException: یادآور با زمان‌بندی تقریبی فعال شد."
+                !schedOutcome.isExact ->
+                    "هشدار: یادآور با زمان‌بندی تقریبی فعال شد (مجوز زنگ دقیق غیرفعال است)."
+                else -> null
+            }
         }
     }
 
@@ -457,6 +515,43 @@ class UnifiedReminderService(
         return latest to outcome
     }
 
+    suspend fun triggerFullScreenTestAlarmThroughReceiver(): FullScreenAlarmTestResult {
+        val prefs = prefsRepo.getSnapshot()
+        val now = System.currentTimeMillis()
+        val testMode = if (prefs.reminderAlertMode == ReminderAlertMode.SILENT_BANNER) {
+            ReminderAlertMode.PERSISTENT_URGENT
+        } else {
+            prefs.reminderAlertMode
+        }
+        val entity = ReminderEntity(
+            ownerId = repo.ownerId,
+            taskId = null,
+            title = "تست آلارم تمام‌صفحه ذهن‌یار",
+            message = "آزمایش مستقیم مسیر ReminderReceiver با فعال‌سازی تمام‌صفحه روی صفحه قفل.",
+            triggerAtUtc = now,
+            baseTriggerAtUtc = now,
+            repeatRule = RecurrenceRule.NONE.name,
+            repeatInterval = 1,
+            priority = TaskPriority.URGENT.name,
+            alertMode = testMode.name,
+            scheduledTimeZoneId = prefs.timeZoneId,
+            isImportant = true,
+            isActive = true,
+            isFired = false,
+            isTestReminder = true,
+            operationKey = "fsi_test_$now"
+        )
+        val savedId = repo.createReminder(entity)
+        val triggerIntent = Intent(context, ReminderReceiver::class.java).apply {
+            action = ReminderConstants.ACTION_TRIGGER
+            putExtra(ReminderConstants.EXTRA_REMINDER_ID, savedId)
+            putExtra(ReminderConstants.EXTRA_ALLOW_FSI_FOR_TEST, true)
+        }
+        val dispatchOutcome = ReminderReceiver().executeTriggerThroughReceiver(context, triggerIntent)
+        val latest = repo.getReminderById(savedId) ?: entity.copy(id = savedId)
+        return FullScreenAlarmTestResult(reminder = latest, dispatchOutcome = dispatchOutcome)
+    }
+
     suspend fun cleanupTestReminders(): Int {
         val existing = repo.getTestReminders()
         existing.forEach { scheduler.cancelReminder(it.id) }
@@ -508,8 +603,9 @@ class UnifiedReminderService(
         val nextUserRem = repo.getNextUpcomingUserReminder(now)
         val testRems = repo.getTestReminders()
 
+        val activeResolvedChannelId = ReminderConstants.resolvedChannelIdFor(context, prefs.reminderAlertMode)
         val activeModeChannelHealth = channels.firstOrNull {
-            it.channelId == com.example.reminders.ReminderConstants.channelIdFor(prefs.reminderAlertMode)
+            it.channelId == activeResolvedChannelId
         }
         val effectiveSkipReason = when {
             !caps.postNotificationsGranted -> "مجوز ارسال اعلان هنوز فعال نشده است."
@@ -536,6 +632,8 @@ class UnifiedReminderService(
             lastNotificationRequestedAtUtc = prefs.lastNotificationRequestedAtUtc,
             lastNotificationChannelId = prefs.lastNotificationChannelId,
             lastNotificationSkipReasonFa = effectiveSkipReason,
+            fsiUsed = prefs.lastReminderFsiUsed,
+            fsiDeniedReason = prefs.lastReminderFsiDeniedReason,
             activeUserReminderCount = activeUserCount,
             failedReminderScheduleCount = failedScheduleCount,
             nextUpcomingReminderAtUtc = nextUserRem?.triggerAtUtc,

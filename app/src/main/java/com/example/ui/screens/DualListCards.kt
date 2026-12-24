@@ -221,6 +221,12 @@ fun TaskExpandableCard(
                             }
                         }
                         if (attachedReminders.isNotEmpty()) {
+                            val hasInexactAttached = attachedReminders.any {
+                                it.isActive && it.schedulingState == "SCHEDULED_INEXACT"
+                            }
+                            val hasFailedAttached = attachedReminders.any {
+                                it.isActive && it.schedulingState == "FAILED"
+                            }
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Icon(Icons.Rounded.NotificationsActive, contentDescription = null, modifier = Modifier.size(12.dp), tint = MaterialTheme.colorScheme.primary)
                                 Text(
@@ -228,6 +234,38 @@ fun TaskExpandableCard(
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.primary
                                 )
+                            }
+                            if (hasInexactAttached) {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.errorContainer,
+                                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                                    shape = RoundedCornerShape(50),
+                                    modifier = Modifier.testTag("task_inexact_reminder_badge_${task.id}")
+                                ) {
+                                    Text(
+                                        text = "یادآور تقریبی",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onErrorContainer,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                            if (hasFailedAttached) {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.errorContainer,
+                                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                                    shape = RoundedCornerShape(50),
+                                    modifier = Modifier.testTag("task_failed_reminder_badge_${task.id}")
+                                ) {
+                                    Text(
+                                        text = "خطای زمان‌بندی",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onErrorContainer,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -426,7 +464,10 @@ fun ReminderGlassCard(
     val repeatRule = runCatching { RecurrenceRule.valueOf(reminder.repeatRule) }.getOrDefault(RecurrenceRule.NONE)
     val isUrgentOrImportant = reminder.isImportant || prio == TaskPriority.URGENT || prio == TaskPriority.HIGH
     val isOverdueReminder = reminder.isActive && !reminder.isFired && reminder.triggerAtUtc < nowUtc
+    val isInexactSchedule = reminder.isActive && reminder.schedulingState == "SCHEDULED_INEXACT"
+    val isFailedSchedule = reminder.isActive && reminder.schedulingState == "FAILED"
     val rawAccent = when {
+        isFailedSchedule || isInexactSchedule -> MaterialTheme.colorScheme.error
         prio == TaskPriority.URGENT || alertMode == ReminderAlertMode.PERSISTENT_URGENT -> MaterialTheme.colorScheme.error
         isOverdueReminder -> MaterialTheme.colorScheme.error
         isUrgentOrImportant -> MaterialTheme.colorScheme.tertiary
@@ -436,7 +477,7 @@ fun ReminderGlassCard(
 
     LiquidGlassCard(
         accentColor = rawAccent,
-        elevated = (isUrgentOrImportant || isOverdueReminder) && reminder.isActive,
+        elevated = (isUrgentOrImportant || isOverdueReminder || isInexactSchedule || isFailedSchedule) && reminder.isActive,
         shape = RoundedCornerShape(22.dp),
         modifier = Modifier
             .fillMaxWidth()
@@ -577,6 +618,45 @@ fun ReminderGlassCard(
                         )
                     }
                 }
+                if (isInexactSchedule) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                        shape = RoundedCornerShape(50),
+                        modifier = Modifier.testTag("reminder_inexact_badge_${reminder.id}")
+                    ) {
+                        Text(
+                            text = "تقریبی (احتمال تاخیر)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
+                }
+                if (isFailedSchedule) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                        shape = RoundedCornerShape(50),
+                        modifier = Modifier.testTag("reminder_failed_badge_${reminder.id}")
+                    ) {
+                        Text(
+                            text = "خطا در زمان‌بندی",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
+                }
+            }
+            if ((isInexactSchedule || isFailedSchedule) && reminder.lastScheduleError.isNotBlank()) {
+                Text(
+                    text = reminder.lastScheduleError,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.error
+                )
             }
 
             FlowRow(

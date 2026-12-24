@@ -15,13 +15,31 @@ import com.example.core.data.remote.FirestoreSyncRepository
 import com.example.core.data.repo.ActiveOwnerResolver
 import com.example.core.data.repo.ZehnYarRepository
 import com.example.core.time.JalaliCalendar
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.ConcurrentHashMap
 
 class ReminderReceiver : BroadcastReceiver() {
+
+    internal suspend fun executeTriggerThroughReceiver(
+        context: Context,
+        intent: Intent
+    ): NotificationDispatchOutcome? {
+        val reminderId = intent.getLongExtra(ReminderConstants.EXTRA_REMINDER_ID, -1L)
+        if (reminderId <= 0L) return null
+        val waiter = CompletableDeferred<NotificationDispatchOutcome?>()
+        dispatchWaiters[reminderId] = waiter
+        return try {
+            onReceive(context, intent)
+            withTimeoutOrNull(10_000L) { waiter.await() }
+        } finally {
+            dispatchWaiters.remove(reminderId)
+        }
+    }
 
     override fun onReceive(context: Context, intent: Intent) {
         val reminderId = intent.getLongExtra(ReminderConstants.EXTRA_REMINDER_ID, -1L)
@@ -45,6 +63,7 @@ class ReminderReceiver : BroadcastReceiver() {
         val scheduler = ReminderScheduler(appContext)
 
         CoroutineScope(Dispatchers.IO).launch {
+            var dispatchedOutcome: NotificationDispatchOutcome? = null
             try {
                 ReminderLockRegistry.mutexFor(reminderId).withLock {
                     val reminder = repo.getReminderById(reminderId) ?: run {
@@ -241,13 +260,20 @@ class ReminderReceiver : BroadcastReceiver() {
                                 return@withLock
                             }
 
+                            val allowTestFsi = if (intent.hasExtra(ReminderConstants.EXTRA_ALLOW_FSI_FOR_TEST)) {
+                                intent.getBooleanExtra(ReminderConstants.EXTRA_ALLOW_FSI_FOR_TEST, false)
+                            } else {
+                                reminder.isTestReminder
+                            }
                             val notifOutcome = ReminderNotificationPresenter.showReminderNotificationDetailed(
                                 context = appContext,
                                 reminder = reminder,
                                 linkedTask = linkedTask,
                                 prefs = prefs,
-                                allowFullScreenIntent = !reminder.isTestReminder
+                                allowFullScreenIntent = !reminder.isTestReminder,
+                                allowFullScreenIntentForTest = allowTestFsi
                             )
+                            dispatchedOutcome = notifOutcome
                             val delivered = notifOutcome.delivered
 
                             // Update dedup guard strictly after delivery succeeded so blocked notifications can recover
@@ -264,7 +290,9 @@ class ReminderReceiver : BroadcastReceiver() {
                                 triggeredAtUtc = now,
                                 notificationRequestedAtUtc = now,
                                 channelId = notifOutcome.channelId,
-                                skipReasonFa = notifOutcome.skipReasonFa
+                                skipReasonFa = notifOutcome.skipReasonFa,
+                                fsiUsed = notifOutcome.usedFullScreenIntent,
+                                fsiDeniedReason = notifOutcome.fsiDeniedReason
                             )
 
                             // Foreground in-app alarm queue always fires regardless of POST_NOTIFICATIONS state (P4-ALARM-01)
@@ -302,6 +330,13 @@ class ReminderReceiver : BroadcastReceiver() {
                                         isFired = false
                                     )
                                     val schedOutcome = scheduler.scheduleReminder(next, mode)
+                                    if (!schedOutcome.isExact || schedOutcome.securityExceptionOccurred || schedOutcome.stateCode == "FAILED") {
+                                        prefsRepo.recordReminderSchedulingTelemetry(
+                                            scheduledAtUtc = now,
+                                            isExact = schedOutcome.isExact,
+                                            errorFa = schedOutcome.errorMessageFa
+                                        )
+                                    }
                                     repo.updateReminder(
                                         next.copy(
                                             schedulingState = schedOutcome.stateCode,
@@ -327,6 +362,7 @@ class ReminderReceiver : BroadcastReceiver() {
                     }
                 }
             } finally {
+                dispatchWaiters.remove(reminderId)?.complete(dispatchedOutcome)
                 runCatching {
                     if (cpuWakeLock?.isHeld == true) cpuWakeLock.release()
                 }
@@ -342,5 +378,6 @@ class ReminderReceiver : BroadcastReceiver() {
 
     private companion object {
         private val recentTriggerTimestamps = ConcurrentHashMap<Long, Long>()
+        private val dispatchWaiters = ConcurrentHashMap<Long, CompletableDeferred<NotificationDispatchOutcome?>>()
     }
 }

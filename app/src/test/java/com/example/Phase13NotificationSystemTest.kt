@@ -177,7 +177,7 @@ class Phase13NotificationSystemTest {
     }
 
     @Test
-    fun `denied fullScreenIntent falls back to high importance notification with settings action and test notifications never use FSI`() = runBlocking {
+    fun `denied fullScreenIntent falls back to high importance notification and test notification supports allowFullScreenIntentForTest`() = runBlocking {
         com.example.reminders.ReminderNotificationPresenter.fullScreenIntentPermissionOverrideForTest = false
         val now = System.currentTimeMillis()
         val remId = repo.createReminder(
@@ -210,15 +210,29 @@ class Phase13NotificationSystemTest {
         val settingsIntent = Shadows.shadowOf(settingsAction.actionIntent).savedIntent
         assertEquals(android.provider.Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, settingsIntent.action)
 
-        // Even when permitted, test/non-alarm notifications must NEVER attach fullScreenIntent
+        // Test notifications genuinely execute FSI when permitted and allowFullScreenIntentForTest = true
         com.example.reminders.ReminderNotificationPresenter.fullScreenIntentPermissionOverrideForTest = true
-        com.example.reminders.ReminderNotificationPresenter.showTestNotificationDetailed(
+        val fsiTestOutcome = com.example.reminders.ReminderNotificationPresenter.showTestNotificationDetailed(
             context = context,
-            prefs = prefsRepo.getSnapshot()
+            prefs = prefsRepo.getSnapshot(),
+            allowFullScreenIntentForTest = true
         )
-        val testNotif = shadowNm.getNotification(999_991)
-        assertNotNull(testNotif)
-        assertNull("Test notifications must never attach fullScreenIntent", testNotif!!.fullScreenIntent)
+        val testNotifWithFsi = shadowNm.getNotification(999_991)
+        assertNotNull(testNotifWithFsi)
+        assertTrue(fsiTestOutcome.usedFullScreenIntent)
+        assertNotNull("Test notification with allowFullScreenIntentForTest=true must attach fullScreenIntent", testNotifWithFsi!!.fullScreenIntent)
+        val fsiTarget = Shadows.shadowOf(testNotifWithFsi.fullScreenIntent).savedIntent
+        assertEquals(com.example.reminders.ReminderAlarmActivity::class.java.name, fsiTarget.component?.className)
+
+        // Explicit opt-out via allowFullScreenIntentForTest = false omits FSI
+        val noFsiTestOutcome = com.example.reminders.ReminderNotificationPresenter.showTestNotificationDetailed(
+            context = context,
+            prefs = prefsRepo.getSnapshot(),
+            allowFullScreenIntentForTest = false
+        )
+        val testNotifWithoutFsi = shadowNm.getNotification(999_991)
+        assertFalse(noFsiTestOutcome.usedFullScreenIntent)
+        assertNull("Test notification with allowFullScreenIntentForTest=false must omit fullScreenIntent", testNotifWithoutFsi!!.fullScreenIntent)
     }
 
     @Test

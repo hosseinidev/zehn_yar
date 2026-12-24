@@ -185,15 +185,26 @@ class Phase41FullScreenAlarmTest {
     }
 
     @Test
-    fun `test and silent notifications never attach fullScreenIntent and health report exposes FSI status`() = runBlocking {
+    fun `test notifications execute FSI when allowFullScreenIntentForTest is true while SILENT_BANNER omits FSI and health report exposes FSI status`() = runBlocking {
         ReminderNotificationPresenter.fullScreenIntentPermissionOverrideForTest = true
-        ReminderNotificationPresenter.showTestNotificationDetailed(
+        val testOutcomeWithFsi = ReminderNotificationPresenter.showTestNotificationDetailed(
             context = context,
-            prefs = prefsRepo.getSnapshot()
+            prefs = prefsRepo.getSnapshot(),
+            allowFullScreenIntentForTest = true
         )
-        val testNotif = Shadows.shadowOf(notificationManager).getNotification(999_991)
-        assertNotNull(testNotif)
-        assertNull("Test notification must NEVER attach fullScreenIntent", testNotif!!.fullScreenIntent)
+        val testNotifWithFsi = Shadows.shadowOf(notificationManager).getNotification(999_991)
+        assertNotNull(testNotifWithFsi)
+        assertTrue(testOutcomeWithFsi.usedFullScreenIntent)
+        assertNotNull("Test notification must attach fullScreenIntent when allowFullScreenIntentForTest=true", testNotifWithFsi!!.fullScreenIntent)
+
+        val testOutcomeOptOut = ReminderNotificationPresenter.showTestNotificationDetailed(
+            context = context,
+            prefs = prefsRepo.getSnapshot(),
+            allowFullScreenIntentForTest = false
+        )
+        val testNotifOptOut = Shadows.shadowOf(notificationManager).getNotification(999_991)
+        assertFalse(testOutcomeOptOut.usedFullScreenIntent)
+        assertNull("Test notification must omit fullScreenIntent when allowFullScreenIntentForTest=false", testNotifOptOut!!.fullScreenIntent)
 
         val silentId = repo.createReminder(
             ReminderEntity(

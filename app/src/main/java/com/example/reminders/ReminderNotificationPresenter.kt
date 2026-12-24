@@ -28,7 +28,8 @@ data class NotificationDispatchOutcome(
     val channelId: String,
     val skipReasonFa: String = "",
     val usedFullScreenIntent: Boolean = false,
-    val fullScreenPermissionMissing: Boolean = false
+    val fullScreenPermissionMissing: Boolean = false,
+    val fsiDeniedReason: String = ""
 )
 
 object ReminderNotificationPresenter {
@@ -37,32 +38,38 @@ object ReminderNotificationPresenter {
     internal var fullScreenIntentPermissionOverrideForTest: Boolean? = null
 
     fun diagnoseNotificationPermission(context: Context, mode: ReminderAlertMode): NotificationDispatchOutcome {
-        val channelId = ReminderConstants.channelIdFor(mode)
+        val initialChannelId = ReminderConstants.resolvedChannelIdFor(context, mode)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
+            val reason = "مجوز ارسال اعلان (POST_NOTIFICATIONS) هنوز داده نشده است."
             return NotificationDispatchOutcome(
                 delivered = false,
-                channelId = channelId,
-                skipReasonFa = "مجوز ارسال اعلان (POST_NOTIFICATIONS) هنوز داده نشده است."
+                channelId = initialChannelId,
+                skipReasonFa = reason,
+                fsiDeniedReason = reason
             )
         }
         if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) {
+            val reason = "اعلان‌های برنامه در تنظیمات سیستم غیرفعال است."
             return NotificationDispatchOutcome(
                 delivered = false,
-                channelId = channelId,
-                skipReasonFa = "اعلان‌های برنامه در تنظیمات سیستم غیرفعال است."
+                channelId = initialChannelId,
+                skipReasonFa = reason,
+                fsiDeniedReason = reason
             )
         }
-        ReminderScheduler(context).ensureNotificationChannel(mode)
+        val channelId = ReminderScheduler(context).ensureNotificationChannel(mode)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
             val channel = nm?.getNotificationChannel(channelId)
             if (channel != null && channel.importance == NotificationManager.IMPORTANCE_NONE) {
+                val reason = "کانال اعلان «${channel.name}» در تنظیمات گوشی مسدود شده است."
                 return NotificationDispatchOutcome(
                     delivered = false,
                     channelId = channelId,
-                    skipReasonFa = "کانال اعلان «${channel.name}» در تنظیمات گوشی مسدود شده است."
+                    skipReasonFa = reason,
+                    fsiDeniedReason = reason
                 )
             }
         }
@@ -78,14 +85,16 @@ object ReminderNotificationPresenter {
         linkedTask: TaskEntity?,
         prefs: UserPreferences,
         isCatchUp: Boolean = false,
-        allowFullScreenIntent: Boolean = false
+        allowFullScreenIntent: Boolean = false,
+        allowFullScreenIntentForTest: Boolean = false
     ): Boolean = showReminderNotificationDetailed(
         context = context,
         reminder = reminder,
         linkedTask = linkedTask,
         prefs = prefs,
         isCatchUp = isCatchUp,
-        allowFullScreenIntent = allowFullScreenIntent
+        allowFullScreenIntent = allowFullScreenIntent,
+        allowFullScreenIntentForTest = allowFullScreenIntentForTest
     ).delivered
 
     fun showReminderNotificationDetailed(
@@ -94,7 +103,8 @@ object ReminderNotificationPresenter {
         linkedTask: TaskEntity?,
         prefs: UserPreferences,
         isCatchUp: Boolean = false,
-        allowFullScreenIntent: Boolean = false
+        allowFullScreenIntent: Boolean = false,
+        allowFullScreenIntentForTest: Boolean = false
     ): NotificationDispatchOutcome {
         val mode = runCatching { ReminderAlertMode.valueOf(reminder.alertMode) }
             .getOrDefault(prefs.reminderAlertMode)
@@ -109,7 +119,9 @@ object ReminderNotificationPresenter {
             runCatching { TaskStatus.valueOf(t.status) }.getOrNull()
         }
 
-        val channelId = ReminderConstants.channelIdFor(mode)
+        val channelId = permissionDiagnosis.channelId.ifBlank {
+            ReminderConstants.resolvedChannelIdFor(context, mode)
+        }
         val tzId = reminder.scheduledTimeZoneId.ifBlank { prefs.timeZoneId }
         val dueTimeFa = JalaliCalendar.formatDateTimeFa(
             reminder.triggerAtUtc,
@@ -193,7 +205,12 @@ object ReminderNotificationPresenter {
         val fsiEligibleChannel = mode == ReminderAlertMode.SOUND_AND_VIBRATE ||
             mode == ReminderAlertMode.PERSISTENT_URGENT ||
             mode == ReminderAlertMode.VIBRATE_ONLY
-        val wantsFsi = allowFullScreenIntent && !reminder.isTestReminder && fsiEligibleChannel
+        val fsiRequested = if (reminder.isTestReminder) {
+            allowFullScreenIntentForTest
+        } else {
+            allowFullScreenIntent
+        }
+        val wantsFsi = fsiEligibleChannel && fsiRequested
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val fsiPermittedOnDevice = ReminderScheduler(context).canUseFullScreenIntent()
 
@@ -239,6 +256,7 @@ object ReminderNotificationPresenter {
 
         var usedFullScreenIntent = false
         var fullScreenPermissionMissing = false
+        var fsiDeniedReason = ""
         if (wantsFsi && fsiPermittedOnDevice) {
             val alarmIntent = Intent(context, ReminderAlarmActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or
@@ -254,23 +272,32 @@ object ReminderNotificationPresenter {
             )
             builder.setFullScreenIntent(alarmPendingIntent, true)
             usedFullScreenIntent = true
-        } else if (wantsFsi && !fsiPermittedOnDevice && Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+        } else if (wantsFsi && !fsiPermittedOnDevice) {
             fullScreenPermissionMissing = true
-            val fsiSettingsIntent = Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT).apply {
-                data = Uri.parse("package:${context.packageName}")
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK
+            fsiDeniedReason = "مجوز نمایش تمام‌صفحه (USE_FULL_SCREEN_INTENT) غیرفعال است"
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                val fsiSettingsIntent = Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT).apply {
+                    data = Uri.parse("package:${context.packageName}")
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                }
+                val fsiSettingsPendingIntent = PendingIntent.getActivity(
+                    context,
+                    (reminder.id * 10 + 4).toInt(),
+                    fsiSettingsIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                builder.addAction(
+                    0,
+                    context.getString(R.string.action_allow_fullscreen_intent),
+                    fsiSettingsPendingIntent
+                )
             }
-            val fsiSettingsPendingIntent = PendingIntent.getActivity(
-                context,
-                (reminder.id * 10 + 4).toInt(),
-                fsiSettingsIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
-            builder.addAction(
-                0,
-                context.getString(R.string.action_allow_fullscreen_intent),
-                fsiSettingsPendingIntent
-            )
+        } else {
+            fsiDeniedReason = when {
+                !fsiEligibleChannel -> "حالت اعلان بی‌صدا است (فقط نوتیفیکیشن آرام)"
+                reminder.isTestReminder && !allowFullScreenIntentForTest -> "نمایش تمام‌صفحه برای این تست غیرفعال شده بود"
+                else -> "ارسال تمام‌صفحه برای این رویداد درخواست نشد"
+            }
         }
 
         // Primary 3 actions shown in standard phone shade + full suite available
@@ -294,11 +321,16 @@ object ReminderNotificationPresenter {
             channelId = channelId,
             skipReasonFa = "",
             usedFullScreenIntent = usedFullScreenIntent,
-            fullScreenPermissionMissing = fullScreenPermissionMissing
+            fullScreenPermissionMissing = fullScreenPermissionMissing,
+            fsiDeniedReason = fsiDeniedReason
         )
     }
 
-    fun showTestNotificationDetailed(context: Context, prefs: UserPreferences): NotificationDispatchOutcome {
+    fun showTestNotificationDetailed(
+        context: Context,
+        prefs: UserPreferences,
+        allowFullScreenIntentForTest: Boolean = true
+    ): NotificationDispatchOutcome {
         val now = System.currentTimeMillis()
         val dummy = ReminderEntity(
             id = 999_991L,
@@ -319,12 +351,20 @@ object ReminderNotificationPresenter {
             linkedTask = null,
             prefs = prefs,
             isCatchUp = false,
-            allowFullScreenIntent = false
+            allowFullScreenIntent = false,
+            allowFullScreenIntentForTest = allowFullScreenIntentForTest
         )
     }
 
-    fun showTestNotification(context: Context, prefs: UserPreferences): Boolean =
-        showTestNotificationDetailed(context, prefs).delivered
+    fun showTestNotification(
+        context: Context,
+        prefs: UserPreferences,
+        allowFullScreenIntentForTest: Boolean = true
+    ): Boolean = showTestNotificationDetailed(
+        context = context,
+        prefs = prefs,
+        allowFullScreenIntentForTest = allowFullScreenIntentForTest
+    ).delivered
 
     private fun buildSnoozePendingIntent(
         context: Context,

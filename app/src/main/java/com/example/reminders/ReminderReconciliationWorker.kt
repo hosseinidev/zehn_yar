@@ -165,7 +165,9 @@ object ReminderReconciler {
                                 reminder = rem,
                                 linkedTask = linkedTask,
                                 prefs = prefs,
-                                isCatchUp = true
+                                isCatchUp = true,
+                                allowFullScreenIntent = !rem.isTestReminder,
+                                allowFullScreenIntentForTest = rem.isTestReminder
                             )
                             val delivered = notifOutcome.delivered
 
@@ -173,7 +175,9 @@ object ReminderReconciler {
                                 triggeredAtUtc = nowMillis,
                                 notificationRequestedAtUtc = nowMillis,
                                 channelId = notifOutcome.channelId,
-                                skipReasonFa = notifOutcome.skipReasonFa
+                                skipReasonFa = notifOutcome.skipReasonFa,
+                                fsiUsed = notifOutcome.usedFullScreenIntent,
+                                fsiDeniedReason = notifOutcome.fsiDeniedReason
                             )
 
                             ReminderAlarmBus.emitTriggered(rem.id)
@@ -236,14 +240,18 @@ object ReminderReconciler {
                                     reminder = rem,
                                     linkedTask = linkedTask,
                                     prefs = prefs,
-                                    isCatchUp = true
+                                    isCatchUp = true,
+                                    allowFullScreenIntent = !rem.isTestReminder,
+                                    allowFullScreenIntentForTest = rem.isTestReminder
                                 )
                                 val delivered = notifOutcome.delivered
                                 prefsRepo.recordReminderDeliveryTelemetry(
                                     triggeredAtUtc = nowMillis,
                                     notificationRequestedAtUtc = nowMillis,
                                     channelId = notifOutcome.channelId,
-                                    skipReasonFa = notifOutcome.skipReasonFa
+                                    skipReasonFa = notifOutcome.skipReasonFa,
+                                    fsiUsed = notifOutcome.usedFullScreenIntent,
+                                    fsiDeniedReason = notifOutcome.fsiDeniedReason
                                 )
                                 ReminderAlarmBus.emitTriggered(rem.id)
                                 if (delivered || rem.isTestReminder) {
@@ -301,6 +309,13 @@ object ReminderReconciler {
                     if (schedOutcome.stateCode == "FAILED") {
                         failedSchedulingCount++
                         Log.w(TAG, "Reminder schedule retry failed id=${rem.id}")
+                    }
+                    if (!schedOutcome.isExact || schedOutcome.securityExceptionOccurred || schedOutcome.stateCode == "FAILED") {
+                        prefsRepo.recordReminderSchedulingTelemetry(
+                            scheduledAtUtc = nowMillis,
+                            isExact = schedOutcome.isExact,
+                            errorFa = schedOutcome.errorMessageFa
+                        )
                     }
                     repo.updateReminderSchedulingStatus(
                         reminderId = rem.id,

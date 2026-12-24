@@ -49,15 +49,50 @@ object ReminderConstants {
     const val EXTRA_OPEN_TASK_ID = "extra_open_task_id"
     const val EXTRA_OPEN_REMINDER_ID = "extra_open_reminder_id"
     const val EXTRA_RESCHEDULE_MODE = "extra_reschedule_mode"
+    const val EXTRA_ALLOW_FSI_FOR_TEST = "extra_allow_fsi_for_test"
 
     const val WORK_PERIODIC_RECONCILE = "zehnyar_periodic_reminder_reconcile"
     const val WORK_IMMEDIATE_RECONCILE = "zehnyar_immediate_reminder_reconcile"
+
+    private const val CHANNEL_PREFS_NAME = "zehnyar_channel_registry"
 
     fun channelIdFor(mode: ReminderAlertMode): String = when (mode) {
         ReminderAlertMode.SOUND_AND_VIBRATE -> CHANNEL_ID
         ReminderAlertMode.VIBRATE_ONLY -> CHANNEL_VIBRATE
         ReminderAlertMode.SILENT_BANNER -> CHANNEL_SILENT
         ReminderAlertMode.PERSISTENT_URGENT -> CHANNEL_URGENT
+    }
+
+    fun resolvedChannelIdFor(context: Context, mode: ReminderAlertMode): String {
+        val prefs = context.applicationContext.getSharedPreferences(CHANNEL_PREFS_NAME, Context.MODE_PRIVATE)
+        return prefs.getString("ch_${mode.name}", null)?.takeIf { it.isNotBlank() }
+            ?: channelIdFor(mode)
+    }
+
+    internal fun saveResolvedChannelId(
+        context: Context,
+        mode: ReminderAlertMode,
+        channelId: String,
+        migratedFrom: String? = null,
+        mismatchReason: String = ""
+    ) {
+        context.applicationContext.getSharedPreferences(CHANNEL_PREFS_NAME, Context.MODE_PRIVATE).edit().apply {
+            putString("ch_${mode.name}", channelId)
+            if (migratedFrom != null) {
+                putString("migrated_from_${mode.name}", migratedFrom)
+                putString("mismatch_reason_${mode.name}", mismatchReason)
+            }
+            apply()
+        }
+    }
+
+    internal fun getMigratedFromChannelId(context: Context, mode: ReminderAlertMode): String? =
+        context.applicationContext.getSharedPreferences(CHANNEL_PREFS_NAME, Context.MODE_PRIVATE)
+            .getString("migrated_from_${mode.name}", null)
+
+    internal fun clearChannelRegistryForTest(context: Context) {
+        context.applicationContext.getSharedPreferences(CHANNEL_PREFS_NAME, Context.MODE_PRIVATE)
+            .edit().clear().apply()
     }
 }
 
@@ -78,7 +113,8 @@ data class ReminderScheduleOutcome(
     val usedAlarmClock: Boolean,
     val stateCode: String,
     val scheduledForUtc: Long? = null,
-    val errorMessageFa: String = ""
+    val errorMessageFa: String = "",
+    val securityExceptionOccurred: Boolean = false
 )
 
 data class NotificationChannelHealth(
@@ -86,7 +122,10 @@ data class NotificationChannelHealth(
     val nameFa: String,
     val exists: Boolean,
     val importance: Int,
-    val isBlocked: Boolean
+    val isBlocked: Boolean,
+    val userMuted: Boolean = false,
+    val migratedFromChannelId: String? = null,
+    val mismatchReasonFa: String = ""
 )
 
 object ReminderLockRegistry {
@@ -244,18 +283,23 @@ class ReminderScheduler(private val context: Context) {
     }
 
     fun inspectChannelStatuses(): List<NotificationChannelHealth> {
-        ReminderAlertMode.entries.forEach { ensureNotificationChannel(it) }
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
         return ReminderAlertMode.entries.map { mode ->
-            val channelId = ReminderConstants.channelIdFor(mode)
+            val channelId = ensureNotificationChannel(mode)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && nm != null) {
                 val ch = nm.getNotificationChannel(channelId)
+                val userMuted = ch != null && ch.importance == NotificationManager.IMPORTANCE_NONE
+                val migratedFrom = ReminderConstants.getMigratedFromChannelId(context, mode)
+                val mismatch = if (ch != null && !userMuted) detectChannelMismatch(ch, mode) else ""
                 NotificationChannelHealth(
                     channelId = channelId,
                     nameFa = mode.labelFa,
                     exists = ch != null,
                     importance = ch?.importance ?: NotificationManager.IMPORTANCE_NONE,
-                    isBlocked = ch == null || ch.importance == NotificationManager.IMPORTANCE_NONE
+                    isBlocked = ch == null || userMuted,
+                    userMuted = userMuted,
+                    migratedFromChannelId = migratedFrom,
+                    mismatchReasonFa = mismatch
                 )
             } else {
                 NotificationChannelHealth(
@@ -293,67 +337,149 @@ class ReminderScheduler(private val context: Context) {
         }
     }
 
-    fun ensureNotificationChannel(mode: ReminderAlertMode = ReminderAlertMode.SOUND_AND_VIBRATE) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            val channelId = ReminderConstants.channelIdFor(mode)
-            if (manager.getNotificationChannel(channelId) == null) {
-                val (importance, nameSuffix, vibrate, bypassDnd) = when (mode) {
-                    ReminderAlertMode.SOUND_AND_VIBRATE -> Quad(NotificationManager.IMPORTANCE_HIGH, "صدا و لرزش", true, false)
-                    ReminderAlertMode.VIBRATE_ONLY -> Quad(NotificationManager.IMPORTANCE_HIGH, "فقط لرزش", true, false)
-                    ReminderAlertMode.SILENT_BANNER -> Quad(NotificationManager.IMPORTANCE_DEFAULT, "بی‌صدا", false, false)
-                    ReminderAlertMode.PERSISTENT_URGENT -> Quad(NotificationManager.IMPORTANCE_HIGH, "آلارم فوری", true, true)
+    fun ensureNotificationChannel(mode: ReminderAlertMode = ReminderAlertMode.SOUND_AND_VIBRATE): String {
+        val currentId = ReminderConstants.resolvedChannelIdFor(context, mode)
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return currentId
+
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val existing = manager.getNotificationChannel(currentId)
+        if (existing == null) {
+            createConfiguredChannel(manager, currentId, mode)
+            return currentId
+        }
+
+        // Preserve user mute (IMPORTANCE_NONE) — never delete or bypass user-disabled channels; surface channel settings link instead
+        if (existing.importance == NotificationManager.IMPORTANCE_NONE) {
+            return currentId
+        }
+
+        val mismatch = detectChannelMismatch(existing, mode)
+        if (mismatch.isNotBlank()) {
+            val nextId = nextVersionedChannelId(currentId)
+            if (manager.getNotificationChannel(nextId) == null) {
+                createConfiguredChannel(manager, nextId, mode)
+            }
+            ReminderConstants.saveResolvedChannelId(
+                context = context,
+                mode = mode,
+                channelId = nextId,
+                migratedFrom = currentId,
+                mismatchReason = mismatch
+            )
+            return nextId
+        }
+        return currentId
+    }
+
+    private fun detectChannelMismatch(channel: NotificationChannel, mode: ReminderAlertMode): String {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return ""
+        if (channel.importance == NotificationManager.IMPORTANCE_NONE) return ""
+        val reasons = mutableListOf<String>()
+        when (mode) {
+            ReminderAlertMode.SILENT_BANNER -> {
+                if (channel.importance > NotificationManager.IMPORTANCE_DEFAULT ||
+                    channel.importance < NotificationManager.IMPORTANCE_LOW
+                ) {
+                    reasons += "importance نامتناسب با حالت بی‌صدا (${channel.importance})"
                 }
-                val channel = NotificationChannel(
-                    channelId,
-                    "${context.getString(R.string.reminder_channel_name)} ($nameSuffix)",
-                    importance
-                ).apply {
-                    description = context.getString(R.string.reminder_channel_desc)
-                    lockscreenVisibility = Notification.VISIBILITY_PUBLIC
-                    enableLights(true)
-                    enableVibration(vibrate)
-                    setShowBadge(true)
-                    if (bypassDnd && manager.isNotificationPolicyAccessGranted) {
-                        setBypassDnd(true)
-                    }
-                    if (vibrate) {
-                        vibrationPattern = if (mode == ReminderAlertMode.PERSISTENT_URGENT) {
-                            longArrayOf(0, 500, 220, 500, 220, 700)
-                        } else {
-                            longArrayOf(0, 260, 140, 320)
-                        }
-                    }
-                    when (mode) {
-                        ReminderAlertMode.VIBRATE_ONLY,
-                        ReminderAlertMode.SILENT_BANNER -> setSound(null, null)
-                        ReminderAlertMode.PERSISTENT_URGENT -> {
-                            val alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
-                                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-                            setSound(
-                                alarmUri,
-                                AudioAttributes.Builder()
-                                    .setUsage(AudioAttributes.USAGE_ALARM)
-                                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                                    .build()
-                            )
-                        }
-                        ReminderAlertMode.SOUND_AND_VIBRATE -> {
-                            val chimeUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-                                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
-                            setSound(
-                                chimeUri,
-                                AudioAttributes.Builder()
-                                    .setUsage(AudioAttributes.USAGE_NOTIFICATION_EVENT)
-                                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                                    .build()
-                            )
-                        }
-                    }
+                if (channel.sound != null) {
+                    reasons += "وجود صدا در کانال بی‌صدا"
                 }
-                manager.createNotificationChannel(channel)
+            }
+            ReminderAlertMode.VIBRATE_ONLY -> {
+                if (channel.importance < NotificationManager.IMPORTANCE_HIGH) {
+                    reasons += "importance پایین‌تر از HIGH (${channel.importance})"
+                }
+                if (channel.sound != null) {
+                    reasons += "وجود صدا در کانال فقط لرزش"
+                }
+            }
+            ReminderAlertMode.SOUND_AND_VIBRATE,
+            ReminderAlertMode.PERSISTENT_URGENT -> {
+                if (channel.importance < NotificationManager.IMPORTANCE_HIGH) {
+                    reasons += "importance پایین‌تر از HIGH (${channel.importance})"
+                }
+                if (channel.sound == null) {
+                    reasons += "نبود صدای زنگ روی کانال"
+                }
             }
         }
+        return reasons.joinToString(" و ")
+    }
+
+    internal fun nextVersionedChannelId(currentId: String): String {
+        val match = Regex("^(.*)_v(\\d+)$").find(currentId)
+        return if (match != null) {
+            val base = match.groupValues[1]
+            val nextVer = (match.groupValues[2].toIntOrNull() ?: 2) + 1
+            "${base}_v$nextVer"
+        } else {
+            "${currentId}_v2"
+        }
+    }
+
+    private fun createConfiguredChannel(
+        manager: NotificationManager,
+        channelId: String,
+        mode: ReminderAlertMode
+    ) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val (importance, nameSuffix, vibrate, bypassDnd) = when (mode) {
+            ReminderAlertMode.SOUND_AND_VIBRATE -> Quad(NotificationManager.IMPORTANCE_HIGH, "صدا و لرزش", true, false)
+            ReminderAlertMode.VIBRATE_ONLY -> Quad(NotificationManager.IMPORTANCE_HIGH, "فقط لرزش", true, false)
+            ReminderAlertMode.SILENT_BANNER -> Quad(NotificationManager.IMPORTANCE_DEFAULT, "بی‌صدا", false, false)
+            ReminderAlertMode.PERSISTENT_URGENT -> Quad(NotificationManager.IMPORTANCE_HIGH, "آلارم فوری", true, true)
+        }
+        val channel = NotificationChannel(
+            channelId,
+            "${context.getString(R.string.reminder_channel_name)} ($nameSuffix)",
+            importance
+        ).apply {
+            description = context.getString(R.string.reminder_channel_desc)
+            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+            enableLights(true)
+            enableVibration(vibrate)
+            setShowBadge(true)
+            if (bypassDnd && manager.isNotificationPolicyAccessGranted) {
+                setBypassDnd(true)
+            }
+            if (vibrate) {
+                vibrationPattern = if (mode == ReminderAlertMode.PERSISTENT_URGENT) {
+                    longArrayOf(0, 500, 220, 500, 220, 700)
+                } else {
+                    longArrayOf(0, 260, 140, 320)
+                }
+            }
+            when (mode) {
+                ReminderAlertMode.VIBRATE_ONLY,
+                ReminderAlertMode.SILENT_BANNER -> setSound(null, null)
+                ReminderAlertMode.PERSISTENT_URGENT -> {
+                    val alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+                        ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+                        ?: Settings.System.DEFAULT_ALARM_ALERT_URI
+                    setSound(
+                        alarmUri,
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_ALARM)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                            .build()
+                    )
+                }
+                ReminderAlertMode.SOUND_AND_VIBRATE -> {
+                    val chimeUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+                        ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+                        ?: Settings.System.DEFAULT_NOTIFICATION_URI
+                    setSound(
+                        chimeUri,
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_NOTIFICATION_EVENT)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                            .build()
+                    )
+                }
+            }
+        }
+        manager.createNotificationChannel(channel)
     }
 
     private data class Quad<A, B, C, D>(val a: A, val b: B, val c: C, val d: D)
@@ -389,7 +515,10 @@ class ReminderScheduler(private val context: Context) {
 
         ensureNotificationChannel(resolvedMode)
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-        val triggerPendingIntent = buildTriggerPendingIntent(reminder.id)
+        val triggerPendingIntent = buildTriggerPendingIntent(
+            reminderId = reminder.id,
+            allowFsiForTest = reminder.isTestReminder
+        )
         val triggerAt = reminder.triggerAtUtc.coerceAtLeast(now + 2_000L)
 
         val useAlarmClock = resolvedMode == ReminderAlertMode.PERSISTENT_URGENT ||
@@ -399,6 +528,7 @@ class ReminderScheduler(private val context: Context) {
         return try {
             val canExact = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || alarmManager.canScheduleExactAlarms()
             if (canExact && useAlarmClock) {
+                exactAlarmSecurityExceptionHookForTest?.invoke()
                 // setAlarmClock wakes Doze aggressively on screen-off & displays system alarm indicator
                 val showIntent = PendingIntent.getActivity(
                     context,
@@ -423,6 +553,7 @@ class ReminderScheduler(private val context: Context) {
                     scheduledForUtc = triggerAt
                 )
             } else if (canExact) {
+                exactAlarmSecurityExceptionHookForTest?.invoke()
                 alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, triggerPendingIntent)
                 ReminderScheduleOutcome(
                     scheduled = true,
@@ -442,7 +573,9 @@ class ReminderScheduler(private val context: Context) {
                     errorMessageFa = "مجوز آلارم دقیق فعال نیست؛ با زمان‌بندی تقریبی ثبت شد."
                 )
             }
-        } catch (_: SecurityException) {
+        } catch (se: SecurityException) {
+            android.util.Log.w("ReminderScheduler", "SecurityException scheduling exact alarm for id=${reminder.id}: ${se.message}")
+            val errDetail = "خطای SecurityException هنگام تنظیم آلارم دقیق (${se.javaClass.simpleName}): با زمان‌بندی تقریبی ثبت شد."
             return try {
                 alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, triggerPendingIntent)
                 ReminderScheduleOutcome(
@@ -451,7 +584,8 @@ class ReminderScheduler(private val context: Context) {
                     usedAlarmClock = false,
                     stateCode = "SCHEDULED_INEXACT",
                     scheduledForUtc = triggerAt,
-                    errorMessageFa = "مجوز آلارم دقیق توسط سیستم رد شد؛ به حالت تقریبی منتقل شد."
+                    errorMessageFa = errDetail,
+                    securityExceptionOccurred = true
                 )
             } catch (e: Exception) {
                 ReminderScheduleOutcome(
@@ -459,7 +593,8 @@ class ReminderScheduler(private val context: Context) {
                     isExact = false,
                     usedAlarmClock = false,
                     stateCode = "FAILED",
-                    errorMessageFa = e.localizedMessage ?: "خطا در زمان‌بندی آلارم"
+                    errorMessageFa = "خطای SecurityException و شکست زمان‌بندی جایگزین: ${e.localizedMessage ?: se.localizedMessage.orEmpty()}",
+                    securityExceptionOccurred = true
                 )
             }
         } catch (e: Exception) {
@@ -492,10 +627,14 @@ class ReminderScheduler(private val context: Context) {
         ReminderAlarmBus.emitDismissed(reminderId)
     }
 
-    private fun buildTriggerPendingIntent(reminderId: Long): PendingIntent {
+    private fun buildTriggerPendingIntent(
+        reminderId: Long,
+        allowFsiForTest: Boolean = false
+    ): PendingIntent {
         val intent = Intent(context, ReminderReceiver::class.java).apply {
             action = ReminderConstants.ACTION_TRIGGER
             putExtra(ReminderConstants.EXTRA_REMINDER_ID, reminderId)
+            putExtra(ReminderConstants.EXTRA_ALLOW_FSI_FOR_TEST, allowFsiForTest)
         }
         return PendingIntent.getBroadcast(
             context,
@@ -503,5 +642,10 @@ class ReminderScheduler(private val context: Context) {
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
+    }
+
+    companion object {
+        @Volatile
+        internal var exactAlarmSecurityExceptionHookForTest: (() -> Unit)? = null
     }
 }

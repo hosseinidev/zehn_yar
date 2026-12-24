@@ -186,6 +186,7 @@ class AssistantToolExecutor(
                     }
 
                     // Only schedule a linked alarm reminder when an explicit clock hour was given and not already scheduled
+                    var schedWarningSuffix = ""
                     if (call.hour24 != null && reminderTriggerUtc != null &&
                         (taskId to reminderTriggerUtc) !in scheduledReminderSignatures
                     ) {
@@ -225,9 +226,14 @@ class AssistantToolExecutor(
                                 scheduledAtUtc = schedOutcome.scheduledForUtc,
                                 error = schedOutcome.errorMessageFa
                             )
+                            if (schedOutcome.securityExceptionOccurred || !schedOutcome.isExact) {
+                                schedWarningSuffix = " (هشدار: زمان‌بندی تقریبی ثبت شد — مجوز زنگ دقیق فعال نیست)"
+                                findings.add("یادآور «$title» در حالت تقریبی ثبت شد؛ برای دقت روی صفحه قفل مجوز آلارم دقیق را فعال کن.")
+                            } else if (!reminderScheduler.canUseFullScreenIntent()) {
+                                schedWarningSuffix = " (بدون نمایش تمام‌صفحه روی صفحه قفل)"
+                            }
                         }
                     }
-
                     if (!pairedWithUntimedReminder) {
                         val timeInfo = if (scheduledUtc != null) {
                             if (call.hour24 != null) {
@@ -239,7 +245,7 @@ class AssistantToolExecutor(
                         val stepInfo = if (call.subSteps.isNotEmpty()) {
                             " + ${JalaliCalendar.toPersianDigits(call.subSteps.size.toString())} زیرمرحله"
                         } else ""
-                        executed.add("تسک «$title» ثبت شد$timeInfo$stepInfo")
+                        executed.add("تسک «$title» ثبت شد$timeInfo$stepInfo$schedWarningSuffix")
                     }
                 }
 
@@ -413,6 +419,7 @@ class AssistantToolExecutor(
                     scheduledReminderSignatures.add(linkedTaskId to triggerUtc)
                     createdReminderTaskIdsThisTurn.add(linkedTaskId)
                     reminderScheduler.ensureNotificationChannel(prefs.reminderAlertMode)
+                    var remWarningSuffix = ""
                     repo.getReminderById(remId)?.let { savedRem ->
                         val schedOutcome = reminderScheduler.scheduleReminder(savedRem, prefs.reminderAlertMode)
                         repo.updateReminderSchedulingStatus(
@@ -421,6 +428,12 @@ class AssistantToolExecutor(
                             scheduledAtUtc = schedOutcome.scheduledForUtc,
                             error = schedOutcome.errorMessageFa
                         )
+                        if (schedOutcome.securityExceptionOccurred || !schedOutcome.isExact) {
+                            remWarningSuffix = " (هشدار: حالت تقریبی — مجوز آلارم دقیق فعال نیست)"
+                            findings.add("یادآور «$title» با زمان‌بندی تقریبی تنظیم شد؛ برای جلوگیری از تاخیر، مجوز آلارم دقیق را فعال کن.")
+                        } else if (!reminderScheduler.canUseFullScreenIntent()) {
+                            remWarningSuffix = " (بدون نمایش تمام‌صفحه روی صفحه قفل)"
+                        }
                     }
                     val timeLabel = JalaliCalendar.formatRelativeDateTimeFa(
                         triggerUtc,
@@ -428,7 +441,7 @@ class AssistantToolExecutor(
                         prefs.timeZoneId,
                         prefs.usePersianDigits
                     )
-                    executed.add("یادآوری و تسک «$title» برای $timeLabel تنظیم شد")
+                    executed.add("یادآوری و تسک «$title» برای $timeLabel تنظیم شد$remWarningSuffix")
                 }
 
                 "expand_task" -> {

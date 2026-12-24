@@ -303,7 +303,11 @@ fun TodayScreen(
         }
 
         // 1.5 Lockscreen / Exact Alarm Readiness Banner
-        if (uiState.reminders.any { it.isActive } && !uiState.reminderCapabilities.isFullyReadyForLockScreen) {
+        val hasInexactActiveReminders = uiState.reminders.any { it.isActive && it.schedulingState == "SCHEDULED_INEXACT" }
+        val hasFailedActiveReminders = uiState.reminders.any { it.isActive && it.schedulingState == "FAILED" }
+        if ((uiState.reminders.any { it.isActive } && !uiState.reminderCapabilities.isFullyReadyForLockScreen) ||
+            hasInexactActiveReminders || hasFailedActiveReminders
+        ) {
             val caps = uiState.reminderCapabilities
             item(key = "lockscreen_capability_warning") {
                 LiquidGlassCard(
@@ -334,6 +338,19 @@ fun TodayScreen(
                                 color = MaterialTheme.colorScheme.onSurface,
                                 fontWeight = FontWeight.Bold,
                                 modifier = Modifier.weight(1f)
+                            )
+                        }
+                        if (hasInexactActiveReminders || hasFailedActiveReminders) {
+                            Text(
+                                text = if (hasFailedActiveReminders) {
+                                    "هشدار: یک یا چند یادآور با خطای زمان‌بندی مواجه شده‌اند یا در حالت تقریبی هستند."
+                                } else {
+                                    "هشدار: یادآورهای فعال شما فعلاً در حالت «تقریبی» تنظیم شده‌اند و ممکن است سر وقت زنگ نزنند."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.testTag("today_inexact_warning_text")
                             )
                         }
                         FlowRow(
@@ -875,6 +892,8 @@ fun TodayScreen(
                         }
                         sortedUpcoming.take(3).forEach { rem ->
                             val isUrg = rem.isImportant || rem.priority == TaskPriority.URGENT.name
+                            val isInexact = rem.schedulingState == "SCHEDULED_INEXACT"
+                            val isFailed = rem.schedulingState == "FAILED"
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -883,12 +902,29 @@ fun TodayScreen(
                                 Text(
                                     text = "${if (isUrg) "★ " else "• "}${rem.title.removePrefix("یادآوری: ").trim()}",
                                     style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = if (isUrg) FontWeight.SemiBold else FontWeight.Normal,
-                                    color = if (isUrg) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+                                    fontWeight = if (isUrg || isInexact || isFailed) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = if (isUrg || isInexact || isFailed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
                                     modifier = Modifier.weight(1f),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
+                                if (isInexact || isFailed) {
+                                    Spacer(Modifier.width(6.dp))
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.errorContainer,
+                                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                                        shape = RoundedCornerShape(50),
+                                        modifier = Modifier.testTag("today_reminder_inexact_badge_${rem.id}")
+                                    ) {
+                                        Text(
+                                            text = if (isFailed) "خطای زنگ" else "تقریبی",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onErrorContainer,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
                                 Spacer(Modifier.width(8.dp))
                                 TextButton(onClick = { onEditReminder(rem) }) {
                                     Text(
@@ -899,7 +935,7 @@ fun TodayScreen(
                                             prefs.usePersianDigits
                                         ),
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = if (isUrg) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                                        color = if (isUrg || isInexact || isFailed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )

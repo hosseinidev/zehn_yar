@@ -45,6 +45,7 @@ import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Snooze
 import androidx.compose.material.icons.rounded.Today
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
@@ -61,6 +62,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -279,15 +281,7 @@ fun ZehnYarAppShell(
                 Lifecycle.Event.ON_RESUME -> {
                     ReminderAlarmBus.setAppForeground(true)
                     val prevCaps = viewModel.uiState.value.reminderCapabilities
-                    viewModel.refreshClockTick()
-                    viewModel.refreshDeviceTimeZoneIfNeeded()
-                    val nowCaps = viewModel.refreshReminderCapabilities()
-                    if ((!prevCaps.postNotificationsGranted && nowCaps.postNotificationsGranted) ||
-                        (!prevCaps.exactAlarmsAllowed && nowCaps.exactAlarmsAllowed) ||
-                        (!prevCaps.fullScreenIntentAllowed && nowCaps.fullScreenIntentAllowed)
-                    ) {
-                        viewModel.reconcileMissedRemindersCatchUp()
-                    }
+                    viewModel.onAppResumedForReminderPermissions(prevCaps)
                 }
                 Lifecycle.Event.ON_STOP -> ReminderAlarmBus.setAppForeground(false)
                 else -> Unit
@@ -419,6 +413,50 @@ fun ZehnYarAppShell(
         )
     }
 
+    uiState.pendingReminderPermissionPrompt?.let { prompt ->
+        AlertDialog(
+            onDismissRequest = { viewModel.onDismissPermissionPrompt() },
+            title = {
+                Text(
+                    text = "مجوز لازم برای زنگ دقیق و تمام‌صفحه",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text(
+                    text = prompt.summaryFa,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = { viewModel.onOpenSettingsFromPermissionPrompt() },
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("permission_dialog_open_settings_button")
+                ) {
+                    Text("باز کردن تنظیمات")
+                }
+            },
+            dismissButton = {
+                OutlinedButton(
+                    onClick = { viewModel.onContinueWithPermissionWarning() },
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        contentColor = MaterialTheme.colorScheme.error
+                    ),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("permission_dialog_continue_warning_button")
+                ) {
+                    Text("ادامه با هشدار")
+                }
+            },
+            modifier = Modifier.testTag("reminder_permission_blocking_dialog")
+        )
+    }
+
     when (activeSubScreen) {
         SubScreen.SETTINGS -> {
             BackHandler { activeSubScreen = SubScreen.NONE }
@@ -481,7 +519,11 @@ fun ZehnYarAppShell(
                 },
                 onRestoreLastWorkingAiConfig = { viewModel.restoreLastWorkingAiConfig() },
                 onOpenFullScreenIntentSettings = { viewModel.openFullScreenIntentSettings() },
-                onOpenNotificationPolicySettings = { viewModel.openNotificationPolicySettings() }
+                onOpenNotificationPolicySettings = { viewModel.openNotificationPolicySettings() },
+                onTriggerFullScreenTestAlarm = {
+                    ensureNotificationPermissionIfNeeded()
+                    viewModel.triggerFullScreenTestAlarm()
+                }
             )
             return
         }
@@ -540,7 +582,7 @@ fun ZehnYarAppShell(
             },
             onSave = { title, desc, listKey, cat, prio, est, schedUtc, fixed, rec, interval, hint, rems ->
                 if (schedUtc != null || rems.isNotEmpty()) ensureNotificationPermissionIfNeeded()
-                viewModel.saveTaskWithReminders(
+                viewModel.requestSaveTaskWithReminders(
                     existingTask = targetTask,
                     title = title,
                     description = desc,
@@ -602,7 +644,7 @@ fun ZehnYarAppShell(
             },
             onSave = { draft, linkedTaskId ->
                 ensureNotificationPermissionIfNeeded()
-                viewModel.saveReminder(targetRem, draft, linkedTaskId)
+                viewModel.requestSaveReminder(targetRem, draft, linkedTaskId)
             }
         )
     }

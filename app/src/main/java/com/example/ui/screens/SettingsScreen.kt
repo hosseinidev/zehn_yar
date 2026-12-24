@@ -168,7 +168,8 @@ fun SettingsScreen(
     onTestAiProviderConnection: (suspend (AiProviderId, UserPreferences) -> ProviderDiagnosticReport)? = null,
     onRestoreLastWorkingAiConfig: () -> Unit = {},
     onOpenFullScreenIntentSettings: () -> Unit = {},
-    onOpenNotificationPolicySettings: () -> Unit = {}
+    onOpenNotificationPolicySettings: () -> Unit = {},
+    onTriggerFullScreenTestAlarm: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -922,27 +923,46 @@ fun SettingsScreen(
                                         fontWeight = FontWeight.SemiBold
                                     )
                                     reminderHealthReport.channelStatuses.forEach { ch ->
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Text(
-                                                text = "${ch.nameFa}: " +
-                                                    if (ch.isBlocked) "مسدود/بی‌صدا" else "فعال (اهمیت ${ch.importance})",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = if (ch.isBlocked) {
-                                                    MaterialTheme.colorScheme.error
-                                                } else {
-                                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                                },
-                                                modifier = Modifier.weight(1f)
-                                            )
-                                            TextButton(
-                                                onClick = { onOpenChannelSettings(ch.channelId) },
-                                                modifier = Modifier.heightIn(min = 48.dp)
+                                        Column(modifier = Modifier.fillMaxWidth()) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
                                             ) {
-                                                Text("تنظیم کانال")
+                                                Text(
+                                                    text = when {
+                                                        ch.userMuted ->
+                                                            "${ch.nameFa}: مسدودشده توسط کاربر — از تنظیمات کانال فعال کن"
+                                                        ch.isBlocked ->
+                                                            "${ch.nameFa}: مسدود/بی‌صدا"
+                                                        ch.migratedFromChannelId != null ->
+                                                            "${ch.nameFa}: فعال (اهمیت ${ch.importance}) • نسخه ${ch.channelId}"
+                                                        else ->
+                                                            "${ch.nameFa}: فعال (اهمیت ${ch.importance})"
+                                                    },
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = if (ch.isBlocked || ch.userMuted) {
+                                                        MaterialTheme.colorScheme.error
+                                                    } else {
+                                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                                    },
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                                TextButton(
+                                                    onClick = { onOpenChannelSettings(ch.channelId) },
+                                                    modifier = Modifier
+                                                        .heightIn(min = 48.dp)
+                                                        .testTag("channel_settings_button_${ch.channelId}")
+                                                ) {
+                                                    Text("تنظیم کانال")
+                                                }
+                                            }
+                                            if (ch.migratedFromChannelId != null && ch.mismatchReasonFa.isNotBlank()) {
+                                                Text(
+                                                    text = "مهاجرت از ${ch.migratedFromChannelId}: ${ch.mismatchReasonFa}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.primary
+                                                )
                                             }
                                         }
                                     }
@@ -957,7 +977,11 @@ fun SettingsScreen(
                                     text = "آخرین زمان‌بندی: ${fmtTime(reminderHealthReport.lastReminderScheduledAtUtc)} (" +
                                         (if (reminderHealthReport.lastReminderScheduleExact) "دقیق" else "تقریبی") + ")",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = if (reminderHealthReport.lastReminderScheduleExact) {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    } else {
+                                        MaterialTheme.colorScheme.error
+                                    }
                                 )
                                 if (reminderHealthReport.lastReminderScheduleError.isNotBlank()) {
                                     Text(
@@ -970,6 +994,30 @@ fun SettingsScreen(
                                     text = "آخرین اجرا (Trigger): ${fmtTime(reminderHealthReport.lastReminderTriggeredAtUtc)} | آخرین درخواست اعلان: ${fmtTime(reminderHealthReport.lastNotificationRequestedAtUtc)}",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                val fsiTelemetryText = when {
+                                    reminderHealthReport.lastNotificationRequestedAtUtc == null &&
+                                        reminderHealthReport.fsiDeniedReason.isBlank() ->
+                                        "آخرین آلارم: هنوز اجرا نشده"
+                                    reminderHealthReport.fsiUsed ->
+                                        "آخرین آلارم: تمام‌صفحه فعال"
+                                    else -> {
+                                        val reason = reminderHealthReport.fsiDeniedReason.ifBlank { "غیرفعال یا بدون مجوز" }
+                                        "آخرین آلارم: تمام‌صفحه رد شد ($reason)"
+                                    }
+                                }
+                                Text(
+                                    text = fsiTelemetryText,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = when {
+                                        reminderHealthReport.fsiUsed -> MaterialTheme.colorScheme.primary
+                                        reminderHealthReport.lastNotificationRequestedAtUtc != null ||
+                                            reminderHealthReport.fsiDeniedReason.isNotBlank() ->
+                                            MaterialTheme.colorScheme.error
+                                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.testTag("health_last_alarm_fsi_status")
                                 )
                                 if (reminderHealthReport.lastNotificationChannelId.isNotBlank()) {
                                     Text(
@@ -1026,6 +1074,18 @@ fun SettingsScreen(
                                     Icon(Icons.Rounded.NotificationsActive, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(8.dp))
                                     Text("آزمایش واقعی یادآور زمان‌بندی‌شده (۶۰ ثانیه)")
+                                }
+
+                                OutlinedButton(
+                                    onClick = onTriggerFullScreenTestAlarm,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .testTag("test_fullscreen_alarm_receiver_button")
+                                ) {
+                                    Icon(Icons.Rounded.Alarm, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("تست آلارم تمام‌صفحه")
                                 }
 
                                 if (reminderHealthReport.activeTestReminderCount > 0) {

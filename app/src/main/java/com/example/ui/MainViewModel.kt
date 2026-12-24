@@ -97,6 +97,18 @@ data class PendingVoiceRecoveryUiState(
     val sessionId: Long = 0L
 )
 
+enum class MissingPermissionActionTarget {
+    EXACT_ALARM,
+    FULL_SCREEN_INTENT
+}
+
+data class ReminderPermissionPromptState(
+    val missingExactAlarm: Boolean,
+    val missingFullScreenIntent: Boolean,
+    val summaryFa: String,
+    val primaryTarget: MissingPermissionActionTarget
+)
+
 data class MainUiState(
     val userId: String = "",
     val prefs: UserPreferences = UserPreferences(),
@@ -135,7 +147,8 @@ data class MainUiState(
     val isTestingAiConnection: Boolean = false,
     val lastAiDiagnosticReport: ProviderDiagnosticReport? = null,
     val lastModelRoutingInfoFa: String? = null,
-    val reminderHealthReport: ReminderHealthReport = ReminderHealthReport()
+    val reminderHealthReport: ReminderHealthReport = ReminderHealthReport(),
+    val pendingReminderPermissionPrompt: ReminderPermissionPromptState? = null
 )
 
 @OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
@@ -195,9 +208,36 @@ class MainViewModel(
     private val lastAiDiagnosticReportFlow = MutableStateFlow<ProviderDiagnosticReport?>(null)
     private val lastModelRoutingInfoFlow = MutableStateFlow<String?>(null)
     private val reminderHealthReportFlow = MutableStateFlow(ReminderHealthReport())
+    private val pendingPermissionPromptFlow = MutableStateFlow<ReminderPermissionPromptState?>(null)
+    private var pendingSaveOperation: PendingSaveOperation? = null
     private var lastSyncedZoneId: String? = null
     private var activeAiJob: Job? = null
     private val aiTurnEpoch = AtomicLong(0L)
+
+    private sealed interface PendingSaveOperation {
+        data class SaveTaskOp(
+            val existingTask: TaskEntity?,
+            val title: String,
+            val description: String,
+            val listKey: String,
+            val category: String,
+            val priority: TaskPriority,
+            val estimatedMinutes: Int?,
+            val scheduledAtUtc: Long?,
+            val isFixedEvent: Boolean,
+            val recurrenceRule: RecurrenceRule,
+            val recurrenceInterval: Int,
+            val nextStepHint: String,
+            val reminderDrafts: List<ReminderDraft>,
+            val explicitlyRemovedAllReminders: Boolean
+        ) : PendingSaveOperation
+
+        data class SaveReminderOp(
+            val existing: ReminderEntity?,
+            val draft: ReminderDraft,
+            val linkedTaskId: Long?
+        ) : PendingSaveOperation
+    }
 
     init {
         viewModelScope.launch {
@@ -381,18 +421,27 @@ class MainViewModel(
     fun sendTestReminderNotification() {
         viewModelScope.launch {
             val prefs = prefsRepo.getSnapshot()
-            val detail = ReminderNotificationPresenter.showTestNotificationDetailed(context, prefs)
+            val detail = ReminderNotificationPresenter.showTestNotificationDetailed(
+                context = context,
+                prefs = prefs,
+                allowFullScreenIntentForTest = true
+            )
             prefsRepo.recordReminderDeliveryTelemetry(
                 triggeredAtUtc = System.currentTimeMillis(),
                 notificationRequestedAtUtc = System.currentTimeMillis(),
                 channelId = detail.channelId,
-                skipReasonFa = detail.skipReasonFa.orEmpty()
+                skipReasonFa = detail.skipReasonFa.orEmpty(),
+                fsiUsed = detail.usedFullScreenIntent,
+                fsiDeniedReason = detail.fsiDeniedReason
             )
             refreshReminderHealthReport()
-            statusBanner.value = if (detail.delivered) {
-                "اعلان آزمایشی با نمایش قفل‌صفحه و دکمه‌های تعاملی ارسال شد."
-            } else {
-                detail.skipReasonFa ?: "برای نمایش اعلان، لطفاً مجوز ارسال اعلان را فعال کن."
+            statusBanner.value = when {
+                !detail.delivered ->
+                    detail.skipReasonFa.ifBlank { "برای نمایش اعلان، لطفاً مجوز ارسال اعلان را فعال کن." }
+                detail.usedFullScreenIntent ->
+                    "اعلان آزمایشی با تمام‌صفحه (FSI فعال) و دکمه‌های تعاملی ارسال شد."
+                else ->
+                    "اعلان آزمایشی ارسال شد اما تمام‌صفحه رد شد: ${detail.fsiDeniedReason.ifBlank { "غیرمجاز" }}"
             }
         }
     }
@@ -400,15 +449,36 @@ class MainViewModel(
     fun scheduleRealTestReminder60s() {
         viewModelScope.launch {
             val (_, outcome) = unifiedReminderService.scheduleRealTestReminder60s()
+            val fsiAllowed = reminderScheduler.canUseFullScreenIntent()
             refreshReminderHealthReport()
             statusBanner.value = when {
-                outcome.scheduled && outcome.isExact ->
-                    "آزمایش واقعی آلارم برای ۶۰ ثانیه دیگر (دقیق در Room و AlarmManager) تنظیم شد."
+                outcome.securityExceptionOccurred ->
+                    "هشدار SecurityException: آزمایش ۶۰ ثانیه با زمان‌بندی تقریبی ثبت شد (${outcome.errorMessageFa})."
+                outcome.scheduled && outcome.isExact && fsiAllowed ->
+                    "آزمایش واقعی آلارم برای ۶۰ ثانیه دیگر (دقیق در Room و AlarmManager + تمام‌صفحه فعال) تنظیم شد."
+                outcome.scheduled && outcome.isExact && !fsiAllowed ->
+                    "آزمایش ۶۰ ثانیه به‌صورت دقیق تنظیم شد، اما مجوز تمام‌صفحه روی صفحه قفل غیرفعال است."
                 outcome.scheduled ->
                     "آزمایش واقعی آلارم برای ۶۰ ثانیه دیگر (حالت تقریبی به دلیل محدودیت مجوز آلارم دقیق) تنظیم شد."
                 else ->
                     outcome.errorMessageFa.ifBlank { "خطا در زمان‌بندی آزمایش واقعی یادآور." }
             }
+        }
+    }
+
+    fun triggerFullScreenTestAlarm(): Job = viewModelScope.launch {
+        val result = unifiedReminderService.triggerFullScreenTestAlarmThroughReceiver()
+        refreshReminderHealthReport()
+        val dispatch = result.dispatchOutcome
+        statusBanner.value = when {
+            dispatch == null ->
+                "تست آلارم تمام‌صفحه از مسیر ReminderReceiver اجرا شد (پاسخ تلمتری دریافت نشد)."
+            !dispatch.delivered ->
+                "تست آلارم از ReminderReceiver اجرا شد اما اعلان رد شد: ${dispatch.skipReasonFa}"
+            dispatch.usedFullScreenIntent ->
+                "تست آلارم تمام‌صفحه از مسیر واقعی ReminderReceiver با موفقیت اجرا و FSI فعال شد."
+            else ->
+                "تست آلارم از ReminderReceiver اجرا شد اما FSI رد شد: ${dispatch.fsiDeniedReason}"
         }
     }
 
@@ -568,9 +638,9 @@ class MainViewModel(
         isTestingAiConnectionFlow,
         lastAiDiagnosticReportFlow,
         lastModelRoutingInfoFlow,
-        reminderHealthReportFlow
-    ) { recovery, testing, report, routingInfo, health ->
-        listOf<Any?>(recovery, testing, report, routingInfo, health)
+        combine(reminderHealthReportFlow, pendingPermissionPromptFlow) { health, prompt -> health to prompt }
+    ) { recovery, testing, report, routingInfo, healthAndPrompt ->
+        listOf<Any?>(recovery, testing, report, routingInfo, healthAndPrompt)
     }
 
     @Suppress("UNCHECKED_CAST")
@@ -588,6 +658,7 @@ class MainViewModel(
         val capabilities = args[3] as ReminderCapabilities
         val agentMeta = args[4] as List<Any?>
         val diagMeta = args[5] as List<Any?>
+        val healthPair = diagMeta[4] as Pair<ReminderHealthReport, ReminderPermissionPromptState?>
 
         val subStepMap = core.subSteps.groupBy { it.taskId }
         val userReminders = core.reminders.filter { !it.isTestReminder }
@@ -626,7 +697,8 @@ class MainViewModel(
             isTestingAiConnection = diagMeta[1] as Boolean,
             lastAiDiagnosticReport = diagMeta[2] as ProviderDiagnosticReport?,
             lastModelRoutingInfoFa = diagMeta[3] as String?,
-            reminderHealthReport = diagMeta[4] as ReminderHealthReport
+            reminderHealthReport = healthPair.first,
+            pendingReminderPermissionPrompt = healthPair.second
         )
     }
         .stateIn(
@@ -1038,15 +1110,278 @@ class MainViewModel(
         }
     }
 
-    private fun applyCompletionReminderChanges(
+    private suspend fun applyCompletionReminderChanges(
         outcome: com.example.core.data.repo.TaskCompletionOutcome,
         defaultMode: ReminderAlertMode
     ) {
         outcome.canceledReminderIds.forEach { reminderScheduler.cancelReminder(it) }
+        var anySecurityEx = false
         outcome.createdReminders.forEach { nextRem ->
             val mode = runCatching { ReminderAlertMode.valueOf(nextRem.alertMode) }
                 .getOrDefault(defaultMode)
-            reminderScheduler.scheduleReminder(nextRem, mode)
+            val schedOutcome = reminderScheduler.scheduleReminder(nextRem, mode)
+            repo.updateReminderSchedulingStatus(
+                reminderId = nextRem.id,
+                state = schedOutcome.stateCode,
+                scheduledAtUtc = schedOutcome.scheduledForUtc,
+                error = schedOutcome.errorMessageFa
+            )
+            if (!schedOutcome.isExact || schedOutcome.securityExceptionOccurred || schedOutcome.stateCode == "FAILED") {
+                prefsRepo.recordReminderSchedulingTelemetry(
+                    scheduledAtUtc = System.currentTimeMillis(),
+                    isExact = schedOutcome.isExact,
+                    errorFa = schedOutcome.errorMessageFa
+                )
+            }
+            if (schedOutcome.securityExceptionOccurred) {
+                anySecurityEx = true
+            }
+        }
+        if (anySecurityEx) {
+            statusBanner.value = "هشدار SecurityException: یادآور نوبت بعدی در حالت تقریبی تنظیم شد."
+        }
+    }
+
+    private fun buildMissingPermissionPromptIfNeeded(): ReminderPermissionPromptState? {
+        val caps = reminderScheduler.checkCapabilities()
+        reminderCapabilitiesFlow.value = caps
+        val missingExact = !caps.exactAlarmsAllowed
+        val missingFsi = !caps.fullScreenIntentAllowed
+        if (!missingExact && !missingFsi) return null
+
+        val summary = when {
+            missingExact && missingFsi ->
+                "برای زنگ خوردن به‌موقع و نمایش تمام‌صفحه روی صفحه قفل، مجوز «آلارم دقیق» و «نمایش تمام‌صفحه» غیرفعال است. بدون آن‌ها زنگ در حالت تقریبی و بدون تمام‌صفحه اجرا می‌شود."
+            missingExact ->
+                "مجوز «آلارم دقیق» غیرفعال است. در این حالت یادآور با زمان‌بندی تقریبی ثبت می‌شود و ممکن است در خواب دستگاه با تأخیر زنگ بزند."
+            else ->
+                "مجوز «نمایش تمام‌صفحه روی صفحه قفل» غیرفعال است. هنگام قفل بودن گوشی به‌جای صفحه آلارم، فقط اعلان معمولی نمایش داده می‌شود."
+        }
+        val target = if (missingExact) {
+            MissingPermissionActionTarget.EXACT_ALARM
+        } else {
+            MissingPermissionActionTarget.FULL_SCREEN_INTENT
+        }
+        return ReminderPermissionPromptState(
+            missingExactAlarm = missingExact,
+            missingFullScreenIntent = missingFsi,
+            summaryFa = summary,
+            primaryTarget = target
+        )
+    }
+
+    fun requestSaveTaskWithReminders(
+        existingTask: TaskEntity? = null,
+        title: String,
+        description: String,
+        listKey: String,
+        category: String,
+        priority: TaskPriority,
+        estimatedMinutes: Int?,
+        scheduledAtUtc: Long?,
+        isFixedEvent: Boolean,
+        recurrenceRule: RecurrenceRule,
+        recurrenceInterval: Int,
+        nextStepHint: String,
+        reminderDrafts: List<ReminderDraft>,
+        explicitlyRemovedAllReminders: Boolean = false
+    ) {
+        if (title.isBlank()) return
+        val now = System.currentTimeMillis()
+        val willScheduleActiveReminder = reminderDrafts.any { it.isActive } || (
+            reminderDrafts.isEmpty() &&
+                scheduledAtUtc != null &&
+                scheduledAtUtc > now + 30_000L &&
+                !explicitlyRemovedAllReminders &&
+                (existingTask == null || existingTask.scheduledAtUtc == null)
+            )
+        if (willScheduleActiveReminder) {
+            val prompt = buildMissingPermissionPromptIfNeeded()
+            if (prompt != null) {
+                pendingSaveOperation = PendingSaveOperation.SaveTaskOp(
+                    existingTask = existingTask,
+                    title = title,
+                    description = description,
+                    listKey = listKey,
+                    category = category,
+                    priority = priority,
+                    estimatedMinutes = estimatedMinutes,
+                    scheduledAtUtc = scheduledAtUtc,
+                    isFixedEvent = isFixedEvent,
+                    recurrenceRule = recurrenceRule,
+                    recurrenceInterval = recurrenceInterval,
+                    nextStepHint = nextStepHint,
+                    reminderDrafts = reminderDrafts,
+                    explicitlyRemovedAllReminders = explicitlyRemovedAllReminders
+                )
+                pendingPermissionPromptFlow.value = prompt
+                return
+            }
+        }
+        saveTaskWithReminders(
+            existingTask = existingTask,
+            title = title,
+            description = description,
+            listKey = listKey,
+            category = category,
+            priority = priority,
+            estimatedMinutes = estimatedMinutes,
+            scheduledAtUtc = scheduledAtUtc,
+            isFixedEvent = isFixedEvent,
+            recurrenceRule = recurrenceRule,
+            recurrenceInterval = recurrenceInterval,
+            nextStepHint = nextStepHint,
+            reminderDrafts = reminderDrafts,
+            explicitlyRemovedAllReminders = explicitlyRemovedAllReminders
+        )
+    }
+
+    fun requestSaveReminder(existing: ReminderEntity? = null, draft: ReminderDraft, linkedTaskId: Long?) {
+        if (draft.title.isBlank()) return
+        if (draft.isActive) {
+            val prompt = buildMissingPermissionPromptIfNeeded()
+            if (prompt != null) {
+                pendingSaveOperation = PendingSaveOperation.SaveReminderOp(
+                    existing = existing,
+                    draft = draft,
+                    linkedTaskId = linkedTaskId
+                )
+                pendingPermissionPromptFlow.value = prompt
+                return
+            }
+        }
+        saveReminder(existing, draft, linkedTaskId)
+    }
+
+    fun onOpenSettingsFromPermissionPrompt() {
+        val prompt = pendingPermissionPromptFlow.value ?: buildMissingPermissionPromptIfNeeded()
+        pendingPermissionPromptFlow.value = null
+        when (prompt?.primaryTarget) {
+            MissingPermissionActionTarget.EXACT_ALARM -> openExactAlarmSettings()
+            MissingPermissionActionTarget.FULL_SCREEN_INTENT -> openFullScreenIntentSettings()
+            null -> openExactAlarmSettings()
+        }
+    }
+
+    fun onContinueWithPermissionWarning(): Job = viewModelScope.launch {
+        val op = pendingSaveOperation
+        pendingSaveOperation = null
+        pendingPermissionPromptFlow.value = null
+        if (op != null) {
+            executePendingSaveOpSuspend(op)
+        }
+    }
+
+    fun onDismissPermissionPrompt() {
+        pendingSaveOperation = null
+        pendingPermissionPromptFlow.value = null
+    }
+
+    fun onAppResumedForReminderPermissions(previousCaps: ReminderCapabilities): Job = viewModelScope.launch {
+        refreshClockTick()
+        refreshDeviceTimeZoneIfNeeded()
+        val nowCaps = reminderScheduler.checkCapabilities()
+        reminderCapabilitiesFlow.value = nowCaps
+
+        val op = pendingSaveOperation
+        if (op != null) {
+            pendingSaveOperation = null
+            pendingPermissionPromptFlow.value = null
+            executePendingSaveOpSuspend(op)
+        }
+
+        val permissionsChanged =
+            (!previousCaps.postNotificationsGranted && nowCaps.postNotificationsGranted) ||
+                (!previousCaps.exactAlarmsAllowed && nowCaps.exactAlarmsAllowed) ||
+                (!previousCaps.fullScreenIntentAllowed && nowCaps.fullScreenIntentAllowed)
+        val hasInexactToUpgrade = nowCaps.exactAlarmsAllowed &&
+            repo.getPendingReminders().any { it.isActive && !it.isTestReminder && it.schedulingState == "SCHEDULED_INEXACT" }
+
+        if (permissionsChanged || hasInexactToUpgrade) {
+            ReminderReconciler.reconcileAll(
+                context = context,
+                deliverMissedNotifications = true,
+                targetOwnerId = userId,
+                enableCloudSync = firestoreSync != null
+            )
+        }
+        refreshReminderHealthReport()
+    }
+
+    private suspend fun executePendingSaveOpSuspend(op: PendingSaveOperation) {
+        when (op) {
+            is PendingSaveOperation.SaveTaskOp -> {
+                executeSaveTaskWithRemindersSuspend(
+                    existingTask = op.existingTask,
+                    title = op.title,
+                    description = op.description,
+                    listKey = op.listKey,
+                    category = op.category,
+                    priority = op.priority,
+                    estimatedMinutes = op.estimatedMinutes,
+                    scheduledAtUtc = op.scheduledAtUtc,
+                    isFixedEvent = op.isFixedEvent,
+                    recurrenceRule = op.recurrenceRule,
+                    recurrenceInterval = op.recurrenceInterval,
+                    nextStepHint = op.nextStepHint,
+                    reminderDrafts = op.reminderDrafts,
+                    explicitlyRemovedAllReminders = op.explicitlyRemovedAllReminders
+                )
+            }
+            is PendingSaveOperation.SaveReminderOp -> {
+                val msg = unifiedReminderService.saveReminder(op.existing, op.draft, op.linkedTaskId)
+                refreshReminderHealthReport()
+                statusBanner.value = msg
+            }
+        }
+    }
+
+    private suspend fun executeSaveTaskWithRemindersSuspend(
+        existingTask: TaskEntity?,
+        title: String,
+        description: String,
+        listKey: String,
+        category: String,
+        priority: TaskPriority,
+        estimatedMinutes: Int?,
+        scheduledAtUtc: Long?,
+        isFixedEvent: Boolean,
+        recurrenceRule: RecurrenceRule,
+        recurrenceInterval: Int,
+        nextStepHint: String,
+        reminderDrafts: List<ReminderDraft>,
+        explicitlyRemovedAllReminders: Boolean
+    ) {
+        val cleanTitle = title.trim()
+        val (outcome, schedOutcomes) = unifiedReminderService.saveTaskWithRemindersDetailed(
+            existingTask = existingTask,
+            title = cleanTitle,
+            description = description,
+            listKey = listKey,
+            category = category,
+            priority = priority,
+            estimatedMinutes = estimatedMinutes,
+            scheduledAtUtc = scheduledAtUtc,
+            isFixedEvent = isFixedEvent,
+            recurrenceRule = recurrenceRule,
+            recurrenceInterval = recurrenceInterval,
+            nextStepHint = nextStepHint,
+            reminderDrafts = reminderDrafts,
+            explicitlyRemovedAllReminders = explicitlyRemovedAllReminders
+        )
+        refreshReminderHealthReport()
+        val hasSecurityEx = schedOutcomes.any { it.securityExceptionOccurred }
+        val hasInexact = schedOutcomes.any { !it.isExact }
+        val fsiMissing = schedOutcomes.any { it.scheduled } && !reminderScheduler.canUseFullScreenIntent()
+        statusBanner.value = when {
+            hasSecurityEx ->
+                "هشدار SecurityException: کار «$cleanTitle» ثبت شد اما زنگ در حالت تقریبی تنظیم شد."
+            hasInexact ->
+                "هشدار: کار «$cleanTitle» ذخیره شد اما به دلیل نبود مجوز آلارم دقیق، یادآور به‌صورت تقریبی ثبت شد."
+            fsiMissing ->
+                "هشدار: کار «$cleanTitle» ذخیره شد اما مجوز نمایش تمام‌صفحه روی صفحه قفل غیرفعال است."
+            outcome.isNewTask -> "کار «$cleanTitle» ثبت شد."
+            else -> "تغییرات «$cleanTitle» ذخیره شد."
         }
     }
 
@@ -1072,10 +1407,9 @@ class MainViewModel(
     ) {
         if (title.isBlank()) return
         viewModelScope.launch {
-            val cleanTitle = title.trim()
-            val outcome = unifiedReminderService.saveTaskWithReminders(
+            executeSaveTaskWithRemindersSuspend(
                 existingTask = existingTask,
-                title = cleanTitle,
+                title = title,
                 description = description,
                 listKey = listKey,
                 category = category,
@@ -1089,18 +1423,12 @@ class MainViewModel(
                 reminderDrafts = reminderDrafts,
                 explicitlyRemovedAllReminders = explicitlyRemovedAllReminders
             )
-            refreshReminderHealthReport()
-            statusBanner.value = if (outcome.isNewTask) {
-                "کار «$cleanTitle» ثبت شد."
-            } else {
-                "تغییرات «$cleanTitle» ذخیره شد."
-            }
         }
     }
 
-    fun saveReminder(existing: ReminderEntity? = null, draft: ReminderDraft, linkedTaskId: Long?) {
-        if (draft.title.isBlank()) return
-        viewModelScope.launch {
+    fun saveReminder(existing: ReminderEntity? = null, draft: ReminderDraft, linkedTaskId: Long?): Job {
+        if (draft.title.isBlank()) return viewModelScope.launch {}
+        return viewModelScope.launch {
             val msg = unifiedReminderService.saveReminder(existing, draft, linkedTaskId)
             refreshReminderHealthReport()
             statusBanner.value = msg
@@ -1122,18 +1450,38 @@ class MainViewModel(
             val defaultMode = prefsRepo.getSnapshot().reminderAlertMode
             if (task.status == TaskStatus.DONE.name) {
                 val reactivated = repo.reopenTaskById(task)
+                var securityExOccurred = false
                 reactivated.forEach { rem ->
                     val mode = runCatching { ReminderAlertMode.valueOf(rem.alertMode) }
                         .getOrDefault(defaultMode)
-                    reminderScheduler.scheduleReminder(rem, mode)
+                    val schedOutcome = reminderScheduler.scheduleReminder(rem, mode)
+                    repo.updateReminderSchedulingStatus(
+                        reminderId = rem.id,
+                        state = schedOutcome.stateCode,
+                        scheduledAtUtc = schedOutcome.scheduledForUtc,
+                        error = schedOutcome.errorMessageFa
+                    )
+                    if (!schedOutcome.isExact || schedOutcome.securityExceptionOccurred || schedOutcome.stateCode == "FAILED") {
+                        prefsRepo.recordReminderSchedulingTelemetry(
+                            scheduledAtUtc = System.currentTimeMillis(),
+                            isExact = schedOutcome.isExact,
+                            errorFa = schedOutcome.errorMessageFa
+                        )
+                    }
+                    if (schedOutcome.securityExceptionOccurred) securityExOccurred = true
                 }
+                if (securityExOccurred) {
+                    statusBanner.value = "هشدار SecurityException: یادآور کار بازگشایی‌شده در حالت تقریبی تنظیم شد."
+                }
+                refreshReminderHealthReport()
             } else {
                 val outcome = repo.completeTaskByIdDetailed(task.id)
                 if (outcome != null) {
                     applyCompletionReminderChanges(outcome, defaultMode)
-                    if (outcome.nextRecurringTask != null) {
+                    if (outcome.nextRecurringTask != null && statusBanner.value == null) {
                         statusBanner.value = "آفرین! نوبت بعدی «${task.title}» برای دوره آینده ثبت شد."
                     }
+                    refreshReminderHealthReport()
                 }
             }
         }
@@ -1546,8 +1894,25 @@ class MainViewModel(
                         repo.updateReminder(nextRem)
                         val mode = runCatching { ReminderAlertMode.valueOf(nextRem.alertMode) }
                             .getOrDefault(prefs.reminderAlertMode)
-                        reminderScheduler.scheduleReminder(nextRem, mode)
-                        statusBanner.value = "این نوبت انجام شد و یادآور تکرارشونده برای دوره بعدی تنظیم شد."
+                        val schedOutcome = reminderScheduler.scheduleReminder(nextRem, mode)
+                        repo.updateReminderSchedulingStatus(
+                            reminderId = nextRem.id,
+                            state = schedOutcome.stateCode,
+                            scheduledAtUtc = schedOutcome.scheduledForUtc,
+                            error = schedOutcome.errorMessageFa
+                        )
+                        if (!schedOutcome.isExact || schedOutcome.securityExceptionOccurred || schedOutcome.stateCode == "FAILED") {
+                            prefsRepo.recordReminderSchedulingTelemetry(
+                                scheduledAtUtc = System.currentTimeMillis(),
+                                isExact = schedOutcome.isExact,
+                                errorFa = schedOutcome.errorMessageFa
+                            )
+                        }
+                        statusBanner.value = if (schedOutcome.securityExceptionOccurred || !schedOutcome.isExact) {
+                            "این نوبت انجام شد؛ اما یادآور دوره بعدی در حالت تقریبی تنظیم شد."
+                        } else {
+                            "این نوبت انجام شد و یادآور تکرارشونده برای دوره بعدی تنظیم شد."
+                        }
                     } else {
                         repo.updateReminder(
                             reminder.copy(

@@ -132,7 +132,9 @@ data class UserPreferences(
     val lastReminderTriggeredAtUtc: Long? = null,
     val lastNotificationRequestedAtUtc: Long? = null,
     val lastNotificationChannelId: String = "",
-    val lastNotificationSkipReasonFa: String = ""
+    val lastNotificationSkipReasonFa: String = "",
+    val lastReminderFsiUsed: Boolean = false,
+    val lastReminderFsiDeniedReason: String = ""
 ) {
     fun priorityLabel(priority: TaskPriority): String = when (priority) {
         TaskPriority.URGENT -> priorityUrgentLabel.ifBlank { priority.labelFa }
@@ -215,6 +217,8 @@ class UserPreferencesRepository(
         val REM_LAST_NOTIF_AT = longPreferencesKey("rem_last_notif_at")
         val REM_LAST_NOTIF_CH = stringPreferencesKey("rem_last_notif_ch")
         val REM_LAST_SKIP_REASON = stringPreferencesKey("rem_last_skip_reason")
+        val REM_LAST_FSI_USED = booleanPreferencesKey("rem_last_fsi_used")
+        val REM_LAST_FSI_DENIED_REASON = stringPreferencesKey("rem_last_fsi_denied_reason")
 
         val PV_SESSION_ID = longPreferencesKey("pv_session_id")
         val PV_FILE_PATH = stringPreferencesKey("pv_file_path")
@@ -319,7 +323,9 @@ class UserPreferencesRepository(
             lastReminderTriggeredAtUtc = p[Keys.REM_LAST_TRIG_AT],
             lastNotificationRequestedAtUtc = p[Keys.REM_LAST_NOTIF_AT],
             lastNotificationChannelId = p[Keys.REM_LAST_NOTIF_CH].orEmpty(),
-            lastNotificationSkipReasonFa = p[Keys.REM_LAST_SKIP_REASON].orEmpty()
+            lastNotificationSkipReasonFa = p[Keys.REM_LAST_SKIP_REASON].orEmpty(),
+            lastReminderFsiUsed = p[Keys.REM_LAST_FSI_USED] ?: false,
+            lastReminderFsiDeniedReason = p[Keys.REM_LAST_FSI_DENIED_REASON].orEmpty()
         )
     }.flowOn(Dispatchers.IO)
 
@@ -411,7 +417,9 @@ class UserPreferencesRepository(
         triggeredAtUtc: Long,
         notificationRequestedAtUtc: Long? = null,
         channelId: String = "",
-        skipReasonFa: String = ""
+        skipReasonFa: String = "",
+        fsiUsed: Boolean = false,
+        fsiDeniedReason: String = ""
     ) {
         dataStore.edit {
             it[Keys.REM_LAST_TRIG_AT] = triggeredAtUtc
@@ -422,6 +430,8 @@ class UserPreferencesRepository(
                 it[Keys.REM_LAST_NOTIF_CH] = channelId
             }
             it[Keys.REM_LAST_SKIP_REASON] = skipReasonFa
+            it[Keys.REM_LAST_FSI_USED] = fsiUsed
+            it[Keys.REM_LAST_FSI_DENIED_REASON] = fsiDeniedReason
         }
     }
 
