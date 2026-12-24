@@ -55,7 +55,9 @@ class ReminderReceiver : BroadcastReceiver() {
             }
         }.getOrNull()
 
-        val ownerId = ActiveOwnerResolver.resolveActiveOwnerId(appContext)
+        val ownerId = intent.getStringExtra(ReminderConstants.EXTRA_OWNER_ID)
+            ?.takeIf { it.isNotBlank() }
+            ?: ActiveOwnerResolver.resolveActiveOwnerId(appContext)
         val db = AppDatabase.getInstance(appContext)
         val prefsRepo = UserPreferencesRepository(appContext, ownerId)
         val firestoreSync = if (ownerId.isNotBlank()) FirestoreSyncRepository.createIfAvailable(appContext) else null
@@ -113,28 +115,30 @@ class ReminderReceiver : BroadcastReceiver() {
                                 // Complete the linked task FIRST so active reminders remain eligible in canceledReminderIds
                                 // and recurring next-task reminders preserve shouldBeActive = true (FIX-05).
                                 val outcome = repo.completeTaskByIdDetailed(linkedTaskId)
-                                val latestRem = repo.getReminderById(reminder.id)
-                                if (latestRem != null && (latestRem.isActive || latestRem.isSnoozed || !latestRem.isFired)) {
-                                    repo.updateReminder(
-                                        latestRem.copy(
-                                            isActive = false,
-                                            isFired = true,
-                                            isSnoozed = false
+                                if (outcome != null) {
+                                    val latestRem = repo.getReminderById(reminder.id)
+                                    if (latestRem != null && (latestRem.isActive || latestRem.isSnoozed || !latestRem.isFired)) {
+                                        repo.updateReminder(
+                                            latestRem.copy(
+                                                isActive = false,
+                                                isFired = true,
+                                                isSnoozed = false
+                                            )
                                         )
-                                    )
-                                }
-                                scheduler.cancelReminder(reminder.id)
-                                outcome?.canceledReminderIds?.forEach { scheduler.cancelReminder(it) }
-                                outcome?.createdReminders?.forEach { nextRem ->
-                                    val mode = runCatching { ReminderAlertMode.valueOf(nextRem.alertMode) }
-                                        .getOrDefault(prefs.reminderAlertMode)
-                                    val schedOutcome = scheduler.scheduleReminder(nextRem, mode)
-                                    repo.updateReminderSchedulingStatus(
-                                        reminderId = nextRem.id,
-                                        state = schedOutcome.stateCode,
-                                        scheduledAtUtc = schedOutcome.scheduledForUtc,
-                                        error = schedOutcome.errorMessageFa
-                                    )
+                                    }
+                                    scheduler.cancelReminder(reminder.id, ownerId)
+                                    outcome.canceledReminderIds.forEach { scheduler.cancelReminder(it, ownerId) }
+                                    outcome.createdReminders.forEach { nextRem ->
+                                        val mode = runCatching { ReminderAlertMode.valueOf(nextRem.alertMode) }
+                                            .getOrDefault(prefs.reminderAlertMode)
+                                        val schedOutcome = scheduler.scheduleReminder(nextRem, mode)
+                                        repo.updateReminderSchedulingStatus(
+                                            reminderId = nextRem.id,
+                                            state = schedOutcome.stateCode,
+                                            scheduledAtUtc = schedOutcome.scheduledForUtc,
+                                            error = schedOutcome.errorMessageFa
+                                        )
+                                    }
                                 }
                             } else {
                                 // Standalone reminder (FIX-06): if recurring, advance to next occurrence; otherwise finalize.
@@ -260,6 +264,31 @@ class ReminderReceiver : BroadcastReceiver() {
                                 return@withLock
                             }
 
+                            if (!reminder.isTestReminder && !isUrgentOrImportant && prefs.maxRemindersPerHour > 0) {
+                                val deliveredInLastHour = db.notificationDeliveryLogDao()
+                                    .countDeliveredSince(ownerId, now - 3_600_000L)
+                                if (deliveredInLastHour >= prefs.maxRemindersPerHour) {
+                                    val deferredUtc = now + 15 * 60_000L
+                                    val deferred = reminder.copy(
+                                        triggerAtUtc = deferredUtc,
+                                        baseTriggerAtUtc = reminder.effectiveBaseTriggerAtUtc(),
+                                        isSnoozed = true,
+                                        isFired = false
+                                    )
+                                    val mode = runCatching { ReminderAlertMode.valueOf(deferred.alertMode) }
+                                        .getOrDefault(prefs.reminderAlertMode)
+                                    val schedOutcome = scheduler.scheduleReminder(deferred, mode)
+                                    repo.updateReminder(
+                                        deferred.copy(
+                                            schedulingState = schedOutcome.stateCode,
+                                            lastScheduledAtUtc = schedOutcome.scheduledForUtc,
+                                            lastScheduleError = schedOutcome.errorMessageFa
+                                        )
+                                    )
+                                    return@withLock
+                                }
+                            }
+
                             val allowTestFsi = if (intent.hasExtra(ReminderConstants.EXTRA_ALLOW_FSI_FOR_TEST)) {
                                 intent.getBooleanExtra(ReminderConstants.EXTRA_ALLOW_FSI_FOR_TEST, false)
                             } else {
@@ -346,8 +375,14 @@ class ReminderReceiver : BroadcastReceiver() {
                                     )
                                 } else {
                                     // Delivery blocked (permission/channel disabled): preserve missed trigger for reconciler catch-up
-                                    // while waking AlarmManager at the future cadence if still blocked later.
-                                    scheduler.scheduleReminder(reminder.copy(triggerAtUtc = nextUtc), mode)
+                                    // while keeping scheduling metadata aligned with AlarmManager.
+                                    val schedOutcome = scheduler.scheduleReminder(reminder.copy(triggerAtUtc = nextUtc), mode)
+                                    repo.updateReminderSchedulingStatus(
+                                        reminderId = reminder.id,
+                                        state = schedOutcome.stateCode,
+                                        scheduledAtUtc = schedOutcome.scheduledForUtc,
+                                        error = schedOutcome.errorMessageFa
+                                    )
                                 }
                             } else if (delivered || reminder.isTestReminder) {
                                 repo.updateReminder(

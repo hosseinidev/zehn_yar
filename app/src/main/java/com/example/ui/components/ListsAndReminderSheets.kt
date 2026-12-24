@@ -74,7 +74,8 @@ fun ReminderEditorSheet(
     selectedTaskId: Long? = null,
     taskScheduledUtc: Long? = null,
     onDismiss: () -> Unit,
-    onSave: (draft: ReminderDraft, linkedTaskId: Long?) -> Unit
+    onSave: (draft: ReminderDraft, linkedTaskId: Long?) -> Unit,
+    autoDismissOnSave: Boolean = true
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
@@ -92,6 +93,7 @@ fun ReminderEditorSheet(
             taskScheduledUtc = taskScheduledUtc,
             onDismiss = onDismiss,
             onSave = onSave,
+            autoDismissOnSave = autoDismissOnSave,
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
@@ -148,7 +150,8 @@ private fun ReminderEditorScaffoldContent(
     taskScheduledUtc: Long?,
     onDismiss: () -> Unit,
     onSave: (draft: ReminderDraft, linkedTaskId: Long?) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    autoDismissOnSave: Boolean = true
 ) {
     val tzId = prefs.timeZoneId
     val now = remember { System.currentTimeMillis() }
@@ -496,7 +499,7 @@ private fun ReminderEditorScaffoldContent(
                         scheduleLinkType = resolvedLinkType
                     )
                     onSave(draft, linkedTaskId)
-                    onDismiss()
+                    if (autoDismissOnSave) onDismiss()
                 },
                 enabled = title.isNotBlank(),
                 modifier = Modifier

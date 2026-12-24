@@ -27,3 +27,23 @@
 -keepclassmembers class * extends com.sun.jna.** { *; }
 -keepattributes Signature,RuntimeVisibleAnnotations
 
+# Room
+-keep @androidx.room.Entity class * { *; }
+-keep @androidx.room.Database class * { *; }
+-keep class * extends androidx.room.RoomDatabase { *; }
+-dontwarn androidx.room.paging.**
+
+# Firebase / Firestore / Firebase AI
+-keep class com.google.firebase.** { *; }
+-dontwarn com.google.firebase.**
+-keep class com.example.core.data.remote.** { *; }
+
+# Moshi / JSON models
+-keep @com.squareup.moshi.JsonClass class * { *; }
+-keepclassmembers @com.squareup.moshi.JsonClass class * { *; }
+-keep class * extends com.squareup.moshi.JsonAdapter {
+    public <init>(com.squareup.moshi.Moshi);
+}
+-keepclassmembers class * {
+    @com.squareup.moshi.Json <fields>;
+}

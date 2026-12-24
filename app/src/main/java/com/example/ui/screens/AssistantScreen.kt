@@ -124,7 +124,8 @@ fun AssistantScreen(
     },
     onRetryPendingVoiceText: (String) -> Unit = onSendMessage,
     onRetryPendingVoiceAudio: () -> Unit = {},
-    onDismissPendingVoiceRecovery: () -> Unit = {}
+    onDismissPendingVoiceRecovery: () -> Unit = {},
+    onDismissAiError: () -> Unit = {}
 ) {
     val context = LocalContext.current
     var inputText by remember { mutableStateOf("") }
@@ -179,12 +180,20 @@ fun AssistantScreen(
         }
     }
 
-    LaunchedEffect(uiState.chatMessages.size, uiState.activeProposedPlan, uiState.activeClarification) {
-        val total = uiState.chatMessages.size +
+    LaunchedEffect(
+        uiState.chatMessages.size,
+        uiState.isAiThinking,
+        uiState.activeProposedPlan,
+        uiState.activeClarification,
+        uiState.pendingConfirmation
+    ) {
+        val total = (if (uiState.chatMessages.isEmpty()) 1 else uiState.chatMessages.size) +
+            (if (uiState.isAiThinking) 1 else 0) +
             (if (uiState.activeClarification != null) 1 else 0) +
-            (if (uiState.activeProposedPlan != null) 1 else 0)
+            (if (uiState.activeProposedPlan != null) 1 else 0) +
+            (if (uiState.pendingConfirmation != null) 1 else 0)
         if (total > 0 && uiState.chatMessages.isNotEmpty()) {
-            listState.animateScrollToItem((uiState.chatMessages.size - 1).coerceAtLeast(0))
+            listState.animateScrollToItem((total - 1).coerceAtLeast(0))
         }
     }
 
@@ -569,6 +578,7 @@ fun AssistantScreen(
                         onClick = {
                             micPermissionError = null
                             onDismissTtsError()
+                            onDismissAiError()
                         },
                         modifier = Modifier.size(48.dp)
                     ) {

@@ -55,6 +55,7 @@ object AiProviderConnectionTester {
         providerId: AiProviderId,
         prefs: UserPreferences,
         isNetworkOnline: Boolean = true,
+        ignoreDisabledToggle: Boolean = false,
         customProviderInvoker: (suspend (AiTurnRequest) -> AiProviderResult)? = null
     ): ProviderDiagnosticReport {
         val startMs = System.currentTimeMillis()
@@ -62,7 +63,7 @@ object AiProviderConnectionTester {
 
         val requestedModelId = modelForProvider(providerId, prefs)
         val caps = AiModelCapabilityRegistry.resolve(providerId, requestedModelId)
-        val configIssues = validateLocalConfig(providerId, prefs, caps)
+        val configIssues = validateLocalConfig(providerId, prefs, caps, ignoreDisabledToggle)
 
         // Step 1: Local config validity
         if (configIssues.isNotEmpty()) {
@@ -319,30 +320,31 @@ object AiProviderConnectionTester {
     private fun validateLocalConfig(
         providerId: AiProviderId,
         prefs: UserPreferences,
-        caps: ModelCapabilities
+        caps: ModelCapabilities,
+        ignoreDisabledToggle: Boolean = false
     ): List<String> = buildList {
         when (providerId) {
             AiProviderId.GEMINI_DIRECT -> {
-                if (!prefs.geminiDirectEnabled) add("ارائه‌دهنده جمینای مستقیم غیرفعال است.")
+                if (!ignoreDisabledToggle && !prefs.geminiDirectEnabled) add("ارائه‌دهنده جمینای مستقیم غیرفعال است.")
                 if (prefs.geminiDirectApiKey.isBlank()) add("کلید API جمینای مستقیم وارد نشده است.")
                 if (prefs.geminiDirectModelId.isBlank()) add("نام مدل جمینای مستقیم خالی است.")
             }
             AiProviderId.FIREBASE_GEMINI -> {
-                if (!prefs.firebaseGeminiEnabled) add("جمینای داخلی اپ غیرفعال است.")
+                if (!ignoreDisabledToggle && !prefs.firebaseGeminiEnabled) add("جمینای داخلی اپ غیرفعال است.")
                 if (prefs.firebaseModelId.isBlank()) add("نام مدل جمینای داخلی انتخاب نشده است.")
             }
             AiProviderId.OPENROUTER -> {
-                if (!prefs.openRouterEnabled) add("ارائه‌دهنده OpenRouter غیرفعال است.")
+                if (!ignoreDisabledToggle && !prefs.openRouterEnabled) add("ارائه‌دهنده OpenRouter غیرفعال است.")
                 if (prefs.openRouterApiKey.isBlank()) add("کلید API برای OpenRouter وارد نشده است.")
                 if (prefs.openRouterModelId.isBlank()) add("شناسه مدل OpenRouter خالی است.")
             }
             AiProviderId.NVIDIA_NIM -> {
-                if (!prefs.nvidiaEnabled) add("ارائه‌دهنده NVIDIA NIM غیرفعال است.")
+                if (!ignoreDisabledToggle && !prefs.nvidiaEnabled) add("ارائه‌دهنده NVIDIA NIM غیرفعال است.")
                 if (prefs.nvidiaApiKey.isBlank()) add("کلید API برای NVIDIA NIM وارد نشده است.")
                 if (prefs.nvidiaModelId.isBlank()) add("نام مدل NVIDIA NIM خالی است.")
             }
             AiProviderId.LOCAL_OLLAMA -> {
-                if (!prefs.localOllamaEnabled) add("سرور محلی Ollama غیرفعال است.")
+                if (!ignoreDisabledToggle && !prefs.localOllamaEnabled) add("سرور محلی Ollama غیرفعال است.")
                 if (!AiEndpointValidator.isAllowedEndpointUrl(prefs.localOllamaUrl)) {
                     add("آدرس سرور محلی باید با https:// یا آدرس شبکه محلی مجاز شروع شود.")
                 }

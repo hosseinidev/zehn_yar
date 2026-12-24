@@ -157,7 +157,10 @@ fun LiquidJalaliDatePickerDialog(
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     listOf(0 to "امروز", 1 to "فردا", 2 to "پس‌فردا", 7 to "هفته بعد").forEach { (off, label) ->
                         val target = remember(off, timeZoneId) {
-                            JalaliCalendar.fromUtcMillis(now + off * 86_400_000L, timeZoneId)
+                            JalaliCalendar.fromUtcMillis(
+                                JalaliCalendar.combineDayOffsetAndTime(now, off, 12, 0, timeZoneId),
+                                timeZoneId
+                            )
                         }
                         val isCur = selectedYear == target.year && selectedMonth == target.month && selectedDay == target.day
                         FilterChip(

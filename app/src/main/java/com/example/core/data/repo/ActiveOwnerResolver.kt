@@ -14,6 +14,9 @@ object ActiveOwnerResolver {
     fun resolveActiveOwnerId(context: Context): String {
         return runCatching {
             val appCtx = context.applicationContext ?: context
+            if (FirebaseApp.getApps(appCtx).isEmpty()) {
+                runCatching { FirebaseApp.initializeApp(appCtx) }
+            }
             if (FirebaseApp.getApps(appCtx).isNotEmpty()) {
                 Firebase.auth.currentUser?.uid.orEmpty()
             } else {

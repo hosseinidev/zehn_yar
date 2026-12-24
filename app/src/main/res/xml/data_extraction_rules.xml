@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <data-extraction-rules>
     <cloud-backup>
-        <exclude domain="sharedpref" path="zehnyar_secure_vault.xml" />
-        <exclude domain="file" path="datastore/zehnyar_prefs.preferences_pb" />
+        <exclude domain="sharedpref" path="." />
+        <exclude domain="file" path="datastore" />
     </cloud-backup>
     <device-transfer>
-        <exclude domain="sharedpref" path="zehnyar_secure_vault.xml" />
-        <exclude domain="file" path="datastore/zehnyar_prefs.preferences_pb" />
+        <exclude domain="sharedpref" path="." />
+        <exclude domain="file" path="datastore" />
     </device-transfer>
 </data-extraction-rules>

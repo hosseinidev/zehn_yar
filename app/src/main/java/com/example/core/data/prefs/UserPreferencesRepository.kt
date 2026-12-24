@@ -18,13 +18,16 @@ import com.example.core.data.db.TaskPriority
 import com.example.core.security.KeyVaultEncryptionException
 import com.example.core.security.SecureKeyVault
 import com.example.core.time.JalaliCalendar
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 
 enum class AiProviderId(val displayNameFa: String, val isFreeTierBuiltIn: Boolean) {
     GEMINI_DIRECT("جمینای مستقیم (کلید شخصی کاربر)", false),
@@ -152,6 +155,8 @@ class UserPreferencesRepository(
     private val dataStore: DataStore<Preferences>
         get() = getOrCreateDataStore(context, ownerId)
 
+    private val legacyCleanupInFlight = AtomicBoolean(false)
+
     fun clearInMemorySecrets() {
         vault.clearMemoryCache()
     }
@@ -232,14 +237,43 @@ class UserPreferencesRepository(
     }
 
     val preferencesFlow: Flow<UserPreferences> = dataStore.data.map { p ->
+        val legacyOpenRouter = p[Keys.OPENROUTER_KEY_LEGACY].orEmpty()
+        val legacyNvidia = p[Keys.NVIDIA_KEY_LEGACY].orEmpty()
+        var migratedAnyLegacy = false
         val openRouterKey = vault.getSecret(SecureKeyVault.KEY_OPENROUTER).ifBlank {
-            p[Keys.OPENROUTER_KEY_LEGACY].orEmpty().also { legacy ->
-                if (legacy.isNotBlank()) runCatching { vault.saveSecret(SecureKeyVault.KEY_OPENROUTER, legacy) }
+            legacyOpenRouter.also { legacy ->
+                if (legacy.isNotBlank()) {
+                    val saved = runCatching { vault.saveSecret(SecureKeyVault.KEY_OPENROUTER, legacy) }.isSuccess
+                    if (saved) migratedAnyLegacy = true
+                }
             }
         }
         val nvidiaKey = vault.getSecret(SecureKeyVault.KEY_NVIDIA).ifBlank {
-            p[Keys.NVIDIA_KEY_LEGACY].orEmpty().also { legacy ->
-                if (legacy.isNotBlank()) runCatching { vault.saveSecret(SecureKeyVault.KEY_NVIDIA, legacy) }
+            legacyNvidia.also { legacy ->
+                if (legacy.isNotBlank()) {
+                    val saved = runCatching { vault.saveSecret(SecureKeyVault.KEY_NVIDIA, legacy) }.isSuccess
+                    if (saved) migratedAnyLegacy = true
+                }
+            }
+        }
+        val shouldPurgeLegacy = (migratedAnyLegacy ||
+            (legacyOpenRouter.isNotBlank() && openRouterKey.isNotBlank()) ||
+            (legacyNvidia.isNotBlank() && nvidiaKey.isNotBlank()))
+        if (shouldPurgeLegacy && legacyCleanupInFlight.compareAndSet(false, true)) {
+            val ds = dataStore
+            CoroutineScope(Dispatchers.IO).launch {
+                try {
+                    ds.edit { prefs ->
+                        if (vault.getSecret(SecureKeyVault.KEY_OPENROUTER).isNotBlank()) {
+                            prefs.remove(Keys.OPENROUTER_KEY_LEGACY)
+                        }
+                        if (vault.getSecret(SecureKeyVault.KEY_NVIDIA).isNotBlank()) {
+                            prefs.remove(Keys.NVIDIA_KEY_LEGACY)
+                        }
+                    }
+                } finally {
+                    legacyCleanupInFlight.set(false)
+                }
             }
         }
         val geminiDirectKey = vault.getSecret(SecureKeyVault.KEY_GEMINI_DIRECT)
@@ -337,6 +371,10 @@ class UserPreferencesRepository(
 
     suspend fun updatePreferOfflineDictation(preferOffline: Boolean) {
         dataStore.edit { it[Keys.PREFER_OFFLINE_DICTATION] = preferOffline }
+    }
+
+    suspend fun updateAutoFailoverEnabled(enabled: Boolean) {
+        dataStore.edit { it[Keys.AUTO_FAILOVER] = enabled }
     }
 
     suspend fun updateActiveProviderIfReady(providerId: AiProviderId): Result<Unit> {
@@ -625,21 +663,44 @@ class UserPreferencesRepository(
         nvidiaModelId: String,
         localOllamaEnabled: Boolean,
         localOllamaUrl: String,
-        localOllamaModelId: String
+        localOllamaModelId: String,
+        clearGeminiDirectKey: Boolean = false,
+        clearOpenRouterKey: Boolean = false,
+        clearNvidiaKey: Boolean = false
     ): Result<Unit> {
+        val prevGemini = vault.getSecret(SecureKeyVault.KEY_GEMINI_DIRECT)
+        val prevOpenRouter = vault.getSecret(SecureKeyVault.KEY_OPENROUTER)
+        val prevNvidia = vault.getSecret(SecureKeyVault.KEY_NVIDIA)
+
+        val effectiveGeminiKey = when {
+            clearGeminiDirectKey -> ""
+            geminiDirectApiKey.isNotBlank() -> geminiDirectApiKey.trim()
+            else -> prevGemini
+        }
+        val effectiveOpenRouterKey = when {
+            clearOpenRouterKey -> ""
+            openRouterApiKey.isNotBlank() -> openRouterApiKey.trim()
+            else -> prevOpenRouter
+        }
+        val effectiveNvidiaKey = when {
+            clearNvidiaKey -> ""
+            nvidiaApiKey.isNotBlank() -> nvidiaApiKey.trim()
+            else -> prevNvidia
+        }
+
         val candidatePrefs = UserPreferences(
             activeProvider = activeProvider,
             autoFailoverEnabled = autoFailoverEnabled,
             geminiDirectEnabled = geminiDirectEnabled,
-            geminiDirectApiKey = geminiDirectApiKey.trim(),
+            geminiDirectApiKey = effectiveGeminiKey,
             geminiDirectModelId = geminiDirectModelId.trim().ifBlank { "gemini-2.5-flash" },
             firebaseGeminiEnabled = firebaseEnabled,
             firebaseModelId = firebaseModelId.trim().ifBlank { "gemini-4-hydrogen" },
             openRouterEnabled = openRouterEnabled,
-            openRouterApiKey = openRouterApiKey.trim(),
+            openRouterApiKey = effectiveOpenRouterKey,
             openRouterModelId = openRouterModelId.trim(),
             nvidiaEnabled = nvidiaEnabled,
-            nvidiaApiKey = nvidiaApiKey.trim(),
+            nvidiaApiKey = effectiveNvidiaKey,
             nvidiaModelId = nvidiaModelId.trim(),
             localOllamaEnabled = localOllamaEnabled,
             localOllamaUrl = localOllamaUrl.trim().ifBlank { "http://10.0.2.2:11434" },
@@ -658,13 +719,16 @@ class UserPreferencesRepository(
 
         // Save encrypted secrets atomically first with full 3-key rollback; never overwrite valid keys on failure
         try {
-            val prevGemini = vault.getSecret(SecureKeyVault.KEY_GEMINI_DIRECT)
-            val prevOpenRouter = vault.getSecret(SecureKeyVault.KEY_OPENROUTER)
-            val prevNvidia = vault.getSecret(SecureKeyVault.KEY_NVIDIA)
             try {
-                vault.saveSecret(SecureKeyVault.KEY_GEMINI_DIRECT, geminiDirectApiKey.trim())
-                vault.saveSecret(SecureKeyVault.KEY_OPENROUTER, openRouterApiKey.trim())
-                vault.saveSecret(SecureKeyVault.KEY_NVIDIA, nvidiaApiKey.trim())
+                if (effectiveGeminiKey != prevGemini || clearGeminiDirectKey) {
+                    vault.saveSecret(SecureKeyVault.KEY_GEMINI_DIRECT, effectiveGeminiKey)
+                }
+                if (effectiveOpenRouterKey != prevOpenRouter || clearOpenRouterKey) {
+                    vault.saveSecret(SecureKeyVault.KEY_OPENROUTER, effectiveOpenRouterKey)
+                }
+                if (effectiveNvidiaKey != prevNvidia || clearNvidiaKey) {
+                    vault.saveSecret(SecureKeyVault.KEY_NVIDIA, effectiveNvidiaKey)
+                }
             } catch (e: Exception) {
                 runCatching { vault.saveSecret(SecureKeyVault.KEY_GEMINI_DIRECT, prevGemini) }
                 runCatching { vault.saveSecret(SecureKeyVault.KEY_OPENROUTER, prevOpenRouter) }

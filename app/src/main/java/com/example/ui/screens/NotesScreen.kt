@@ -71,11 +71,13 @@ fun NotesScreen(
     }
 
     val filtered = remember(uiState.notes, searchQuery, selectedCategory) {
+        val normQuery = com.example.core.ai.PersianTextNormalizer.normalizeForSearch(searchQuery)
         uiState.notes.filter { n ->
             val matchCat = selectedCategory == "همه" || n.category == selectedCategory
-            val matchQ = searchQuery.isBlank() ||
-                n.title.contains(searchQuery, ignoreCase = true) ||
-                n.content.contains(searchQuery, ignoreCase = true)
+            val matchQ = normQuery.isBlank() ||
+                com.example.core.ai.PersianTextNormalizer.normalizeForSearch(n.title).contains(normQuery) ||
+                com.example.core.ai.PersianTextNormalizer.normalizeForSearch(n.content).contains(normQuery) ||
+                com.example.core.ai.PersianTextNormalizer.normalizeForSearch(n.category).contains(normQuery)
             matchCat && matchQ
         }
     }

@@ -30,7 +30,7 @@ class CloudSyncWorker(
             val db = AppDatabase.getInstance(applicationContext)
             val prefsRepo = UserPreferencesRepository(applicationContext, activeOwnerId)
             val firestoreSync = FirestoreSyncRepository.createIfAvailable(applicationContext)
-                ?: return Result.retry()
+                ?: return Result.success()
             val repo = ZehnYarRepository(
                 db = db,
                 prefsRepo = prefsRepo,

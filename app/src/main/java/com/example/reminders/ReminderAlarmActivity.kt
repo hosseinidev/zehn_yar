@@ -1,6 +1,7 @@
 package com.example.reminders
 
 import android.app.KeyguardManager
+import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.media.AudioAttributes
@@ -13,6 +14,7 @@ import android.os.Vibrator
 import android.os.VibratorManager
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.core.RepeatMode
@@ -105,8 +107,10 @@ class ReminderAlarmActivity : ComponentActivity() {
     private var mediaPlayer: MediaPlayer? = null
     private var vibrator: Vibrator? = null
     private var activeReminderId: Long = -1L
+    private var activeOwnerId: String = ""
     private var activeTaskId: Long? = null
     private var isPreviewMode: Boolean = false
+    private var userHandledAction: Boolean = false
 
     private var alarmState by mutableStateOf<AlarmDisplayState?>(null)
     private var uiPrefs by mutableStateOf(UserPreferences())
@@ -115,6 +119,12 @@ class ReminderAlarmActivity : ComponentActivity() {
         enableEdgeToEdge()
         configureLockScreenWindowFlags()
         super.onCreate(savedInstanceState)
+
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                performAction(ReminderConstants.ACTION_DISMISS)
+            }
+        })
 
         handleIntent(intent)
 
@@ -168,6 +178,11 @@ class ReminderAlarmActivity : ComponentActivity() {
 
     override fun onDestroy() {
         stopAlarmEffects()
+        if (isFinishing && !isPreviewMode && !userHandledAction && activeReminderId > 0L) {
+            ReminderAlarmBus.emitDismissed(activeReminderId)
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            nm?.cancel(activeReminderId.toInt())
+        }
         super.onDestroy()
     }
 
@@ -188,10 +203,13 @@ class ReminderAlarmActivity : ComponentActivity() {
     private fun handleIntent(intent: Intent?) {
         activeReminderId = intent?.getLongExtra(ReminderConstants.EXTRA_REMINDER_ID, -1L) ?: -1L
         isPreviewMode = intent?.getBooleanExtra(ReminderConstants.EXTRA_IS_PREVIEW, false) == true
+        userHandledAction = false
+        val intentOwnerId = intent?.getStringExtra(ReminderConstants.EXTRA_OWNER_ID)?.takeIf { it.isNotBlank() }
 
         lifecycleScope.launch {
-            val activeOwnerId = ActiveOwnerResolver.resolveActiveOwnerId(applicationContext)
-            val prefsRepo = UserPreferencesRepository(applicationContext, activeOwnerId)
+            val resolvedOwnerId = intentOwnerId ?: ActiveOwnerResolver.resolveActiveOwnerId(applicationContext)
+            activeOwnerId = resolvedOwnerId
+            val prefsRepo = UserPreferencesRepository(applicationContext, resolvedOwnerId)
             val prefs = withContext(Dispatchers.IO) { prefsRepo.getSnapshot() }
             uiPrefs = prefs
 
@@ -294,13 +312,16 @@ class ReminderAlarmActivity : ComponentActivity() {
 
         if (mode == ReminderAlertMode.VIBRATE_ONLY) return
 
-        // Play alarm ringtone with USAGE_ALARM so it breaks through quiet notification volume
-        runCatching {
-            val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
-                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
-            if (uri != null) {
-                val player = MediaPlayer().apply {
+        // Play alarm ringtone with USAGE_ALARM and per-URI fallback if prepare() throws
+        val candidateUris = listOfNotNull(
+            RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM),
+            RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION),
+            RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+        ).distinct()
+        for (uri in candidateUris) {
+            var player: MediaPlayer? = null
+            val started = runCatching {
+                player = MediaPlayer().apply {
                     setAudioAttributes(
                         AudioAttributes.Builder()
                             .setUsage(AudioAttributes.USAGE_ALARM)
@@ -312,7 +333,12 @@ class ReminderAlarmActivity : ComponentActivity() {
                     prepare()
                     start()
                 }
+            }.isSuccess
+            if (started && player != null) {
                 mediaPlayer = player
+                break
+            } else {
+                runCatching { player?.release() }
             }
         }
     }
@@ -331,12 +357,14 @@ class ReminderAlarmActivity : ComponentActivity() {
     }
 
     private fun performAction(actionName: String) {
+        userHandledAction = true
         stopAlarmEffects()
         if (!isPreviewMode && activeReminderId > 0L) {
             sendBroadcast(
                 Intent(applicationContext, ReminderReceiver::class.java).apply {
                     action = actionName
                     putExtra(ReminderConstants.EXTRA_REMINDER_ID, activeReminderId)
+                    if (activeOwnerId.isNotBlank()) putExtra(ReminderConstants.EXTRA_OWNER_ID, activeOwnerId)
                 }
             )
         }
@@ -344,12 +372,14 @@ class ReminderAlarmActivity : ComponentActivity() {
     }
 
     private fun performSnooze(minutes: Int) {
+        userHandledAction = true
         stopAlarmEffects()
         if (!isPreviewMode && activeReminderId > 0L) {
             sendBroadcast(
                 Intent(applicationContext, ReminderReceiver::class.java).apply {
                     action = ReminderConstants.ACTION_SNOOZE
                     putExtra(ReminderConstants.EXTRA_REMINDER_ID, activeReminderId)
+                    if (activeOwnerId.isNotBlank()) putExtra(ReminderConstants.EXTRA_OWNER_ID, activeOwnerId)
                     putExtra(ReminderConstants.EXTRA_SNOOZE_MINUTES, minutes)
                 }
             )
@@ -358,12 +388,14 @@ class ReminderAlarmActivity : ComponentActivity() {
     }
 
     private fun openMainAppDetails() {
+        userHandledAction = true
         stopAlarmEffects()
         if (!isPreviewMode && activeReminderId > 0L) {
             sendBroadcast(
                 Intent(applicationContext, ReminderReceiver::class.java).apply {
                     action = ReminderConstants.ACTION_DISMISS
                     putExtra(ReminderConstants.EXTRA_REMINDER_ID, activeReminderId)
+                    if (activeOwnerId.isNotBlank()) putExtra(ReminderConstants.EXTRA_OWNER_ID, activeOwnerId)
                 }
             )
         }

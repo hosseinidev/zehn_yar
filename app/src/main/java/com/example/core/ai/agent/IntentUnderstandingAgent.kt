@@ -103,8 +103,7 @@ class IntentUnderstandingAgent {
         }
 
         // 7. Compound multi-task vs Reminder vs Simple single task
-        val clauseIndicators = listOf("،", "؛", "\n", " بعدش ", " همچنین ", " ضمنا ", " راستی ", " در ضمن ")
-        val likelyMultiClause = clauseIndicators.count { it in " $lower " } >= 1 &&
+        val likelyMultiClause = com.example.core.ai.PersianTemporalResolver().splitClausesSmart(lower).size > 1 &&
             !isSingleTaskNuanceSentence(lower)
 
         return when {
@@ -129,7 +128,7 @@ class IntentUnderstandingAgent {
             "آماده بشم برای", "آماده شوم برای", "آماده شدن برای",
             "برنامه ریزی برای", "یک برنامه برای", "یه برنامه برای",
             "می خوام یاد بگیرم", "می خواهم یاد بگیرم", "میخوام یاد بگیرم",
-            "پروژه ", "هدفم ", "چطور برای ", "کمکم کن برای "
+            "هدفم ", "چطور برای ", "کمکم کن برای "
         )
         val broadTopics = listOf(
             "امتحان", "پایان ترم", "آزمون", "کنکور", "مصاحبه", "ارائه بزرگ",
@@ -159,11 +158,11 @@ class IntentUnderstandingAgent {
 
     fun detectReferencedStepIndex(lower: String): Int? {
         val ordinalMap = listOf(
-            listOf("مرحله 1", "مرحله اول", "قدم اول", "گام اول", "بخش اول", "1 ") to 1,
-            listOf("مرحله 2", "مرحله دوم", "قدم دوم", "گام دوم", "بخش دوم", "2 ") to 2,
-            listOf("مرحله 3", "مرحله سوم", "قدم سوم", "گام سوم", "بخش سوم", "3 ") to 3,
-            listOf("مرحله 4", "مرحله چهارم", "قدم چهارم", "گام چهارم", "بخش چهارم", "4 ") to 4,
-            listOf("مرحله 5", "مرحله پنجم", "قدم پنجم", "گام پنجم", "بخش پنجم", "5 ") to 5
+            listOf("مرحله 1", "مرحله اول", "قدم اول", "گام اول", "بخش اول") to 1,
+            listOf("مرحله 2", "مرحله دوم", "قدم دوم", "گام دوم", "بخش دوم") to 2,
+            listOf("مرحله 3", "مرحله سوم", "قدم سوم", "گام سوم", "بخش سوم") to 3,
+            listOf("مرحله 4", "مرحله چهارم", "قدم چهارم", "گام چهارم", "بخش چهارم") to 4,
+            listOf("مرحله 5", "مرحله پنجم", "قدم پنجم", "گام پنجم", "بخش پنجم") to 5
         )
         for ((patterns, idx) in ordinalMap) {
             if (patterns.any { it in lower }) return idx

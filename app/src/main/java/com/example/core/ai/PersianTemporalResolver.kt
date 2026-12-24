@@ -84,7 +84,7 @@ class PersianTemporalResolver(
         }
 
         // 3. Parse day / weekday / recurrence anchor
-        val dayParsed = detectDayOffset(normalized, nowUtc, tzId, clockTime.hour24, matched)
+        val dayParsed = detectDayOffset(normalized, nowUtc, tzId, clockTime.hour24, matched, clockTime.minute)
 
         val todayEpochDay = JalaliCalendar.fromUtcMillis(nowUtc, tzId).toEpochDay()
         val hasAnyTimeOrDay = clockTime.hour24 != null || dayParsed != null
@@ -364,7 +364,9 @@ class PersianTemporalResolver(
     }
 
     fun stripTemporalAndFillerTokens(text: String): String {
-        var out = " ${normalizeColloquialTimeText(text)} "
+        var out = replacePersianDurationWords(normalizeColloquialTimeText(text))
+        out = normalizeSpokenHourAndFractionWords(out)
+        out = " $out "
         out = Regex("(?<=^|\\s|[،.؛:؟!\\-])(?:پس[\\s\u200c]*فردا|فردا|امروز|امشب|هفته بعد|هفته آینده)(?=$|\\s|[،.؛:؟!\\-])").replace(out, " ")
         out = Regex("(?:یک|یه)\\s*ربع\\s*به\\s*(?:\\d{1,2}|[آ-ی]+)").replace(out, " ")
         out = Regex("\\d{1,2}\\s*دقیقه\\s*به\\s*(?:\\d{1,2}|[آ-ی]+)").replace(out, " ")
@@ -372,8 +374,8 @@ class PersianTemporalResolver(
         out = Regex("(?:برای\\s*|به\\s*مدت\\s*|حدود\\s*|تا\\s*)?(?:ساعت\\s*)?\\d{1,2}(?:\\s*[:：]\\s*\\d{1,2})?(?:\\s*(?:صبح|ظهر|عصر|بعدازظهر|بعد از ظهر|شب|بامداد|نیمه‌شب|نیمه شب))?").replace(out, " ")
         out = Regex("\\d+\\s*(?:دقیقه|ساعت)\\s*(?:دیگه|دیگر|پیش|قبل)?").replace(out, " ")
         out = Regex("(?:نیم ساعت|یک ربع|یه ربع)\\s*(?:دیگه|دیگر)?").replace(out, " ")
-        out = Regex("(?<=^|\\s)(?:هم|ساعت|صبح|ظهر|عصر|بعدازظهر|بعد از ظهر|شب|بامداد|نیمه‌شب|نیمه شب|بذار|بزار|تنظیم کن|بکن|بشه|کن|نه|منظورم|بود|باشه|همون|لطفا|لطفاً|برای|به مدت)(?=$|\\s)").replace(out, " ")
-        return out.replace(Regex("\\s+"), " ").trim()
+        out = Regex("(?<=^|[\\s،.؛:؟!\\-])(?:هم|ساعت|صبح|ظهر|عصر|بعدازظهر|بعد از ظهر|شب|بامداد|نیمه‌شب|نیمه شب|بذار|بزار|تنظیم کن|بکن|بشه|کن|نه|منظورم|گفتم|بود|باشه|همون|لطفا|لطفاً|برای|به مدت|راس|رأس|دقیقا|دقیقاً)(?=$|[\\s،.؛:؟!\\-])").replace(out, " ")
+        return out.replace(Regex("[،.؛:؟!]+"), " ").replace(Regex("\\s+"), " ").trim()
     }
 
     private fun normalizeColloquialTimeText(text: String): String {
@@ -447,7 +449,8 @@ class PersianTemporalResolver(
         nowUtc: Long,
         timeZoneId: String,
         parsedHour24: Int? = null,
-        matchedOut: MutableList<String>? = null
+        matchedOut: MutableList<String>? = null,
+        parsedMinute: Int? = null
     ): Int? {
         val boundaryLeft = "(?:^|(?<=[\\s،.؛:؟!\\-]))"
         val boundaryRight = "(?=$|[\\s،.؛:؟!\\-])"
@@ -457,7 +460,11 @@ class PersianTemporalResolver(
         }
         Regex("${boundaryLeft}فردا$boundaryRight").find(clause)?.let {
             matchedOut?.add(it.value.trim())
-            return 1
+            return if (parsedHour24 == 0 && (hasWord(clause, "شب") || "نیمه‌شب" in clause || "نیمه شب" in clause)) {
+                2
+            } else {
+                1
+            }
         }
         Regex("${boundaryLeft}امشب$boundaryRight").find(clause)?.let {
             matchedOut?.add(it.value.trim())
@@ -483,11 +490,22 @@ class PersianTemporalResolver(
         } ?: return null
 
         matchedOut?.add(dowMatch.first)
+        val allowToday = !forceNextWeek && (
+            parsedHour24 == null ||
+                JalaliCalendar.combineDayOffsetAndTime(
+                    baseUtcMillis = nowUtc,
+                    dayOffset = 0,
+                    hour24 = parsedHour24,
+                    minute = parsedMinute ?: 0,
+                    timeZoneId = timeZoneId
+                ) > nowUtc + MIN_FUTURE_CUTOFF_MS
+            )
         return JalaliCalendar.nextWeekdayOffset(
             targetCalendarDow = dowMatch.second,
             nowUtcMillis = nowUtc,
             timeZoneId = timeZoneId,
-            forceNextWeek = forceNextWeek
+            forceNextWeek = forceNextWeek,
+            allowToday = allowToday
         )
     }
 
@@ -556,9 +574,16 @@ class PersianTemporalResolver(
             val localContext = (beforeMatch.takeLast(16) + match.value + afterMatch.take(18))
             h = applyPeriodToHour(h, localContext, withWordsNormalized)
 
-            val isTarget = beforeTrimmed.endsWith("برای") || beforeTrimmed.endsWith("تا") || beforeTrimmed.endsWith("برای ساعت")
+            val isRescheduleTarget = beforeTrimmed.endsWith("برای") ||
+                beforeTrimmed.endsWith("برای ساعت") ||
+                beforeTrimmed.endsWith("به") ||
+                beforeTrimmed.endsWith("به ساعت")
+            val isRangeEnd = beforeTrimmed.endsWith("تا") && validCandidates.isNotEmpty()
+            val isTarget = isRescheduleTarget || (beforeTrimmed.endsWith("تا") && !isRangeEnd)
             matchedOut?.add(match.value.trim())
-            validCandidates.add(Triple(isTarget, h.coerceIn(0, 23), m.coerceIn(0, 59)))
+            if (!isRangeEnd) {
+                validCandidates.add(Triple(isTarget, h.coerceIn(0, 23), m.coerceIn(0, 59)))
+            }
         }
 
         val preferred = validCandidates.lastOrNull { it.first } ?: validCandidates.lastOrNull()

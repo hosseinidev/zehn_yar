@@ -169,7 +169,8 @@ fun SettingsScreen(
     onRestoreLastWorkingAiConfig: () -> Unit = {},
     onOpenFullScreenIntentSettings: () -> Unit = {},
     onOpenNotificationPolicySettings: () -> Unit = {},
-    onTriggerFullScreenTestAlarm: () -> Unit = {}
+    onTriggerFullScreenTestAlarm: () -> Unit = {},
+    onSetAutoFailoverImmediate: ((Boolean) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -742,7 +743,26 @@ fun SettingsScreen(
                                 modifier = Modifier.weight(1f)
                             )
                             Spacer(Modifier.width(8.dp))
-                            Switch(checked = ttsEnabled, onCheckedChange = { ttsEnabled = it })
+                            Switch(
+                                checked = ttsEnabled,
+                                onCheckedChange = { checked ->
+                                    ttsEnabled = checked
+                                    onSaveScheduleSettings(
+                                        prefs.timeZoneId,
+                                        prefs.workStartHour,
+                                        prefs.workEndHour,
+                                        prefs.maxDailyFocusMinutes,
+                                        prefs.preferredBreakMinutes,
+                                        prefs.usePersianDigits,
+                                        checked,
+                                        prefs.autoSyncDeviceTimeZone
+                                    )
+                                    showLocalToast(
+                                        if (checked) "خواندن خودکار پاسخ‌ها فعال و ذخیره شد."
+                                        else "خواندن خودکار پاسخ‌ها غیرفعال و ذخیره شد."
+                                    )
+                                }
+                            )
                         }
                     }
                 }
@@ -866,8 +886,13 @@ fun SettingsScreen(
                                     ready = reminderHealthReport.postNotificationsGranted && reminderCapabilities.postNotificationsGranted,
                                     actionLabel = "فعال‌سازی",
                                     onFix = {
-                                        onRequestNotificationPermission()
-                                        onOpenNotificationSettings()
+                                        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU &&
+                                            !(reminderHealthReport.postNotificationsGranted && reminderCapabilities.postNotificationsGranted)
+                                        ) {
+                                            onRequestNotificationPermission()
+                                        } else {
+                                            onOpenNotificationSettings()
+                                        }
                                     }
                                 )
                                 CapabilityStatusRow(
@@ -1126,11 +1151,13 @@ fun SettingsScreen(
             settingsAiProvidersSection(
                 activeProvider = activeProvider,
                 onSelectActiveProvider = { pid ->
-                    activeProvider = pid
                     val checkedSelector = onSelectActiveProviderChecked
                     if (checkedSelector != null) {
                         scope.launch {
                             val res = checkedSelector(pid)
+                            res.onSuccess {
+                                activeProvider = pid
+                            }
                             showLocalToast(
                                 res.fold(
                                     onSuccess = { "ارائه‌دهنده اصلی روی «${pid.displayNameFa}» ذخیره شد." },
@@ -1139,12 +1166,16 @@ fun SettingsScreen(
                             )
                         }
                     } else {
+                        activeProvider = pid
                         onSelectActiveProviderImmediate(pid)
                         showLocalToast("ارائه‌دهنده اصلی روی «${pid.displayNameFa}» تغییر یافت.")
                     }
                 },
                 autoFailover = autoFailover,
-                onAutoFailoverChange = { autoFailover = it },
+                onAutoFailoverChange = { enabled ->
+                    autoFailover = enabled
+                    onSetAutoFailoverImmediate?.invoke(enabled)
+                },
                 geminiDirectEnabled = geminiDirectEnabled,
                 onGeminiDirectEnabledChange = { geminiDirectEnabled = it },
                 geminiDirectKey = geminiDirectKey,

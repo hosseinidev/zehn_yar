@@ -27,6 +27,10 @@ service cloud.firestore {
       return resource.data;
     }
 
+    function isValidClientTimestamp(ts) {
+      return ts is timestamp && ts <= request.time + duration.value(5, 'm');
+    }
+
     function isValidTask(data, userId) {
       return data.userId is string &&
              data.userId == userId &&
@@ -47,8 +51,8 @@ service cloud.firestore {
              (!('syncRevision' in data) || (data.syncRevision is int && data.syncRevision >= 1)) &&
              (!('isDeleted' in data) || data.isDeleted is bool) &&
              (!('deletedAtUtc' in data) || data.deletedAtUtc is int) &&
-             data.createdAt is timestamp && data.createdAt <= request.time &&
-             data.updatedAt is timestamp && data.updatedAt <= request.time;
+             isValidClientTimestamp(data.createdAt) &&
+             isValidClientTimestamp(data.updatedAt);
     }
 
     function isValidNote(data, userId) {
@@ -61,8 +65,8 @@ service cloud.firestore {
              (!('syncRevision' in data) || (data.syncRevision is int && data.syncRevision >= 1)) &&
              (!('isDeleted' in data) || data.isDeleted is bool) &&
              (!('deletedAtUtc' in data) || data.deletedAtUtc is int) &&
-             data.createdAt is timestamp && data.createdAt <= request.time &&
-             data.updatedAt is timestamp && data.updatedAt <= request.time;
+             isValidClientTimestamp(data.createdAt) &&
+             isValidClientTimestamp(data.updatedAt);
     }
 
     match /users/{userId}/tasks/{taskId} {

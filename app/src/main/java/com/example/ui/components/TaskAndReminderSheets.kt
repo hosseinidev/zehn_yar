@@ -677,9 +677,11 @@ fun TaskEditorSheet(
                 Button(
                     onClick = {
                         val scheduledUtc = computeScheduledUtc()
+                        val taskScheduleChanged = scheduledUtc != existingTask?.scheduledAtUtc
                         val normalizedDrafts = reminderDrafts.map { d ->
                             val isRelative = d.offsetMinutesBeforeTask != null && scheduledUtc != null
-                            val resolvedTrigger = if (isRelative) {
+                            val shouldRecomputeRelative = isRelative && (d.id <= 0L || taskScheduleChanged)
+                            val resolvedTrigger = if (shouldRecomputeRelative) {
                                 scheduledUtc!! - d.offsetMinutesBeforeTask!! * 60_000L
                             } else {
                                 d.triggerAtUtc

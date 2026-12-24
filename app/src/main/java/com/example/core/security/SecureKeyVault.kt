@@ -149,14 +149,17 @@ class SecureKeyVault(
         val cleaned = plainValue.trim()
         if (cleaned.isEmpty()) {
             memoryCache.remove(keyName)
-            prefs.edit().remove(keyName).apply()
+            prefs.edit().remove(keyName).commit()
             return
         }
         val encoded = crypto.encrypt(cleaned)
         if (!encoded.startsWith("AESGCM:")) {
             throw KeyVaultEncryptionException("رمزنگاری امن کلید API تأیید نشد؛ کلید ذخیره نشد.")
         }
-        prefs.edit().putString(keyName, encoded).apply()
+        val committed = prefs.edit().putString(keyName, encoded).commit()
+        if (!committed) {
+            throw KeyVaultEncryptionException("ذخیره‌سازی دیسکی کلید API ناموفق بود؛ کلید ذخیره نشد.")
+        }
         memoryCache[keyName] = cleaned
     }
 
@@ -189,13 +192,13 @@ class SecureKeyVault(
                 runCatching {
                     val upgraded = crypto.encrypt(legacyPlain)
                     if (upgraded.startsWith("AESGCM:") && crypto.decrypt(upgraded) == legacyPlain) {
-                        prefs.edit().putString(keyName, upgraded).apply()
+                        prefs.edit().putString(keyName, upgraded).commit()
                     }
                 }
                 memoryCache[keyName] = legacyPlain
                 return legacyPlain
             }
-            prefs.edit().remove(keyName).apply()
+            prefs.edit().remove(keyName).commit()
             memoryCache[keyName] = ""
             return ""
         }

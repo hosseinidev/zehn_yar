@@ -151,6 +151,18 @@ class TaskPlanningAgent {
         val preferredTime = extractPreferredTime(goalText, normalized, temporal)
         val preferredHour = preferredTime?.first
         val preferredMinute = preferredTime?.second
+        val nowUtc = System.currentTimeMillis()
+        val startDayOffset = if (preferredHour != null) {
+            val todayCandidate = JalaliCalendar.combineDayOffsetAndTime(
+                baseUtcMillis = nowUtc,
+                dayOffset = 0,
+                hour24 = preferredHour,
+                minute = preferredMinute ?: 0
+            )
+            if (todayCandidate <= nowUtc + PersianTemporalResolver.MIN_FUTURE_CUTOFF_MS) 1 else 0
+        } else {
+            0
+        }
 
         val isExam = containsAny(normalized, listOf("امتحان", "آزمون", "کنکور", "پایان ترم", "درس"))
         val isLanguage = containsAny(normalized, listOf("زبان", "انگلیسی", "آیلتس", "تافل"))
@@ -301,6 +313,12 @@ class TaskPlanningAgent {
             )
         }
 
+        val shiftedSteps = if (startDayOffset > 0) {
+            rawSteps.map { it.copy(dayOffset = it.dayOffset?.plus(startDayOffset)) }
+        } else {
+            rawSteps
+        }
+
         return ProposedTaskPlan(
             planId = "plan_${System.currentTimeMillis()}",
             goalTitle = cleanGoal,
@@ -310,7 +328,7 @@ class TaskPlanningAgent {
                 isProject -> "کار و تحصیل"
                 else -> "عمومی"
             },
-            steps = rawSteps,
+            steps = shiftedSteps,
             sourcePrompt = goalText
         )
     }

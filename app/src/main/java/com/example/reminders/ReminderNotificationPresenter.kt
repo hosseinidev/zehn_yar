@@ -166,6 +166,7 @@ object ReminderNotificationPresenter {
         val detailsIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
             putExtra(ReminderConstants.EXTRA_OPEN_REMINDER_ID, reminder.id)
+            putExtra(ReminderConstants.EXTRA_OWNER_ID, reminder.ownerId)
             reminder.taskId?.let { putExtra(ReminderConstants.EXTRA_OPEN_TASK_ID, it) }
         }
         val detailsPendingIntent = PendingIntent.getActivity(
@@ -179,6 +180,7 @@ object ReminderNotificationPresenter {
         val rescheduleIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
             putExtra(ReminderConstants.EXTRA_OPEN_REMINDER_ID, reminder.id)
+            putExtra(ReminderConstants.EXTRA_OWNER_ID, reminder.ownerId)
             putExtra(ReminderConstants.EXTRA_RESCHEDULE_MODE, true)
         }
         val reschedulePendingIntent = PendingIntent.getActivity(
@@ -194,13 +196,14 @@ object ReminderNotificationPresenter {
             Intent(context, ReminderReceiver::class.java).apply {
                 action = ReminderConstants.ACTION_COMPLETE
                 putExtra(ReminderConstants.EXTRA_REMINDER_ID, reminder.id)
+                putExtra(ReminderConstants.EXTRA_OWNER_ID, reminder.ownerId)
             },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val snooze5PendingIntent = buildSnoozePendingIntent(context, reminder.id, 5, 1)
-        val snooze10PendingIntent = buildSnoozePendingIntent(context, reminder.id, 10, 3)
-        val snooze30PendingIntent = buildSnoozePendingIntent(context, reminder.id, 30, 7)
+        val snooze5PendingIntent = buildSnoozePendingIntent(context, reminder.id, reminder.ownerId, 5, 1)
+        val snooze10PendingIntent = buildSnoozePendingIntent(context, reminder.id, reminder.ownerId, 10, 3)
+        val snooze30PendingIntent = buildSnoozePendingIntent(context, reminder.id, reminder.ownerId, 30, 7)
 
         val fsiEligibleChannel = mode == ReminderAlertMode.SOUND_AND_VIBRATE ||
             mode == ReminderAlertMode.PERSISTENT_URGENT ||
@@ -263,6 +266,7 @@ object ReminderNotificationPresenter {
                     Intent.FLAG_ACTIVITY_CLEAR_TOP or
                     Intent.FLAG_ACTIVITY_SINGLE_TOP
                 putExtra(ReminderConstants.EXTRA_REMINDER_ID, reminder.id)
+                putExtra(ReminderConstants.EXTRA_OWNER_ID, reminder.ownerId)
             }
             val alarmPendingIntent = PendingIntent.getActivity(
                 context,
@@ -369,6 +373,7 @@ object ReminderNotificationPresenter {
     private fun buildSnoozePendingIntent(
         context: Context,
         reminderId: Long,
+        ownerId: String,
         minutes: Int,
         requestOffset: Int
     ): PendingIntent = PendingIntent.getBroadcast(
@@ -377,6 +382,7 @@ object ReminderNotificationPresenter {
         Intent(context, ReminderReceiver::class.java).apply {
             action = ReminderConstants.ACTION_SNOOZE
             putExtra(ReminderConstants.EXTRA_REMINDER_ID, reminderId)
+            putExtra(ReminderConstants.EXTRA_OWNER_ID, ownerId)
             putExtra(ReminderConstants.EXTRA_SNOOZE_MINUTES, minutes)
         },
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE

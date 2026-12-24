@@ -91,6 +91,14 @@ class AdaptivePlannerEngine {
         }
 
         // 1. Fixed events scheduled for today ONLY (locked; future-day fixed events stay on future days)
+        val overdueFixed = activeTasks.filter {
+            it.isFixedEvent && it.scheduledAtUtc != null && it.scheduledAtUtc < todayStart
+        }
+        if (overdueFixed.isNotEmpty()) {
+            val names = overdueFixed.take(3).joinToString("، ") { "«${it.title}»" }
+            warnings.add("رویداد ثابت معوقه ($names) نیاز به بررسی یا تعیین زمان جدید دارد.")
+        }
+
         val fixedToday = activeTasks
             .filter { it.isFixedEvent && it.scheduledAtUtc != null && it.scheduledAtUtc in todayStart..todayEnd }
             .sortedBy { it.scheduledAtUtc }
@@ -114,6 +122,19 @@ class AdaptivePlannerEngine {
                     slotType = "FIXED_EVENT",
                     reasonFa = "قرار یا رویداد ثابت (جابه‌جا نمی‌شود)"
                 )
+            )
+        }
+
+        if (workEndMin <= workStartMin) {
+            warnings.add("بازه ساعت کاری تنظیم‌شده نامعتبر است؛ لطفاً ساعت پایان را بعد از ساعت شروع قرار بده.")
+            val pendingFlexCount = activeTasks.count { t ->
+                !t.isFixedEvent && (t.scheduledAtUtc == null || t.scheduledAtUtc <= todayEnd)
+            }
+            return DailyPlanBuildResult(
+                jalaliDateKey = dateKey,
+                slots = slots.sortedBy { it.startMinuteOfDay },
+                unscheduledOverflowCount = pendingFlexCount,
+                conflictWarningsFa = warnings
             )
         }
 
@@ -255,6 +276,10 @@ class AdaptivePlannerEngine {
             warnings.add("ساعت کاری امروز به پایان رسیده؛ کارهای باقی‌مانده با آرامش برای فردا آماده هستند.")
         } else if (overflowCount > 0 && findNextFreeSlot(cursorStartMin, 15, workEndMin, occupiedRanges) == null) {
             warnings.add("ظرفیت ساعات کاری امروز تکمیل است؛ کارهای باقی‌مانده با آرامش برای فردا آماده هستند.")
+        } else if (overflowCount > 0 && scheduledFocusMinutes == 0) {
+            warnings.add("مدت‌زمان کارها بیشتر از سقف تمرکز روزانه تنظیم‌شده است؛ سقف روزانه یا مدت کارها را تنظیم کن.")
+        } else if (overflowCount > 0) {
+            warnings.add("سقف تمرکز روزانه تکمیل شد؛ کارهای اضافه با آرامش برای فردا آماده هستند.")
         }
 
         return DailyPlanBuildResult(
@@ -349,7 +374,7 @@ class AdaptivePlannerEngine {
             val todayEnd = JalaliCalendar.endOfDayUtcMillis(nowUtc, timeZoneId)
             return tasks.count { task ->
                 if (task.status != TaskStatus.DONE.name) return@count false
-                val doneAt = task.completedAtUtc ?: task.updatedAtUtc
+                val doneAt = task.completedAtUtc ?: return@count false
                 doneAt in todayStart..todayEnd
             }
         }

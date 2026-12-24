@@ -603,6 +603,22 @@ fun ReminderGlassCard(
                         )
                     }
                 }
+                if (reminder.isActive && reminder.isSnoozed) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                        shape = RoundedCornerShape(50),
+                        modifier = Modifier.testTag("reminder_snoozed_badge_${reminder.id}")
+                    ) {
+                        Text(
+                            text = "به تعویق افتاده",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
+                }
                 if (isOverdueReminder) {
                     Surface(
                         color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.85f),
@@ -679,11 +695,20 @@ fun ReminderGlassCard(
                 Row {
                     IconButton(
                         onClick = onSnooze,
+                        enabled = reminder.isActive,
                         modifier = Modifier
                             .size(48.dp)
                             .testTag("snooze_reminder_${reminder.id}")
                     ) {
-                        Icon(Icons.Rounded.Snooze, contentDescription = "تعویق ۱۵ دقیقه", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Icon(
+                            Icons.Rounded.Snooze,
+                            contentDescription = "تعویق ۱۵ دقیقه",
+                            tint = if (reminder.isActive) {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
+                            }
+                        )
                     }
                     IconButton(
                         onClick = onDelete,

@@ -413,8 +413,10 @@ class AgentCoordinator(
                     detailedStatus = AgentExecutionState.AWAITING_MISSING_SLOT
                 )
             }
-            val cleanedTitle = rawMessage.trim()
-            if (cleanedTitle.length >= 2 && !temporalResolver.isPureTemporalFollowUp(cleanedTitle)) {
+            val cleanedTitle = temporalResolver.stripTemporalAndFillerTokens(
+                PersianTextNormalizer.normalizeForParsing(rawMessage)
+            ).ifBlank { rawMessage.trim() }
+            if (cleanedTitle.length >= 2 && !temporalResolver.isPureTemporalFollowUp(rawMessage)) {
                 val mergedCall = AiToolCall(
                     toolName = "create_reminder",
                     title = cleanedTitle.take(48),
@@ -451,7 +453,7 @@ class AgentCoordinator(
         val isPreviousTaskRef = listOf("همون کار قبلی", "کار قبلی", "همون کار", "برای همون")
             .any { it in norm }
         val isTimeFollowUp = (temporal.hour24 != null || temporal.dayOffset != null || temporal.isRelativeDelta) &&
-            stripped.length <= 12
+            stripped.length <= 6
 
         if (isPreviousTaskRef && temporal.hour24 == null) {
             val prevTask = memory.lastCreatedTaskIds.lastOrNull()?.let { repo.getTaskById(it) }

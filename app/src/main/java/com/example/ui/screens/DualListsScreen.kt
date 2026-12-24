@@ -85,7 +85,8 @@ fun DualListsScreen(
     onToggleReminderActive: (ReminderEntity) -> Unit,
     onSnoozeReminder: (ReminderEntity) -> Unit,
     onDeleteReminder: (Long) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onActiveTabChanged: ((Boolean) -> Unit)? = null
 ) {
     val prefs = uiState.prefs
     val displayLists = remember(uiState.customLists, prefs.listOneTitle, prefs.listTwoTitle) {
@@ -132,6 +133,9 @@ fun DualListsScreen(
     var filterMode by rememberSaveable { mutableStateOf("ACTIVE") } // ACTIVE, URGENT, DONE
 
     val isRemindersTab = selectedListKey == "__REMINDERS__"
+    LaunchedEffect(isRemindersTab) {
+        onActiveTabChanged?.invoke(isRemindersTab)
+    }
     val activeList = remember(displayLists, selectedListKey) {
         displayLists.firstOrNull { it.listKey == selectedListKey } ?: displayLists.first()
     }
@@ -147,13 +151,14 @@ fun DualListsScreen(
         filterMode,
         prefs.prioritizeUrgentFirst
     ) {
+        val normQuery = com.example.core.ai.PersianTextNormalizer.normalizeForSearch(searchQuery)
         val base = uiState.tasks.filter { t ->
             val matchesList = t.listType == activeList.listKey
             val matchesCat = selectedCategory == "ALL" || t.category == selectedCategory
-            val matchesQuery = searchQuery.isBlank() ||
-                t.title.contains(searchQuery, ignoreCase = true) ||
-                t.category.contains(searchQuery, ignoreCase = true) ||
-                t.description.contains(searchQuery, ignoreCase = true)
+            val matchesQuery = normQuery.isBlank() ||
+                com.example.core.ai.PersianTextNormalizer.normalizeForSearch(t.title).contains(normQuery) ||
+                com.example.core.ai.PersianTextNormalizer.normalizeForSearch(t.category).contains(normQuery) ||
+                com.example.core.ai.PersianTextNormalizer.normalizeForSearch(t.description).contains(normQuery)
             val matchesFilter = when (filterMode) {
                 "URGENT" -> t.status != TaskStatus.DONE.name &&
                     (t.priority == TaskPriority.URGENT.name || t.priority == TaskPriority.HIGH.name)

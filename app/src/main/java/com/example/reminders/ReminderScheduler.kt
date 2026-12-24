@@ -50,6 +50,7 @@ object ReminderConstants {
     const val EXTRA_OPEN_REMINDER_ID = "extra_open_reminder_id"
     const val EXTRA_RESCHEDULE_MODE = "extra_reschedule_mode"
     const val EXTRA_ALLOW_FSI_FOR_TEST = "extra_allow_fsi_for_test"
+    const val EXTRA_OWNER_ID = "extra_owner_id"
 
     const val WORK_PERIODIC_RECONCILE = "zehnyar_periodic_reminder_reconcile"
     const val WORK_IMMEDIATE_RECONCILE = "zehnyar_immediate_reminder_reconcile"
@@ -517,7 +518,8 @@ class ReminderScheduler(private val context: Context) {
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         val triggerPendingIntent = buildTriggerPendingIntent(
             reminderId = reminder.id,
-            allowFsiForTest = reminder.isTestReminder
+            allowFsiForTest = reminder.isTestReminder,
+            ownerId = reminder.ownerId
         )
         val triggerAt = reminder.triggerAtUtc.coerceAtLeast(now + 2_000L)
 
@@ -538,6 +540,7 @@ class ReminderScheduler(private val context: Context) {
                             Intent.FLAG_ACTIVITY_CLEAR_TOP or
                             Intent.FLAG_ACTIVITY_SINGLE_TOP
                         putExtra(ReminderConstants.EXTRA_REMINDER_ID, reminder.id)
+                        putExtra(ReminderConstants.EXTRA_OWNER_ID, reminder.ownerId)
                     },
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
                 )
@@ -619,9 +622,9 @@ class ReminderScheduler(private val context: Context) {
         }
     }
 
-    fun cancelReminder(reminderId: Long) {
+    fun cancelReminder(reminderId: Long, ownerId: String = "") {
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-        alarmManager.cancel(buildTriggerPendingIntent(reminderId))
+        alarmManager.cancel(buildTriggerPendingIntent(reminderId, ownerId = ownerId))
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
         nm?.cancel(reminderId.toInt())
         ReminderAlarmBus.emitDismissed(reminderId)
@@ -629,12 +632,14 @@ class ReminderScheduler(private val context: Context) {
 
     private fun buildTriggerPendingIntent(
         reminderId: Long,
-        allowFsiForTest: Boolean = false
+        allowFsiForTest: Boolean = false,
+        ownerId: String = ""
     ): PendingIntent {
         val intent = Intent(context, ReminderReceiver::class.java).apply {
             action = ReminderConstants.ACTION_TRIGGER
             putExtra(ReminderConstants.EXTRA_REMINDER_ID, reminderId)
             putExtra(ReminderConstants.EXTRA_ALLOW_FSI_FOR_TEST, allowFsiForTest)
+            if (ownerId.isNotBlank()) putExtra(ReminderConstants.EXTRA_OWNER_ID, ownerId)
         }
         return PendingIntent.getBroadcast(
             context,

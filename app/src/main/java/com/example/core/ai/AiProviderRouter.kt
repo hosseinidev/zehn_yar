@@ -338,7 +338,9 @@ class AiProviderRouter(
                         )
                     )
                     failedMessages.add("${providerId.displayNameFa}: ${outcome.message}")
-                    if (!AiErrorClassifier.isRetryableCategory(outcome.errorCategory)) {
+                    if (!AiErrorClassifier.isRetryableCategory(outcome.errorCategory) &&
+                        !AiErrorClassifier.isModelFailoverEligibleCategory(outcome.errorCategory)
+                    ) {
                         lastNonRetryableFailure = outcome
                         break
                     }

@@ -214,6 +214,9 @@ interface TaskDao {
 
     @Query("DELETE FROM sub_steps WHERE id = :id")
     suspend fun deleteSubStepById(id: Long)
+
+    @Query("DELETE FROM sub_steps WHERE taskId = :taskId AND ownerId = :ownerId")
+    suspend fun deleteSubStepsForTaskForOwner(taskId: Long, ownerId: String)
 }
 
 @Dao
@@ -306,6 +309,9 @@ interface NoteDao {
 
     @Query("DELETE FROM notes WHERE id = :id")
     suspend fun deleteNoteById(id: Long)
+
+    @Query("UPDATE notes SET linkedTaskId = NULL WHERE linkedTaskId = :taskId AND ownerId = :ownerId")
+    suspend fun clearLinkedTaskIdForOwner(taskId: Long, ownerId: String)
 }
 
 @Dao
@@ -339,7 +345,7 @@ interface ReminderDao {
     @Query("SELECT * FROM reminders WHERE id = :id AND ownerId = :ownerId LIMIT 1")
     suspend fun getReminderByIdForOwner(id: Long, ownerId: String): ReminderEntity?
 
-    @Query("SELECT COUNT(*) FROM reminders WHERE ownerId = '' AND taskId IS NULL")
+    @Query("SELECT COUNT(*) FROM reminders WHERE ownerId = '' AND isTestReminder = 0")
     suspend fun countGuestStandaloneReminders(): Int
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)

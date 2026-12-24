@@ -2,6 +2,8 @@ package com.example.ui
 
 import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -213,6 +215,7 @@ class MainViewModel(
     private var lastSyncedZoneId: String? = null
     private var activeAiJob: Job? = null
     private val aiTurnEpoch = AtomicLong(0L)
+    private val sessionClosed = java.util.concurrent.atomic.AtomicBoolean(false)
 
     private sealed interface PendingSaveOperation {
         data class SaveTaskOp(
@@ -714,6 +717,11 @@ class MainViewModel(
         voiceManager.dismissTtsError()
     }
 
+    fun clearAiError() {
+        aiError.value = null
+        voiceManager.dismissTtsError()
+    }
+
     internal fun cancelActiveAiAndVoice(clearPendingVoice: Boolean = true): Job? {
         aiTurnEpoch.incrementAndGet()
         val prev = activeAiJob
@@ -1005,8 +1013,12 @@ class MainViewModel(
     fun confirmPendingAction() {
         val pending = pendingConfirm.value ?: return
         pendingConfirm.value = null
+        val capturedEpoch = aiTurnEpoch.get()
         viewModelScope.launch {
+            if (sessionClosed.get() || capturedEpoch != aiTurnEpoch.get()) return@launch
             val resultMsg = toolExecutor.confirmAndExecuteDeletion(pending)
+            if (sessionClosed.get()) return@launch
+            recalculateTodayPlanQuietly(prefsRepo.getSnapshot())
             repo.addChatMessage(
                 ChatMessageEntity(
                     role = "ASSISTANT",
@@ -1014,6 +1026,7 @@ class MainViewModel(
                     actionSummary = "تأیید کاربر اعمال شد"
                 )
             )
+            refreshReminderHealthReport()
         }
     }
 
@@ -1236,8 +1249,8 @@ class MainViewModel(
         )
     }
 
-    fun requestSaveReminder(existing: ReminderEntity? = null, draft: ReminderDraft, linkedTaskId: Long?) {
-        if (draft.title.isBlank()) return
+    fun requestSaveReminder(existing: ReminderEntity? = null, draft: ReminderDraft, linkedTaskId: Long?): Boolean {
+        if (draft.title.isBlank()) return false
         if (draft.isActive) {
             val prompt = buildMissingPermissionPromptIfNeeded()
             if (prompt != null) {
@@ -1247,10 +1260,11 @@ class MainViewModel(
                     linkedTaskId = linkedTaskId
                 )
                 pendingPermissionPromptFlow.value = prompt
-                return
+                return false
             }
         }
         saveReminder(existing, draft, linkedTaskId)
+        return true
     }
 
     fun onOpenSettingsFromPermissionPrompt() {
@@ -1821,6 +1835,7 @@ class MainViewModel(
                     Intent(context, ReminderReceiver::class.java).apply {
                         action = ReminderConstants.ACTION_DISMISS
                         putExtra(ReminderConstants.EXTRA_REMINDER_ID, reminderId)
+                        if (userId.isNotBlank()) putExtra(ReminderConstants.EXTRA_OWNER_ID, userId)
                     }
                 )
                 ReminderAlarmBus.emitDismissed(reminderId)
@@ -2007,6 +2022,14 @@ class MainViewModel(
         }
     }
 
+    fun setAutoFailoverEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            withContext(NonCancellable) {
+                prefsRepo.updateAutoFailoverEnabled(enabled)
+            }
+        }
+    }
+
     suspend fun selectActiveProviderChecked(providerId: AiProviderId): Result<Unit> {
         val res = prefsRepo.updateActiveProviderIfReady(providerId)
         if (res.isSuccess) {
@@ -2035,6 +2058,23 @@ class MainViewModel(
         apiKey: String
     ): Result<List<String>> = AiModelFetcher.fetchModels(providerId, baseUrl, apiKey)
 
+    private fun isDeviceNetworkOnline(providerId: AiProviderId, prefs: UserPreferences): Boolean {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            ?: return false
+        val network = cm.activeNetwork
+        val caps = network?.let { cm.getNetworkCapabilities(it) }
+        val hasInternet = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+        if (hasInternet) return true
+        if (providerId == AiProviderId.LOCAL_OLLAMA) {
+            val url = prefs.localOllamaUrl.lowercase()
+            val isLoopback = url.contains("127.0.0.1") || url.contains("localhost") || url.contains("10.0.2.2")
+            val hasLocalTransport = caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true ||
+                caps?.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) == true
+            return isLoopback || hasLocalTransport
+        }
+        return false
+    }
+
     suspend fun testAiProviderConnection(
         providerId: AiProviderId,
         candidatePrefs: UserPreferences? = null
@@ -2042,10 +2082,12 @@ class MainViewModel(
         isTestingAiConnectionFlow.value = true
         return try {
             val basePrefs = candidatePrefs ?: prefsRepo.getSnapshot()
+            val online = isDeviceNetworkOnline(providerId, basePrefs)
             val report = AiProviderConnectionTester.runDiagnosticTest(
                 providerId = providerId,
                 prefs = basePrefs,
-                isNetworkOnline = true,
+                isNetworkOnline = online,
+                ignoreDisabledToggle = true,
                 customProviderInvoker = { req ->
                     aiRouter.invokeSingleProviderForDiagnostics(providerId, req, basePrefs)
                 }
@@ -2241,20 +2283,23 @@ class MainViewModel(
     }
 
     suspend fun teardownSessionForSignOut() {
+        sessionClosed.set(true)
+        pendingConfirm.value = null
         val prevJob = cancelActiveAiAndVoice(clearPendingVoice = true)
         prevJob?.cancelAndJoin()
         voiceManager.clearPendingVoiceSession()
         CloudSyncWorker.cancelForOwner(context, userId)
-        repo.close()
-        prefsRepo.clearInMemorySecrets()
         runCatching {
             repo.getAllRemindersOnce().forEach { rem ->
-                reminderScheduler.cancelReminder(rem.id)
+                reminderScheduler.cancelReminder(rem.id, userId)
             }
         }
+        repo.close()
+        prefsRepo.clearInMemorySecrets()
     }
 
     override fun onCleared() {
+        sessionClosed.set(true)
         super.onCleared()
         cancelActiveAiAndVoice(clearPendingVoice = false)
         CloudSyncWorker.cancelForOwner(context, userId)

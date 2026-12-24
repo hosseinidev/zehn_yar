@@ -205,25 +205,55 @@ class OfflinePersianVoiceModelManager(context: Context) {
 
     private fun extractZipFlatteningRoot(zipFile: File, destDir: File) {
         val canonicalDest = destDir.canonicalPath + File.separator
+
+        // First pass: detect whether valid entries share a single top-level wrapper directory
+        val topLevelPrefixes = mutableSetOf<String>()
+        var hasRootLevelFile = false
         ZipInputStream(BufferedInputStream(FileInputStream(zipFile))).use { zis ->
             var entry = zis.nextEntry
             while (entry != null) {
-                val rawName = entry.name.replace('\\', '/')
-                // Strip the single top-level directory (e.g. "vosk-model-small-fa-0.5/")
-                val slashIdx = rawName.indexOf('/')
-                val relativePath = if (slashIdx >= 0) rawName.substring(slashIdx + 1) else rawName
-
-                if (relativePath.isNotBlank()) {
-                    val outFile = File(destDir, relativePath)
-                    if (!outFile.canonicalPath.startsWith(canonicalDest)) {
-                        throw SecurityException("مسیر فایل ZIP نامعتبر است: $rawName")
+                val rawName = entry.name.replace('\\', '/').trimStart('/')
+                if (!shouldSkipZipEntry(rawName)) {
+                    val slashIdx = rawName.indexOf('/')
+                    if (slashIdx > 0) {
+                        topLevelPrefixes.add(rawName.substring(0, slashIdx))
+                    } else if (!entry.isDirectory && rawName.isNotBlank()) {
+                        hasRootLevelFile = true
                     }
-                    if (entry.isDirectory) {
-                        outFile.mkdirs()
+                }
+                zis.closeEntry()
+                entry = zis.nextEntry
+            }
+        }
+        val commonRootPrefix = if (!hasRootLevelFile && topLevelPrefixes.size == 1) {
+            topLevelPrefixes.first() + "/"
+        } else {
+            ""
+        }
+
+        ZipInputStream(BufferedInputStream(FileInputStream(zipFile))).use { zis ->
+            var entry = zis.nextEntry
+            while (entry != null) {
+                val rawName = entry.name.replace('\\', '/').trimStart('/')
+                if (!shouldSkipZipEntry(rawName)) {
+                    val relativePath = if (commonRootPrefix.isNotEmpty() && rawName.startsWith(commonRootPrefix)) {
+                        rawName.removePrefix(commonRootPrefix)
                     } else {
-                        outFile.parentFile?.mkdirs()
-                        FileOutputStream(outFile).use { fos ->
-                            zis.copyTo(fos)
+                        rawName
+                    }
+
+                    if (relativePath.isNotBlank()) {
+                        val outFile = File(destDir, relativePath)
+                        if (!outFile.canonicalPath.startsWith(canonicalDest)) {
+                            throw SecurityException("مسیر فایل ZIP نامعتبر است: $rawName")
+                        }
+                        if (entry.isDirectory) {
+                            outFile.mkdirs()
+                        } else {
+                            outFile.parentFile?.mkdirs()
+                            FileOutputStream(outFile).use { fos ->
+                                zis.copyTo(fos)
+                            }
                         }
                     }
                 }
@@ -231,6 +261,15 @@ class OfflinePersianVoiceModelManager(context: Context) {
                 entry = zis.nextEntry
             }
         }
+    }
+
+    private fun shouldSkipZipEntry(rawName: String): Boolean {
+        if (rawName.isBlank()) return true
+        val segments = rawName.split('/').filter { it.isNotEmpty() }
+        if (segments.isEmpty()) return true
+        if (segments.any { it == "__MACOSX" }) return true
+        val leaf = segments.last()
+        return leaf.startsWith("._") || leaf == ".DS_Store" || leaf == ".localized"
     }
 
     private fun isModelReady(dir: File): Boolean {

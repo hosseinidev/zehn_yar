@@ -151,7 +151,11 @@ class OpenAiCompatibleProvider(
             )
         }
 
-        val endpoint = "$rawBase/v1/chat/completions"
+        val endpoint = if (rawBase.endsWith("/v1")) {
+            "$rawBase/chat/completions"
+        } else {
+            "$rawBase/v1/chat/completions"
+        }
 
         return try {
             withTimeout(28_000L) {

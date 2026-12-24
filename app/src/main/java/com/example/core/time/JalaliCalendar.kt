@@ -421,9 +421,8 @@ object JalaliCalendar {
         timeZoneId: String = deviceZoneId(),
         usePersianDigits: Boolean = true
     ): String {
-        val targetStart = startOfDayUtcMillis(utcMillis, timeZoneId)
-        val todayStart = startOfDayUtcMillis(nowUtcMillis, timeZoneId)
-        val diffDays = ((targetStart - todayStart) / 86_400_000L).toInt()
+        val diffDays = (fromUtcMillis(utcMillis, timeZoneId).toEpochDay() -
+            fromUtcMillis(nowUtcMillis, timeZoneId).toEpochDay()).toInt()
         val timeStr = formatTime24h(utcMillis, timeZoneId, usePersianDigits)
         val dateLabel = when (diffDays) {
             0 -> "امروز"
@@ -540,12 +539,16 @@ object JalaliCalendar {
         targetCalendarDow: Int,
         nowUtcMillis: Long,
         timeZoneId: String = deviceZoneId(),
-        forceNextWeek: Boolean
+        forceNextWeek: Boolean,
+        allowToday: Boolean = false
     ): Int {
         val tz = resolveTimeZone(timeZoneId)
         val cal = Calendar.getInstance(tz).apply { timeInMillis = nowUtcMillis }
         val currentDow = cal.get(Calendar.DAY_OF_WEEK)
         var diff = targetCalendarDow - currentDow
+        if (diff == 0 && allowToday && !forceNextWeek) {
+            return 0
+        }
         if (diff <= 0) diff += 7
         if (forceNextWeek && jalaliDayOfWeekIndex(targetCalendarDow) > jalaliDayOfWeekIndex(currentDow)) {
             diff += 7

@@ -260,6 +260,7 @@ fun ZehnYarAppShell(
     var currentTab by remember { mutableStateOf(AppTab.TODAY) }
     var activeSubScreen by remember { mutableStateOf(SubScreen.NONE) }
     var openListsRemindersTab by remember { mutableStateOf(false) }
+    var listsShowingReminders by remember { mutableStateOf(false) }
 
     var taskEditorListKey by remember { mutableStateOf<String?>(null) }
     var editingTask by remember { mutableStateOf<TaskEntity?>(null) }
@@ -442,7 +443,11 @@ fun ZehnYarAppShell(
             },
             dismissButton = {
                 OutlinedButton(
-                    onClick = { viewModel.onContinueWithPermissionWarning() },
+                    onClick = {
+                        viewModel.onContinueWithPermissionWarning()
+                        showReminderEditor = false
+                        editingReminder = null
+                    },
                     colors = ButtonDefaults.outlinedButtonColors(
                         contentColor = MaterialTheme.colorScheme.error
                     ),
@@ -523,7 +528,8 @@ fun ZehnYarAppShell(
                 onTriggerFullScreenTestAlarm = {
                     ensureNotificationPermissionIfNeeded()
                     viewModel.triggerFullScreenTestAlarm()
-                }
+                },
+                onSetAutoFailoverImmediate = { viewModel.setAutoFailoverEnabled(it) }
             )
             return
         }
@@ -638,13 +644,18 @@ fun ZehnYarAppShell(
             initialDraft = initialDraft,
             tasks = uiState.tasks,
             selectedTaskId = targetRem?.taskId,
+            autoDismissOnSave = false,
             onDismiss = {
                 showReminderEditor = false
                 editingReminder = null
             },
             onSave = { draft, linkedTaskId ->
                 ensureNotificationPermissionIfNeeded()
-                viewModel.requestSaveReminder(targetRem, draft, linkedTaskId)
+                val savedImmediately = viewModel.requestSaveReminder(targetRem, draft, linkedTaskId)
+                if (savedImmediately) {
+                    showReminderEditor = false
+                    editingReminder = null
+                }
             }
         )
     }
@@ -698,6 +709,7 @@ fun ZehnYarAppShell(
                                     selected = selected,
                                     onClick = {
                                         openListsRemindersTab = false
+                                        listsShowingReminders = false
                                         currentTab = tab
                                     },
                                     colors = NavigationBarItemDefaults.colors(
@@ -731,10 +743,10 @@ fun ZehnYarAppShell(
                     if (currentTab == AppTab.TODAY || currentTab == AppTab.LISTS || currentTab == AppTab.NOTES) {
                         FloatingActionButton(
                             onClick = {
-                                if (currentTab == AppTab.NOTES) {
-                                    showQuickAddNote = true
-                                } else {
-                                    taskEditorListKey = TaskListType.PRIMARY_FOCUS.name
+                                when {
+                                    currentTab == AppTab.NOTES -> showQuickAddNote = true
+                                    currentTab == AppTab.LISTS && listsShowingReminders -> showReminderEditor = true
+                                    else -> taskEditorListKey = TaskListType.PRIMARY_FOCUS.name
                                 }
                             },
                             shape = RoundedCornerShape(18.dp),
@@ -746,7 +758,11 @@ fun ZehnYarAppShell(
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Add,
-                                contentDescription = if (currentTab == AppTab.NOTES) "ثبت سریع یادداشت" else "ثبت سریع کار"
+                                contentDescription = when {
+                                    currentTab == AppTab.NOTES -> "ثبت سریع یادداشت"
+                                    currentTab == AppTab.LISTS && listsShowingReminders -> "ثبت سریع یادآور"
+                                    else -> "ثبت سریع کار"
+                                }
                             )
                         }
                     }
@@ -768,6 +784,7 @@ fun ZehnYarAppShell(
                                     selected = selected,
                                     onClick = {
                                         openListsRemindersTab = false
+                                        listsShowingReminders = false
                                         currentTab = tab
                                     },
                                     colors = androidx.compose.material3.NavigationRailItemDefaults.colors(
@@ -805,10 +822,12 @@ fun ZehnYarAppShell(
                             onOpenNotes = { currentTab = AppTab.NOTES },
                             onOpenLists = {
                                 openListsRemindersTab = false
+                                listsShowingReminders = false
                                 currentTab = AppTab.LISTS
                             },
                             onOpenReminders = {
                                 openListsRemindersTab = true
+                                listsShowingReminders = true
                                 currentTab = AppTab.LISTS
                             },
                             onOpenQuickAddNote = { showQuickAddNote = true },
@@ -850,6 +869,7 @@ fun ZehnYarAppShell(
                             onConsumeVoiceResult = { viewModel.voiceManager.consumeResult() },
                             onSpeakText = { text, msgId -> viewModel.voiceManager.speakPersian(text, msgId) },
                             onDismissTtsError = { viewModel.voiceManager.dismissTtsError() },
+                            onDismissAiError = { viewModel.clearAiError() },
                             onConfirmPending = { viewModel.confirmPendingAction() },
                             onCancelPending = { viewModel.cancelPendingAction() },
                             onConfirmProposedPlan = { viewModel.confirmProposedPlan() },
@@ -889,7 +909,8 @@ fun ZehnYarAppShell(
                             onEditReminder = { editingReminder = it },
                             onToggleReminderActive = { viewModel.toggleReminderActive(it) },
                             onSnoozeReminder = { viewModel.snoozeReminder15m(it) },
-                            onDeleteReminder = { viewModel.deleteReminder(it) }
+                            onDeleteReminder = { viewModel.deleteReminder(it) },
+                            onActiveTabChanged = { listsShowingReminders = it }
                         )
 
                         AppTab.NOTES -> NotesScreen(

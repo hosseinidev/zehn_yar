@@ -155,7 +155,7 @@ class OfflinePersianNlpEngine : AiProvider {
             }
 
             val isReminder = containsAny(clause, listOf("یادم بنداز", "یادآوری", "فراموش نکنم", "یادم نره"))
-            val isNote = containsAny(clause, listOf("یادداشت کن", "یادداشت", "ایده دارم", "ایده:", "بنویس"))
+            val isNote = !isReminder && containsAny(clause, listOf("یادداشت کن", "یادداشت جدید", "ایده دارم", "ایده:", "بنویس تو یادداشت"))
             val isComplete = containsAny(clause, completePhrases)
             val isDelete = containsAny(clause, deletePhrases)
             val isReschedule = !isReminder && !isNote && !isComplete && !isDelete &&
@@ -289,11 +289,15 @@ class OfflinePersianNlpEngine : AiProvider {
 
         val summary = if (calls.size == 1) {
             val item = calls.first()
-            val stepCount = item.subSteps.size
-            val suffix = if (stepCount > 0) {
-                " همراه با ${JalaliCalendar.toPersianDigits(stepCount.toString())} زیرمرحله عملیاتی"
-            } else ""
-            "ثبت شد! مورد «${item.title ?: "جدید"}» را$suffix در سیستمت قرار دادم."
+            if (item.toolName == "create_reminder" && item.hour24 == null) {
+                "برای یادآور «${item.title ?: "جدید"}» هنوز ساعت مشخص نشده است؛ پس از اعلام ساعت، آن را تنظیم می‌کنم."
+            } else {
+                val stepCount = item.subSteps.size
+                val suffix = if (stepCount > 0) {
+                    " همراه با ${JalaliCalendar.toPersianDigits(stepCount.toString())} زیرمرحله عملیاتی"
+                } else ""
+                "ثبت شد! مورد «${item.title ?: "جدید"}» را$suffix در سیستمت قرار دادم."
+            }
         } else {
             "عالیه! ${JalaliCalendar.toPersianDigits(calls.size.toString())} مورد را از صحبتت استخراج و مرتب ثبت کردم."
         }
