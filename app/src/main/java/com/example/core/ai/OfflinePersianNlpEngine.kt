@@ -155,7 +155,7 @@ class OfflinePersianNlpEngine : AiProvider {
             }
 
             val isReminder = containsAny(clause, listOf("یادم بنداز", "یادآوری", "فراموش نکنم", "یادم نره"))
-            val isNote = !isReminder && containsAny(clause, listOf("یادداشت کن", "یادداشت جدید", "ایده دارم", "ایده:", "بنویس تو یادداشت"))
+            val isNote = !isReminder && containsAny(clause, listOf("یادداشت کن", "یادداشت جدید", "یادداشت بنویس", "یادداشت:", "ایده دارم", "ایده:", "بنویس تو یادداشت"))
             val isComplete = containsAny(clause, completePhrases)
             val isDelete = containsAny(clause, deletePhrases)
             val isReschedule = !isReminder && !isNote && !isComplete && !isDelete &&

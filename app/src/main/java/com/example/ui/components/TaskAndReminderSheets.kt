@@ -677,24 +677,45 @@ fun TaskEditorSheet(
                 Button(
                     onClick = {
                         val scheduledUtc = computeScheduledUtc()
-                        val taskScheduleChanged = scheduledUtc != existingTask?.scheduledAtUtc
+                        val taskScheduleActuallyChanged = scheduledUtc != existingTask?.scheduledAtUtc
+                        val existingTriggerById = existingReminders.associate { it.id to it.triggerAtUtc }
                         val normalizedDrafts = reminderDrafts.map { d ->
-                            val isRelative = d.offsetMinutesBeforeTask != null && scheduledUtc != null
-                            val shouldRecomputeRelative = isRelative && (d.id <= 0L || taskScheduleChanged)
-                            val resolvedTrigger = if (shouldRecomputeRelative) {
-                                scheduledUtc!! - d.offsetMinutesBeforeTask!! * 60_000L
+                            val offsetMinutes = d.offsetMinutesBeforeTask
+                            val isRelative = offsetMinutes != null && scheduledUtc != null
+                            if (isRelative) {
+                                val shouldRecomputeRelative = d.id <= 0L || taskScheduleActuallyChanged
+                                if (shouldRecomputeRelative) {
+                                    val resolvedTrigger = scheduledUtc - offsetMinutes * 60_000L
+                                    d.copy(
+                                        title = d.title.ifBlank { title.trim() },
+                                        triggerAtUtc = resolvedTrigger,
+                                        baseTriggerAtUtc = resolvedTrigger,
+                                        isFired = false,
+                                        isSnoozed = false,
+                                        scheduleLinkType = ReminderLinkType.RELATIVE_TO_TASK.name
+                                    )
+                                } else {
+                                    d.copy(
+                                        title = d.title.ifBlank { title.trim() },
+                                        triggerAtUtc = d.triggerAtUtc,
+                                        baseTriggerAtUtc = if (d.baseTriggerAtUtc > 0L) d.baseTriggerAtUtc else d.triggerAtUtc,
+                                        isFired = d.isFired,
+                                        isSnoozed = d.isSnoozed,
+                                        scheduleLinkType = ReminderLinkType.RELATIVE_TO_TASK.name
+                                    )
+                                }
                             } else {
-                                d.triggerAtUtc
+                                val originalTrigger = if (d.id > 0L) existingTriggerById[d.id] else null
+                                val triggerChanged = d.id <= 0L || (originalTrigger != null && d.triggerAtUtc != originalTrigger)
+                                d.copy(
+                                    title = d.title.ifBlank { title.trim() },
+                                    triggerAtUtc = d.triggerAtUtc,
+                                    baseTriggerAtUtc = if (!triggerChanged && d.baseTriggerAtUtc > 0L) d.baseTriggerAtUtc else d.triggerAtUtc,
+                                    isFired = if (triggerChanged) false else d.isFired,
+                                    isSnoozed = if (triggerChanged) false else d.isSnoozed,
+                                    scheduleLinkType = ReminderLinkType.INDEPENDENT.name
+                                )
                             }
-                            val scheduleChanged = resolvedTrigger != d.triggerAtUtc
-                            d.copy(
-                                title = d.title.ifBlank { title.trim() },
-                                triggerAtUtc = resolvedTrigger,
-                                baseTriggerAtUtc = if (!scheduleChanged && d.baseTriggerAtUtc > 0L) d.baseTriggerAtUtc else resolvedTrigger,
-                                isFired = if (scheduleChanged) false else d.isFired,
-                                isSnoozed = if (scheduleChanged) false else d.isSnoozed,
-                                scheduleLinkType = if (isRelative) ReminderLinkType.RELATIVE_TO_TASK.name else ReminderLinkType.INDEPENDENT.name
-                            )
                         }
                         onExplicitlyRemovedRemindersChange(
                             reminderDrafts.isEmpty() && userExplicitlyRemovedAllReminders

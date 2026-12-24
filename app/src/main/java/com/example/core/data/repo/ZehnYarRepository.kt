@@ -1725,12 +1725,20 @@ class ZehnYarRepository(
                     (existing.syncState == SyncState.SYNCED.name && (!existing.hasSyncedRemotely || existing.syncId != record.id || remoteUpdated >= existing.updatedAtUtc)) ||
                     (!isFromCache && !hasPendingWrites && existing.syncState == SyncState.PENDING_UPSERT.name && remoteUpdated > existing.updatedAtUtc + 5_000L && record.syncRevision > existing.syncRevision)
                 ) {
-                    val preservedDescription = if (existing.description.length > 2000 && record.description.length == 2000 && existing.description.startsWith(record.description)) {
+                    val preservedDescription = if (
+                        ((existing.description.length > 2000 && record.description.length == 2000) ||
+                            (existing.description.length > 100_000 && record.description.length == 100_000)) &&
+                            existing.description.startsWith(record.description)
+                    ) {
                         existing.description
                     } else {
                         record.description
                     }
-                    val preservedNextStep = if (existing.nextStepHint.length > 500 && record.nextStepHint.length == 500 && existing.nextStepHint.startsWith(record.nextStepHint)) {
+                    val preservedNextStep = if (
+                        ((existing.nextStepHint.length > 500 && record.nextStepHint.length == 500) ||
+                            (existing.nextStepHint.length > 100_000 && record.nextStepHint.length == 100_000)) &&
+                            existing.nextStepHint.startsWith(record.nextStepHint)
+                    ) {
                         existing.nextStepHint
                     } else {
                         record.nextStepHint
@@ -1862,12 +1870,20 @@ class ZehnYarRepository(
                     (existing.syncState == SyncState.SYNCED.name && (!existing.hasSyncedRemotely || existing.syncId != record.id || remoteUpdated >= existing.updatedAtUtc)) ||
                     (!isFromCache && !hasPendingWrites && existing.syncState == SyncState.PENDING_UPSERT.name && remoteUpdated > existing.updatedAtUtc + 5_000L && record.syncRevision > existing.syncRevision)
                 ) {
-                    val preservedContent = if (existing.content.length > 5000 && record.content.length == 5000 && existing.content.startsWith(record.content)) {
+                    val preservedContent = if (
+                        ((existing.content.length > 5000 && record.content.length == 5000) ||
+                            (existing.content.length > 100_000 && record.content.length == 100_000)) &&
+                            existing.content.startsWith(record.content)
+                    ) {
                         existing.content
                     } else {
                         record.content
                     }
-                    val preservedSummary = if (existing.summary.length > 1000 && record.summary.length == 1000 && existing.summary.startsWith(record.summary)) {
+                    val preservedSummary = if (
+                        ((existing.summary.length > 1000 && record.summary.length == 1000) ||
+                            (existing.summary.length > 100_000 && record.summary.length == 100_000)) &&
+                            existing.summary.startsWith(record.summary)
+                    ) {
                         existing.summary
                     } else {
                         record.summary

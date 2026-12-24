@@ -34,11 +34,11 @@ service cloud.firestore {
     function isValidTask(data, userId) {
       return data.userId is string &&
              data.userId == userId &&
-             data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 500 &&
              data.listType is string && data.listType.size() >= 1 && data.listType.size() <= 64 &&
              data.priority in ['URGENT', 'HIGH', 'MEDIUM', 'LOW'] &&
              data.status in ['TODO', 'IN_PROGRESS', 'DONE', 'POSTPONED'] &&
-             (!('description' in data) || (data.description is string && data.description.size() <= 2000)) &&
+             (!('description' in data) || (data.description is string && data.description.size() <= 100000)) &&
              (!('category' in data) || (data.category is string && data.category.size() <= 60)) &&
              (!('fixedEvent' in data) || data.fixedEvent is bool) &&
              (!('estimatedMinutes' in data) || (data.estimatedMinutes is int && data.estimatedMinutes >= 1 && data.estimatedMinutes <= 600)) &&
@@ -47,7 +47,7 @@ service cloud.firestore {
              (!('recurrenceRule' in data) || data.recurrenceRule in ['NONE', 'DAILY', 'WEEKLY', 'MONTHLY', 'CUSTOM_HOURS', 'CUSTOM_DAYS', 'CUSTOM_WEEKS']) &&
              (!('recurrenceInterval' in data) || (data.recurrenceInterval is int && data.recurrenceInterval >= 1 && data.recurrenceInterval <= 365)) &&
              (!('scheduledTimeZoneId' in data) || (data.scheduledTimeZoneId is string && data.scheduledTimeZoneId.size() <= 64)) &&
-             (!('nextStepHint' in data) || (data.nextStepHint is string && data.nextStepHint.size() <= 500)) &&
+             (!('nextStepHint' in data) || (data.nextStepHint is string && data.nextStepHint.size() <= 100000)) &&
              (!('syncRevision' in data) || (data.syncRevision is int && data.syncRevision >= 1)) &&
              (!('isDeleted' in data) || data.isDeleted is bool) &&
              (!('deletedAtUtc' in data) || data.deletedAtUtc is int) &&
@@ -58,10 +58,10 @@ service cloud.firestore {
     function isValidNote(data, userId) {
       return data.userId is string &&
              data.userId == userId &&
-             data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
-             data.content is string && data.content.size() >= 1 && data.content.size() <= 5000 &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 500 &&
+             data.content is string && data.content.size() >= 1 && data.content.size() <= 100000 &&
              data.category is string && data.category.size() >= 1 && data.category.size() <= 60 &&
-             (!('summary' in data) || (data.summary is string && data.summary.size() <= 1000)) &&
+             (!('summary' in data) || (data.summary is string && data.summary.size() <= 100000)) &&
              (!('syncRevision' in data) || (data.syncRevision is int && data.syncRevision >= 1)) &&
              (!('isDeleted' in data) || data.isDeleted is bool) &&
              (!('deletedAtUtc' in data) || data.deletedAtUtc is int) &&

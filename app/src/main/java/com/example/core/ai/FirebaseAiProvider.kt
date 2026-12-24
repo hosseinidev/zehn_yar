@@ -119,7 +119,9 @@ class FirebaseAiProvider(
                 responseSchema = schema
             }
             maxOutputTokens = params.maxOutputTokens
-            params.temperature?.let { temperature = it.toFloat() }
+            if (params.thinkingLevel == null) {
+                params.temperature?.let { temperature = it.toFloat() }
+            }
             params.thinkingLevel?.let { lvl ->
                 thinkingConfig = thinkingConfig {
                     thinkingLevel = lvl

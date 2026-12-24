@@ -292,8 +292,8 @@ class FirestoreSyncRepository(context: Context) : RemoteSyncClient {
 
     private fun buildTaskCreateMap(uid: String, task: TaskEntity): Map<String, Any> = buildMap<String, Any?> {
         put("userId", uid)
-        put("title", task.title.trim().take(200).ifBlank { "کار جدید" })
-        put("description", task.description.take(2000))
+        put("title", task.title.trim().take(MAX_TITLE_LENGTH).ifBlank { "کار جدید" })
+        put("description", task.description.take(MAX_LONG_TEXT_LENGTH))
         put("listType", sanitizeListType(task.listType))
         put("priority", sanitizePriority(task.priority))
         put("status", sanitizeStatus(task.status))
@@ -305,7 +305,7 @@ class FirestoreSyncRepository(context: Context) : RemoteSyncClient {
         put("recurrenceRule", sanitizeRecurrenceRule(task.recurrenceRule))
         put("recurrenceInterval", task.recurrenceInterval.coerceIn(1, 365))
         put("scheduledTimeZoneId", task.scheduledTimeZoneId.take(64))
-        put("nextStepHint", task.nextStepHint.take(500))
+        put("nextStepHint", task.nextStepHint.take(MAX_LONG_TEXT_LENGTH))
         put("syncRevision", task.syncRevision.coerceAtLeast(1L))
         put("isDeleted", task.isDeleted)
         put("deletedAtUtc", task.deletedAtUtc)
@@ -314,8 +314,8 @@ class FirestoreSyncRepository(context: Context) : RemoteSyncClient {
     }.filterValues { it != null }.mapValues { it.value!! }
 
     private fun buildTaskUpdateMap(task: TaskEntity): Map<String, Any> = buildMap<String, Any?> {
-        put("title", task.title.trim().take(200).ifBlank { "کار جدید" })
-        put("description", task.description.take(2000))
+        put("title", task.title.trim().take(MAX_TITLE_LENGTH).ifBlank { "کار جدید" })
+        put("description", task.description.take(MAX_LONG_TEXT_LENGTH))
         put("listType", sanitizeListType(task.listType))
         put("priority", sanitizePriority(task.priority))
         put("status", sanitizeStatus(task.status))
@@ -327,7 +327,7 @@ class FirestoreSyncRepository(context: Context) : RemoteSyncClient {
         put("recurrenceRule", sanitizeRecurrenceRule(task.recurrenceRule))
         put("recurrenceInterval", task.recurrenceInterval.coerceIn(1, 365))
         put("scheduledTimeZoneId", task.scheduledTimeZoneId.take(64))
-        put("nextStepHint", task.nextStepHint.take(500))
+        put("nextStepHint", task.nextStepHint.take(MAX_LONG_TEXT_LENGTH))
         put("syncRevision", task.syncRevision.coerceAtLeast(1L))
         put("isDeleted", task.isDeleted)
         put("deletedAtUtc", task.deletedAtUtc ?: FieldValue.delete())
@@ -335,13 +335,13 @@ class FirestoreSyncRepository(context: Context) : RemoteSyncClient {
     }.filterValues { it != null }.mapValues { it.value!! }
 
     private fun buildNoteCreateMap(uid: String, note: NoteEntity): Map<String, Any> = buildMap<String, Any?> {
-        val safeTitle = note.title.trim().take(200).ifBlank { "یادداشت" }
-        val safeContent = note.content.trim().take(5000).ifBlank { safeTitle }
+        val safeTitle = note.title.trim().take(MAX_TITLE_LENGTH).ifBlank { "یادداشت" }
+        val safeContent = note.content.trim().take(MAX_LONG_TEXT_LENGTH).ifBlank { safeTitle }
         put("userId", uid)
         put("title", safeTitle)
         put("content", safeContent)
         put("category", note.category.trim().take(60).ifBlank { "ایده" })
-        put("summary", note.summary.take(1000))
+        put("summary", note.summary.take(MAX_LONG_TEXT_LENGTH))
         put("syncRevision", note.syncRevision.coerceAtLeast(1L))
         put("isDeleted", note.isDeleted)
         put("deletedAtUtc", note.deletedAtUtc)
@@ -350,12 +350,12 @@ class FirestoreSyncRepository(context: Context) : RemoteSyncClient {
     }.filterValues { it != null }.mapValues { it.value!! }
 
     private fun buildNoteUpdateMap(note: NoteEntity): Map<String, Any> = buildMap<String, Any?> {
-        val safeTitle = note.title.trim().take(200).ifBlank { "یادداشت" }
-        val safeContent = note.content.trim().take(5000).ifBlank { safeTitle }
+        val safeTitle = note.title.trim().take(MAX_TITLE_LENGTH).ifBlank { "یادداشت" }
+        val safeContent = note.content.trim().take(MAX_LONG_TEXT_LENGTH).ifBlank { safeTitle }
         put("title", safeTitle)
         put("content", safeContent)
         put("category", note.category.trim().take(60).ifBlank { "ایده" })
-        put("summary", note.summary.take(1000))
+        put("summary", note.summary.take(MAX_LONG_TEXT_LENGTH))
         put("syncRevision", note.syncRevision.coerceAtLeast(1L))
         put("isDeleted", note.isDeleted)
         put("deletedAtUtc", note.deletedAtUtc ?: FieldValue.delete())
@@ -379,6 +379,9 @@ class FirestoreSyncRepository(context: Context) : RemoteSyncClient {
         }
 
     companion object {
+        private const val MAX_TITLE_LENGTH = 500
+        private const val MAX_LONG_TEXT_LENGTH = 100_000
+
         fun createIfAvailable(context: Context): FirestoreSyncRepository? {
             val appCtx = context.applicationContext
             val initialized = runCatching { FirebaseApp.getApps(appCtx).isNotEmpty() }.getOrDefault(false)

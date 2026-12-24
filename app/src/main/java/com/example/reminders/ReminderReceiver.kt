@@ -272,7 +272,7 @@ class ReminderReceiver : BroadcastReceiver() {
                                     val deferred = reminder.copy(
                                         triggerAtUtc = deferredUtc,
                                         baseTriggerAtUtc = reminder.effectiveBaseTriggerAtUtc(),
-                                        isSnoozed = true,
+                                        isSnoozed = false,
                                         isFired = false
                                     )
                                     val mode = runCatching { ReminderAlertMode.valueOf(deferred.alertMode) }

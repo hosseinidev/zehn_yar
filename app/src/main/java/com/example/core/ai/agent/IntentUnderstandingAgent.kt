@@ -157,6 +157,7 @@ class IntentUnderstandingAgent {
         containsAny(lower, listOf("تغییر بده", "عوض کن", "اصلاح کن", "ویرایش کن", "بشه ", "بکن ", "جاش "))
 
     fun detectReferencedStepIndex(lower: String): Int? {
+        val normalized = PersianTextNormalizer.toAsciiDigits(lower)
         val ordinalMap = listOf(
             listOf("مرحله 1", "مرحله اول", "قدم اول", "گام اول", "بخش اول") to 1,
             listOf("مرحله 2", "مرحله دوم", "قدم دوم", "گام دوم", "بخش دوم") to 2,
@@ -165,10 +166,10 @@ class IntentUnderstandingAgent {
             listOf("مرحله 5", "مرحله پنجم", "قدم پنجم", "گام پنجم", "بخش پنجم") to 5
         )
         for ((patterns, idx) in ordinalMap) {
-            if (patterns.any { it in lower }) return idx
+            if (patterns.any { it in normalized }) return idx
         }
-        val numMatch = Regex("(?:مرحله|قدم|گام)\\s*(\\d)").find(lower)
-        return numMatch?.groupValues?.getOrNull(1)?.toIntOrNull()
+        val numMatch = Regex("(?:مرحله|قدم|گام|بخش)\\s*([1-5۱-۵])").find(normalized)
+        return numMatch?.groupValues?.getOrNull(1)?.let { PersianTextNormalizer.toAsciiDigits(it).toIntOrNull() }
     }
 
     private fun isPureGreetingOrSmallTalk(lower: String): Boolean {

@@ -1307,7 +1307,8 @@ class MainViewModel(
         val permissionsChanged =
             (!previousCaps.postNotificationsGranted && nowCaps.postNotificationsGranted) ||
                 (!previousCaps.exactAlarmsAllowed && nowCaps.exactAlarmsAllowed) ||
-                (!previousCaps.fullScreenIntentAllowed && nowCaps.fullScreenIntentAllowed)
+                (!previousCaps.fullScreenIntentAllowed && nowCaps.fullScreenIntentAllowed) ||
+                (!previousCaps.batteryOptimizationIgnored && nowCaps.batteryOptimizationIgnored)
         val hasInexactToUpgrade = nowCaps.exactAlarmsAllowed &&
             repo.getPendingReminders().any { it.isActive && !it.isTestReminder && it.schedulingState == "SCHEDULED_INEXACT" }
 
