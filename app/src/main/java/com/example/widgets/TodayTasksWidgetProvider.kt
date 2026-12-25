@@ -16,6 +16,8 @@ import com.example.core.data.db.TaskPriority
 import com.example.core.data.db.TaskStatus
 import com.example.core.data.prefs.ReminderAlertMode
 import com.example.core.data.prefs.UserPreferencesRepository
+import com.example.core.data.remote.CloudSyncWorker
+import com.example.core.data.repo.ActiveOwnerResolver
 import com.example.core.data.repo.ZehnYarRepository
 import com.example.core.time.JalaliCalendar
 import com.example.planner.AdaptivePlannerEngine
@@ -68,12 +70,13 @@ class TodayTasksWidgetProvider : AppWidgetProvider() {
             }
             ACTION_COMPLETE_TASK -> {
                 val taskId = intent.getLongExtra(EXTRA_TASK_ID, -1L)
-                val ownerId = intent.getStringExtra(EXTRA_OWNER_ID) ?: getActiveOwnerId(appContext)
-                if (taskId <= 0L) return
+                val activeOwnerId = getActiveOwnerId(appContext)
+                val intentOwnerId = intent.getStringExtra(EXTRA_OWNER_ID) ?: return
+                if (taskId <= 0L || intentOwnerId != activeOwnerId) return
                 val pendingResult = goAsync()
                 CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
                     try {
-                        completeTaskFromWidget(appContext, taskId, ownerId)
+                        completeTaskFromWidget(appContext, taskId, activeOwnerId)
                         val manager = AppWidgetManager.getInstance(appContext)
                         val ids = manager.getAppWidgetIds(ComponentName(appContext, TodayTasksWidgetProvider::class.java))
                         if (ids.isNotEmpty()) {
@@ -114,6 +117,10 @@ class TodayTasksWidgetProvider : AppWidgetProvider() {
                 scheduledAtUtc = schedOutcome.scheduledForUtc,
                 error = schedOutcome.errorMessageFa
             )
+        }
+        val activeCloudOwner = ActiveOwnerResolver.resolveActiveOwnerId(context)
+        if (CloudSyncWorker.shouldSyncForOwner(ownerId, activeCloudOwner)) {
+            CloudSyncWorker.enqueue(context, activeCloudOwner)
         }
     }
 

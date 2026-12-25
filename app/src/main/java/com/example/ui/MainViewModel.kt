@@ -323,7 +323,15 @@ class MainViewModel(
                     }
                 }.distinctUntilChanged(),
                 prefsRepo.preferencesFlow.map {
-                    listOf(it.currentEnergyLevel, it.workStartHour, it.workEndHour, it.maxDailyFocusMinutes, it.timeZoneId)
+                    listOf(
+                        it.currentEnergyLevel,
+                        it.workStartHour,
+                        it.workEndHour,
+                        it.maxDailyFocusMinutes,
+                        it.timeZoneId,
+                        it.usePersianDigits,
+                        it.prioritizeUrgentFirst
+                    )
                 }.distinctUntilChanged(),
                 todayKeyFlow
             ) { _, _, _ -> Unit }

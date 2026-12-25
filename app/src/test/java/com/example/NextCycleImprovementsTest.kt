@@ -224,4 +224,31 @@ class NextCycleImprovementsTest {
         assertNotNull(updated)
         assertEquals(TaskStatus.DONE.name, updated!!.status)
     }
+
+    @Test
+    fun `widget onReceive ignores completion broadcast when ownerId mismatches active owner`() = runTest {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val db = AppDatabase.getInstance(app)
+        TodayTasksWidgetProvider.setActiveOwnerId(app, "active-owner")
+        val insertedId = db.taskDao().insertTask(
+            TaskEntity(
+                ownerId = "other-owner",
+                syncId = "widget-sync-mismatch",
+                title = "کار حساب دیگر",
+                priority = TaskPriority.MEDIUM.name,
+                status = TaskStatus.TODO.name
+            )
+        )
+        val intent = android.content.Intent(app, TodayTasksWidgetProvider::class.java).apply {
+            action = TodayTasksWidgetProvider.ACTION_COMPLETE_TASK
+            putExtra(TodayTasksWidgetProvider.EXTRA_TASK_ID, insertedId)
+            putExtra(TodayTasksWidgetProvider.EXTRA_OWNER_ID, "other-owner")
+        }
+        TodayTasksWidgetProvider().onReceive(app, intent)
+
+        val stillTodo = db.taskDao().getTaskByIdForOwner(insertedId, "other-owner")
+        assertNotNull(stillTodo)
+        assertEquals(TaskStatus.TODO.name, stillTodo!!.status)
+        TodayTasksWidgetProvider.setActiveOwnerId(app, "")
+    }
 }
