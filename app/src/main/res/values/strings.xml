@@ -17,4 +17,9 @@
     <string name="action_mark_done">انجام شد</string>
     <string name="action_dismiss">بستن زنگ</string>
     <string name="action_allow_fullscreen_intent">اجازه نمایش تمام‌صفحه</string>
+    <string name="widget_today_label">کارهای امروز ذهن‌یار</string>
+    <string name="widget_today_description">نمایش سریع کارهای امروز، تیک زدن، افزودن سریع و ضبط صوتی</string>
+    <string name="widget_voice_cd">ثبت سریع صوتی</string>
+    <string name="widget_add_cd">ثبت سریع کار</string>
+    <string name="widget_complete_task_cd">انجام شد</string>
 </resources>

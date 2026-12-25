@@ -13,4 +13,8 @@
     <color name="teal_700">#FF3EC4B0</color>
     <color name="black">#FF211D35</color>
     <color name="white">#FFFFFFFF</color>
+    <color name="widget_ink_primary">#FF211D35</color>
+    <color name="widget_ink_muted">#FF6C6583</color>
+    <color name="widget_accent_violet">#FF7A68E2</color>
+    <color name="widget_accent_mint">#FF1E8F7E</color>
 </resources>

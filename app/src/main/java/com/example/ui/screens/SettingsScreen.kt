@@ -76,6 +76,7 @@ import com.example.core.time.JalaliCalendar
 import com.example.reminders.ReminderCapabilities
 import com.example.ui.theme.ClayAmbientBackground
 import com.example.ui.theme.ClayCard
+import com.example.ui.theme.ClayInsetWell
 import com.example.ui.theme.ClayTopBarColors
 import com.example.ui.theme.clayBorder
 import com.example.voice.OfflineModelDownloadState
@@ -495,18 +496,15 @@ fun SettingsScreen(
                             onValueChange = { fontScale = (it * 20f).roundToInt() / 20f },
                             valueRange = 0.85f..1.40f
                         )
-                        Surface(
-                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.60f),
-                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                            border = clayBorder(accentColor = MaterialTheme.colorScheme.primary),
-                            shape = RoundedCornerShape(12.dp),
+                        ClayInsetWell(
+                            shape = RoundedCornerShape(16.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text(
                                 text = "پیش‌نمایش متن فارسی: ذهن‌یار کمک می‌کند کارهای امروز را آرام و بدون شلوغی پیش ببری.",
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier.padding(12.dp)
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(14.dp)
                             )
                         }
 
@@ -864,9 +862,8 @@ fun SettingsScreen(
                         )
 
                         // 14-point Reminder Health Dashboard & 60s Real Test Alarm (`BUG-P4-04`)
-                        Surface(
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                            shape = RoundedCornerShape(16.dp),
+                        ClayInsetWell(
+                            shape = RoundedCornerShape(20.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("lockscreen_diagnostics_card")

@@ -1,5 +1,8 @@
 package com.example
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Checklist
@@ -7,11 +10,19 @@ import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.Today
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.unit.dp
 import com.example.core.data.db.EnergyLevel
 import com.example.core.data.db.TaskEntity
@@ -127,40 +138,72 @@ class ClaymorphismThemeUiTest {
                 )
             )
         )
+        var darkMode by mutableStateOf(false)
 
         composeRule.setContent {
-            ZehnYarTheme(darkTheme = false, isRtl = true, fontScale = 1.4f) {
-                ClayAmbientBackground {
-                    TodayScreen(
-                        uiState = sampleState,
-                        onOpenAssistant = {},
-                        onOpenInsights = {},
-                        onOpenSettings = {},
-                        onOpenQuickAddTask = {},
-                        onSelectEnergy = {},
-                        onRegeneratePlan = {},
-                        onTogglePlanSlot = {},
-                        onToggleTaskDone = {},
-                        onPostponeOverdue = {},
-                        onLogFocusMinutes = { _, _ -> }
-                    )
-                    ClayBottomDock(
-                        items = listOf(
-                            ClayDockItem("امروز", Icons.Rounded.Today, true, "nav_tab_TODAY") {},
-                            ClayDockItem("کارها", Icons.Rounded.Checklist, false, "nav_tab_LISTS") {},
-                            ClayDockItem("دستیار", Icons.Rounded.AutoAwesome, false, "nav_tab_ASSISTANT") {},
-                            ClayDockItem("یادداشت", Icons.Rounded.EditNote, false, "nav_tab_NOTES") {}
-                        ),
-                        onFabClick = {},
-                        fabContentDescription = "افزودن سریع"
-                    )
-                }
+            ZehnYarTheme(darkTheme = darkMode, isRtl = true, fontScale = 1.4f) {
+                ClayDockAndTodayPreview(sampleState = sampleState)
             }
         }
 
+        // Verify Light Clay RTL at 320dp & 1.4f fontScale
+        assertCompactDockAndTodayVisible("light")
+
+        // Verify Dark Clay RTL at 320dp & 1.4f fontScale
+        composeRule.runOnIdle { darkMode = true }
+        assertCompactDockAndTodayVisible("dark")
+    }
+
+    @Composable
+    private fun ClayDockAndTodayPreview(sampleState: MainUiState) {
+        ClayAmbientBackground {
+            Box(modifier = Modifier.fillMaxSize()) {
+                TodayScreen(
+                    uiState = sampleState,
+                    onOpenAssistant = {},
+                    onOpenInsights = {},
+                    onOpenSettings = {},
+                    onOpenQuickAddTask = {},
+                    onSelectEnergy = {},
+                    onRegeneratePlan = {},
+                    onTogglePlanSlot = {},
+                    onToggleTaskDone = {},
+                    onPostponeOverdue = {},
+                    onLogFocusMinutes = { _, _ -> },
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(bottom = 84.dp)
+                )
+                ClayBottomDock(
+                    items = listOf(
+                        ClayDockItem("امروز", Icons.Rounded.Today, true, "nav_tab_today") {},
+                        ClayDockItem("کارها", Icons.Rounded.Checklist, false, "nav_tab_lists") {},
+                        ClayDockItem("دستیار", Icons.Rounded.AutoAwesome, false, "nav_tab_assistant") {},
+                        ClayDockItem("یادداشت", Icons.Rounded.EditNote, false, "nav_tab_notes") {}
+                    ),
+                    onFabClick = {},
+                    fabContentDescription = "افزودن سریع",
+                    modifier = Modifier.align(Alignment.BottomCenter)
+                )
+            }
+        }
+    }
+
+    private fun assertCompactDockAndTodayVisible(modeLabel: String) {
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("nav_tab_TODAY").assertIsDisplayed()
-        composeRule.onNodeWithTag("main_fab_quick_add").assertIsDisplayed()
+        val dockBottom = composeRule.onNodeWithTag("nav_tab_today").getUnclippedBoundsInRoot().bottom
+        val headerBottom = composeRule.onNodeWithTag("energy_chip_MEDIUM").getUnclippedBoundsInRoot().bottom
+        assertTrue(
+            "[$modeLabel] ClayBottomDock should sit below header/energy chips (dockBottom=$dockBottom, headerBottom=$headerBottom)",
+            dockBottom > headerBottom
+        )
+        listOf("nav_tab_today", "nav_tab_lists", "nav_tab_assistant", "nav_tab_notes", "main_fab_quick_add")
+            .forEach { tag ->
+                composeRule.onNodeWithTag(tag).assertIsDisplayed()
+            }
+        listOf("امروز", "کارها", "دستیار", "یادداشت").forEach { label ->
+            composeRule.onNodeWithText(label, useUnmergedTree = true).assertIsDisplayed()
+        }
         composeRule.onNodeWithTag("energy_chip_MEDIUM").assertIsDisplayed()
     }
 }

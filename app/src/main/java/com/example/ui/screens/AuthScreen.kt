@@ -62,6 +62,7 @@ import androidx.credentials.exceptions.NoCredentialException
 import com.example.ui.theme.ClayAmbientBackground
 import com.example.ui.theme.ClayCard
 import com.example.ui.theme.ClayDotBadge
+import com.example.ui.theme.ClayInsetWell
 import com.example.ui.theme.ClayPrimaryButton
 import com.example.ui.theme.ClayViolet
 import com.example.ui.theme.ClayVioletDark
@@ -268,9 +269,9 @@ fun AuthScreen(
                 }
 
             if (errorMessage != null) {
-                Surface(
-                    color = MaterialTheme.colorScheme.errorContainer,
-                    shape = RoundedCornerShape(16.dp),
+                ClayInsetWell(
+                    shape = RoundedCornerShape(18.dp),
+                    containerColor = MaterialTheme.colorScheme.errorContainer,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(

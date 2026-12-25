@@ -287,6 +287,9 @@ class MainViewModel(
             }
         }
 
+        com.example.widgets.TodayTasksWidgetProvider.setActiveOwnerId(context, userId)
+        com.example.widgets.TodayTasksWidgetProvider.requestRefresh(context)
+
         // Minute ticker so live relative timestamps, midnight rollovers, and "هم‌اکنون" badges stay current
         viewModelScope.launch(kotlinx.coroutines.Dispatchers.Default) {
             while (true) {
@@ -327,6 +330,7 @@ class MainViewModel(
                 .debounce(350L)
                 .collect {
                     recalculateTodayPlanQuietly()
+                    com.example.widgets.TodayTasksWidgetProvider.requestRefresh(context)
                 }
         }
 
@@ -2290,6 +2294,8 @@ class MainViewModel(
         prevJob?.cancelAndJoin()
         voiceManager.clearPendingVoiceSession()
         CloudSyncWorker.cancelForOwner(context, userId)
+        com.example.widgets.TodayTasksWidgetProvider.setActiveOwnerId(context, "")
+        com.example.widgets.TodayTasksWidgetProvider.requestRefresh(context)
         runCatching {
             repo.getAllRemindersOnce().forEach { rem ->
                 reminderScheduler.cancelReminder(rem.id, userId)

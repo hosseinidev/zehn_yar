@@ -130,7 +130,9 @@ fun AssistantScreen(
     onRetryPendingVoiceText: (String) -> Unit = onSendMessage,
     onRetryPendingVoiceAudio: () -> Unit = {},
     onDismissPendingVoiceRecovery: () -> Unit = {},
-    onDismissAiError: () -> Unit = {}
+    onDismissAiError: () -> Unit = {},
+    autoStartVoiceRequestId: Int = 0,
+    onAutoStartVoiceConsumed: () -> Unit = {}
 ) {
     val context = LocalContext.current
     var inputText by remember { mutableStateOf("") }
@@ -157,6 +159,22 @@ fun AssistantScreen(
             onStartVoice(effectiveOfflineDictation)
         } else {
             micPermissionError = "برای صحبت کردن با دستیار، مجوز میکروفون لازم است."
+        }
+    }
+
+    LaunchedEffect(autoStartVoiceRequestId) {
+        if (autoStartVoiceRequestId > 0) {
+            onAutoStartVoiceConsumed()
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.RECORD_AUDIO
+            ) == PackageManager.PERMISSION_GRANTED
+            if (granted) {
+                micPermissionError = null
+                onStartVoice(effectiveOfflineDictation)
+            } else {
+                micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            }
         }
     }
 

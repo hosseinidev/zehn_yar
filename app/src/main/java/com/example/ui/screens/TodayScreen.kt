@@ -1,7 +1,13 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -57,8 +63,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
@@ -106,6 +116,7 @@ fun TodayScreen(
     uiState: MainUiState,
     isSignedIn: Boolean = false,
     onOpenAssistant: () -> Unit,
+    onStartVoiceQuickCapture: () -> Unit = onOpenAssistant,
     onOpenNotes: () -> Unit = {},
     onOpenLists: () -> Unit = {},
     onOpenReminders: () -> Unit = onOpenLists,
@@ -618,12 +629,44 @@ fun TodayScreen(
                             )
                         }
                     }
-                    ClayDotBadge(
-                        color = if (isDark) ClayVioletDarkHero else ClayViolet,
-                        size = 48.dp,
-                        icon = Icons.Rounded.Mic,
-                        contentDescription = "ورودی صوتی"
+                    val micHaptic = LocalHapticFeedback.current
+                    val micInteraction = remember { MutableInteractionSource() }
+                    val micPressed by micInteraction.collectIsPressedAsState()
+                    val micScale by animateFloatAsState(
+                        targetValue = if (micPressed) 0.90f else 1f,
+                        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+                        label = "today_voice_mic_scale"
                     )
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .graphicsLayer {
+                                scaleX = micScale
+                                scaleY = micScale
+                            }
+                            .clip(CircleShape)
+                            .clickable(
+                                interactionSource = micInteraction,
+                                indication = androidx.compose.material3.ripple(
+                                    bounded = false,
+                                    color = (if (isDark) ClayVioletDarkHero else ClayViolet).copy(alpha = 0.25f)
+                                ),
+                                role = Role.Button,
+                                onClick = {
+                                    micHaptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onStartVoiceQuickCapture()
+                                }
+                            )
+                            .testTag("today_voice_quick_capture_button")
+                    ) {
+                        ClayDotBadge(
+                            color = if (isDark) ClayVioletDarkHero else ClayViolet,
+                            size = 44.dp,
+                            icon = Icons.Rounded.Mic,
+                            contentDescription = "ثبت سریع صوتی"
+                        )
+                    }
                 }
             }
         }
@@ -737,6 +780,11 @@ fun TodayScreen(
                             )
                         }
                         // Tactile recessed clay capsule progress bar
+                        val animatedProgress by animateFloatAsState(
+                            targetValue = progressFraction,
+                            animationSpec = spring(dampingRatio = Spring.DampingRatioLowBouncy, stiffness = Spring.StiffnessLow),
+                            label = "today_plan_progress"
+                        )
                         ClayInsetWell(
                             shape = RoundedCornerShape(50),
                             modifier = Modifier
@@ -745,7 +793,7 @@ fun TodayScreen(
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .fillMaxWidth(progressFraction)
+                                    .fillMaxWidth(animatedProgress)
                                     .height(12.dp)
                                     .clip(RoundedCornerShape(50))
                                     .background(mintColor, RoundedCornerShape(50))
@@ -769,7 +817,11 @@ fun TodayScreen(
                     onStartFocus = { focusTimerTaskTitle = slot.title },
                     onShiftPlus30 = { onShiftPlanSlot(slot, 30) },
                     onMoveToTomorrow = { onMoveSlotToTomorrow(slot) },
-                    onEditTask = { linkedTask?.let(onEditTask) }
+                    onEditTask = { linkedTask?.let(onEditTask) },
+                    modifier = Modifier.animateItem(
+                        fadeInSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                        placementSpec = spring(dampingRatio = Spring.DampingRatioLowBouncy, stiffness = Spring.StiffnessMediumLow)
+                    )
                 )
             }
         }
@@ -1120,7 +1172,8 @@ private fun DailyPlanSlotCard(
     onStartFocus: () -> Unit,
     onShiftPlus30: () -> Unit,
     onMoveToTomorrow: () -> Unit,
-    onEditTask: () -> Unit
+    onEditTask: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val isDark = isClayDarkTheme()
     val isBreak = slot.slotType == "BREAK"
@@ -1134,13 +1187,18 @@ private fun DailyPlanSlotCard(
         isFixed || isBreak -> if (isDark) ClayPeachDark else ClayPeach
         else -> if (isDark) ClayMintDark else ClayMint
     }
+    val checkPopScale by animateFloatAsState(
+        targetValue = if (slot.isCompleted) 1.08f else 1f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+        label = "slot_check_pop"
+    )
 
     ClayCard(
         onClick = { if (!isBreak) onToggle() },
         elevated = isNow,
         accentColor = if (isNow) dotColor else null,
         shape = RoundedCornerShape(22.dp),
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .widthIn(max = 860.dp)
             .testTag("plan_slot_card_${slot.id}")
@@ -1225,7 +1283,11 @@ private fun DailyPlanSlotCard(
                             color = if (isDark) ClayMintDark else ClayMint,
                             size = 28.dp,
                             icon = Icons.Rounded.Check,
-                            contentDescription = "انجام‌شده"
+                            contentDescription = "انجام‌شده",
+                            modifier = Modifier.graphicsLayer {
+                                scaleX = checkPopScale
+                                scaleY = checkPopScale
+                            }
                         )
                     } else if (isBreak) {
                         Icon(

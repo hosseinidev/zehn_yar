@@ -11,6 +11,13 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -20,9 +27,11 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -30,6 +39,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.draw.clip
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Checklist
@@ -68,6 +78,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -128,7 +139,9 @@ import com.example.ui.theme.ClayViolet
 import com.example.ui.theme.ClayVioletDarkHero
 import com.example.ui.theme.ZehnYarTheme
 import com.example.ui.theme.clayBorder
+import com.example.ui.theme.clayElevation
 import com.example.ui.theme.isClayDarkTheme
+import com.example.widgets.TodayTasksWidgetProvider
 import com.google.firebase.Firebase
 import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
@@ -148,7 +161,7 @@ enum class AppTab(
     TODAY("today", "امروز", Icons.Rounded.Today, Icons.Outlined.Today),
     ASSISTANT("assistant", "دستیار", Icons.Rounded.AutoAwesome, Icons.Outlined.AutoAwesome),
     LISTS("lists", "کارها", Icons.Rounded.Checklist, Icons.Outlined.Checklist),
-    NOTES("notes", "یادداشت‌ها", Icons.Rounded.EditNote, Icons.Outlined.EditNote)
+    NOTES("notes", "یادداشت", Icons.Rounded.EditNote, Icons.Outlined.EditNote)
 }
 
 private enum class SubScreen {
@@ -175,6 +188,7 @@ class MainActivity : ComponentActivity() {
     private var deepLinkTaskId by mutableLongStateOf(-1L)
     private var deepLinkReminderId by mutableLongStateOf(-1L)
     private var deepLinkRescheduleMode by mutableStateOf(false)
+    private var deepLinkWidgetAction by mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -216,10 +230,12 @@ class MainActivity : ComponentActivity() {
                         deepLinkTaskId = deepLinkTaskId,
                         deepLinkReminderId = deepLinkReminderId,
                         deepLinkRescheduleMode = deepLinkRescheduleMode,
+                        deepLinkWidgetAction = deepLinkWidgetAction,
                         onConsumeDeepLink = {
                             deepLinkTaskId = -1L
                             deepLinkReminderId = -1L
                             deepLinkRescheduleMode = false
+                            deepLinkWidgetAction = null
                         },
                         onSignOut = {
                             scope.launch {
@@ -244,9 +260,13 @@ class MainActivity : ComponentActivity() {
         val tId = intent.getLongExtra(ReminderConstants.EXTRA_OPEN_TASK_ID, -1L)
         val rId = intent.getLongExtra(ReminderConstants.EXTRA_OPEN_REMINDER_ID, -1L)
         val reschedule = intent.getBooleanExtra(ReminderConstants.EXTRA_RESCHEDULE_MODE, false)
+        val widgetAction = intent.getStringExtra(TodayTasksWidgetProvider.EXTRA_WIDGET_ACTION)
         if (tId > 0L) deepLinkTaskId = tId
         if (rId > 0L) deepLinkReminderId = rId
         deepLinkRescheduleMode = reschedule
+        if (!widgetAction.isNullOrBlank()) {
+            deepLinkWidgetAction = widgetAction
+        }
     }
 }
 
@@ -258,6 +278,7 @@ fun ZehnYarAppShell(
     deepLinkTaskId: Long = -1L,
     deepLinkReminderId: Long = -1L,
     deepLinkRescheduleMode: Boolean = false,
+    deepLinkWidgetAction: String? = null,
     onConsumeDeepLink: () -> Unit = {},
     onSignOut: () -> Unit = {}
 ) {
@@ -270,6 +291,7 @@ fun ZehnYarAppShell(
     var activeSubScreen by remember { mutableStateOf(SubScreen.NONE) }
     var openListsRemindersTab by remember { mutableStateOf(false) }
     var listsShowingReminders by remember { mutableStateOf(false) }
+    var voiceAutoStartRequestId by remember { mutableIntStateOf(0) }
 
     var taskEditorListKey by remember { mutableStateOf<String?>(null) }
     var editingTask by remember { mutableStateOf<TaskEntity?>(null) }
@@ -364,6 +386,30 @@ fun ZehnYarAppShell(
                 editingReminder = matched
                 onConsumeDeepLink()
             }
+        }
+    }
+
+    // Handle home screen widget quick actions
+    LaunchedEffect(deepLinkWidgetAction) {
+        when (deepLinkWidgetAction) {
+            TodayTasksWidgetProvider.WIDGET_ACTION_OPEN_TODAY -> {
+                activeSubScreen = SubScreen.NONE
+                currentTab = AppTab.TODAY
+                onConsumeDeepLink()
+            }
+            TodayTasksWidgetProvider.WIDGET_ACTION_QUICK_ADD -> {
+                activeSubScreen = SubScreen.NONE
+                currentTab = AppTab.TODAY
+                taskEditorListKey = TaskListType.PRIMARY_FOCUS.name
+                onConsumeDeepLink()
+            }
+            TodayTasksWidgetProvider.WIDGET_ACTION_VOICE_CAPTURE -> {
+                activeSubScreen = SubScreen.NONE
+                currentTab = AppTab.ASSISTANT
+                voiceAutoStartRequestId += 1
+                onConsumeDeepLink()
+            }
+            else -> Unit
         }
     }
 
@@ -699,7 +745,11 @@ fun ZehnYarAppShell(
             val showFab = currentTab == AppTab.TODAY || currentTab == AppTab.LISTS || currentTab == AppTab.NOTES
 
             Scaffold(
-                contentWindowInsets = WindowInsets.safeDrawing,
+                contentWindowInsets = if (useRail) {
+                    WindowInsets.safeDrawing
+                } else {
+                    WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
+                },
                 containerColor = Color.Transparent,
                 contentColor = MaterialTheme.colorScheme.onBackground,
                 snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -752,6 +802,13 @@ fun ZehnYarAppShell(
                             contentColor = Color.White,
                             modifier = Modifier
                                 .size(58.dp)
+                                .clayElevation(
+                                    shape = androidx.compose.foundation.shape.CircleShape,
+                                    elevation = 12.dp,
+                                    lightShadowColor = if (isDark) ClayVioletDarkHero else ClayViolet,
+                                    spotAlpha = 0.50f,
+                                    ambientAlpha = 0.34f
+                                )
                                 .border(clayBorder(width = 1.2.dp, isHero = true), androidx.compose.foundation.shape.CircleShape)
                                 .testTag("main_fab_quick_add")
                         ) {
@@ -773,12 +830,21 @@ fun ZehnYarAppShell(
                         .padding(innerPadding)
                 ) {
                     if (useRail) {
+                        val railShape = RoundedCornerShape(28.dp)
+                        val railBg = if (isDark) Color(0xFF26223A) else Color(0xFFFAF8FF)
                         NavigationRail(
-                            containerColor = MaterialTheme.colorScheme.surface,
+                            containerColor = railBg,
                             contentColor = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier
                                 .padding(start = 8.dp, top = 8.dp, bottom = 8.dp)
-                                .border(clayBorder(width = 1.dp), RoundedCornerShape(28.dp))
+                                .clayElevation(
+                                    shape = railShape,
+                                    elevation = 14.dp,
+                                    spotAlpha = if (isDark) 0.60f else 0.44f,
+                                    ambientAlpha = if (isDark) 0.45f else 0.30f
+                                )
+                                .clip(railShape)
+                                .border(clayBorder(width = 1.dp), railShape)
                         ) {
                             AppTab.entries.forEach { tab ->
                                 val selected = currentTab == tab
@@ -817,113 +883,135 @@ fun ZehnYarAppShell(
                         }
                     }
 
-                    when (currentTab) {
-                        AppTab.TODAY -> TodayScreen(
-                            uiState = uiState,
-                            isSignedIn = isSignedIn,
-                            onOpenAssistant = { currentTab = AppTab.ASSISTANT },
-                            onOpenNotes = { currentTab = AppTab.NOTES },
-                            onOpenLists = {
-                                openListsRemindersTab = false
-                                listsShowingReminders = false
-                                currentTab = AppTab.LISTS
-                            },
-                            onOpenReminders = {
-                                openListsRemindersTab = true
-                                listsShowingReminders = true
-                                currentTab = AppTab.LISTS
-                            },
-                            onOpenQuickAddNote = { showQuickAddNote = true },
-                            onOpenInsights = { activeSubScreen = SubScreen.INSIGHTS },
-                            onOpenSettings = { activeSubScreen = SubScreen.SETTINGS },
-                            onOpenQuickAddTask = { taskEditorListKey = TaskListType.PRIMARY_FOCUS.name },
-                            onEditTask = { editingTask = it },
-                            onEditReminder = { editingReminder = it },
-                            onSelectEnergy = { viewModel.updateEnergyAndRefreshPlan(it) },
-                            onRegeneratePlan = { viewModel.regenerateDailyPlan() },
-                            onTogglePlanSlot = { viewModel.togglePlanSlot(it) },
-                            onShiftPlanSlot = { slot, delta -> viewModel.shiftPlanSlotMinutes(slot, delta) },
-                            onMoveSlotToTomorrow = { slot -> viewModel.moveSlotTaskToTomorrow(slot) },
-                            onToggleTaskDone = { viewModel.toggleTaskDone(it) },
-                            onPostponeOverdue = { viewModel.postponeAllOverdueToTomorrow() },
-                            onLogFocusMinutes = { title, mins -> viewModel.logQuickFocusSession(title, mins) },
-                            onRequestNotificationPermission = { ensureNotificationPermissionIfNeeded() },
-                            onOpenExactAlarmSettings = { viewModel.openExactAlarmSettings() },
-                            onOpenBatteryOptimizationSettings = { viewModel.openBatteryOptimizationSettings() },
-                            onOpenFullScreenIntentSettings = { viewModel.openFullScreenIntentSettings() }
-                        )
+                    val isRtlLayout = uiState.prefs.language == "fa"
+                    AnimatedContent(
+                        targetState = currentTab,
+                        transitionSpec = {
+                            val forward = targetState.ordinal >= initialState.ordinal
+                            val sign = if (isRtlLayout) -1 else 1
+                            val dir = if (forward) sign else -sign
+                            (fadeIn(animationSpec = tween(210)) +
+                                slideInHorizontally(animationSpec = tween(220)) { w -> (w / 14) * dir }) togetherWith
+                                (fadeOut(animationSpec = tween(150)) +
+                                    slideOutHorizontally(animationSpec = tween(180)) { w -> -(w / 18) * dir })
+                        },
+                        label = "main_tab_transition",
+                        modifier = Modifier.weight(1f)
+                    ) { tab ->
+                        when (tab) {
+                            AppTab.TODAY -> TodayScreen(
+                                uiState = uiState,
+                                isSignedIn = isSignedIn,
+                                onOpenAssistant = { currentTab = AppTab.ASSISTANT },
+                                onStartVoiceQuickCapture = {
+                                    currentTab = AppTab.ASSISTANT
+                                    voiceAutoStartRequestId += 1
+                                },
+                                onOpenNotes = { currentTab = AppTab.NOTES },
+                                onOpenLists = {
+                                    openListsRemindersTab = false
+                                    listsShowingReminders = false
+                                    currentTab = AppTab.LISTS
+                                },
+                                onOpenReminders = {
+                                    openListsRemindersTab = true
+                                    listsShowingReminders = true
+                                    currentTab = AppTab.LISTS
+                                },
+                                onOpenQuickAddNote = { showQuickAddNote = true },
+                                onOpenInsights = { activeSubScreen = SubScreen.INSIGHTS },
+                                onOpenSettings = { activeSubScreen = SubScreen.SETTINGS },
+                                onOpenQuickAddTask = { taskEditorListKey = TaskListType.PRIMARY_FOCUS.name },
+                                onEditTask = { editingTask = it },
+                                onEditReminder = { editingReminder = it },
+                                onSelectEnergy = { viewModel.updateEnergyAndRefreshPlan(it) },
+                                onRegeneratePlan = { viewModel.regenerateDailyPlan() },
+                                onTogglePlanSlot = { viewModel.togglePlanSlot(it) },
+                                onShiftPlanSlot = { slot, delta -> viewModel.shiftPlanSlotMinutes(slot, delta) },
+                                onMoveSlotToTomorrow = { slot -> viewModel.moveSlotTaskToTomorrow(slot) },
+                                onToggleTaskDone = { viewModel.toggleTaskDone(it) },
+                                onPostponeOverdue = { viewModel.postponeAllOverdueToTomorrow() },
+                                onLogFocusMinutes = { title, mins -> viewModel.logQuickFocusSession(title, mins) },
+                                onRequestNotificationPermission = { ensureNotificationPermissionIfNeeded() },
+                                onOpenExactAlarmSettings = { viewModel.openExactAlarmSettings() },
+                                onOpenBatteryOptimizationSettings = { viewModel.openBatteryOptimizationSettings() },
+                                onOpenFullScreenIntentSettings = { viewModel.openFullScreenIntentSettings() }
+                            )
 
-                        AppTab.ASSISTANT -> AssistantScreen(
-                            uiState = uiState,
-                            onSendMessage = {
-                                ensureNotificationPermissionIfNeeded()
-                                viewModel.sendUserMessage(it)
-                            },
-                            onSendVoiceAudio = { bytes, mime ->
-                                ensureNotificationPermissionIfNeeded()
-                                viewModel.sendVoiceAudio(bytes, mime)
-                            },
-                            onSetOfflineDictation = { viewModel.setPreferOfflineDictation(it) },
-                            onDownloadOfflineModel = { viewModel.voiceManager.downloadOfflinePersianModel() },
-                            onDeleteOfflineModel = { viewModel.voiceManager.deleteOfflinePersianModel() },
-                            onStartVoice = { offline -> viewModel.voiceManager.startVoiceInput(offline) },
-                            onStopVoice = { viewModel.voiceManager.stopVoiceInput() },
-                            onCancelVoice = { viewModel.voiceManager.cancelVoiceInput() },
-                            onConsumeVoiceResult = { viewModel.voiceManager.consumeResult() },
-                            onSpeakText = { text, msgId -> viewModel.voiceManager.speakPersian(text, msgId) },
-                            onDismissTtsError = { viewModel.voiceManager.dismissTtsError() },
-                            onDismissAiError = { viewModel.clearAiError() },
-                            onConfirmPending = { viewModel.confirmPendingAction() },
-                            onCancelPending = { viewModel.cancelPendingAction() },
-                            onConfirmProposedPlan = { viewModel.confirmProposedPlan() },
-                            onRejectProposedPlan = { viewModel.rejectProposedPlan() },
-                            onClearChat = { viewModel.clearChatHistory() },
-                            onOpenSettings = { activeSubScreen = SubScreen.SETTINGS },
-                            onSendVoiceAudioWithSession = { bytes, mime, sessionId ->
-                                ensureNotificationPermissionIfNeeded()
-                                viewModel.sendVoiceAudio(bytes, mime, sessionId)
-                            },
-                            onRetryPendingVoiceText = { edited ->
-                                ensureNotificationPermissionIfNeeded()
-                                viewModel.retryPendingVoiceAsText(edited)
-                            },
-                            onRetryPendingVoiceAudio = {
-                                ensureNotificationPermissionIfNeeded()
-                                viewModel.retryPendingVoiceAudio()
-                            },
-                            onDismissPendingVoiceRecovery = { viewModel.dismissPendingVoiceRecovery() }
-                        )
+                            AppTab.ASSISTANT -> AssistantScreen(
+                                uiState = uiState,
+                                onSendMessage = {
+                                    ensureNotificationPermissionIfNeeded()
+                                    viewModel.sendUserMessage(it)
+                                },
+                                onSendVoiceAudio = { bytes, mime ->
+                                    ensureNotificationPermissionIfNeeded()
+                                    viewModel.sendVoiceAudio(bytes, mime)
+                                },
+                                onSetOfflineDictation = { viewModel.setPreferOfflineDictation(it) },
+                                onDownloadOfflineModel = { viewModel.voiceManager.downloadOfflinePersianModel() },
+                                onDeleteOfflineModel = { viewModel.voiceManager.deleteOfflinePersianModel() },
+                                onStartVoice = { offline -> viewModel.voiceManager.startVoiceInput(offline) },
+                                onStopVoice = { viewModel.voiceManager.stopVoiceInput() },
+                                onCancelVoice = { viewModel.voiceManager.cancelVoiceInput() },
+                                onConsumeVoiceResult = { viewModel.voiceManager.consumeResult() },
+                                onSpeakText = { text, msgId -> viewModel.voiceManager.speakPersian(text, msgId) },
+                                onDismissTtsError = { viewModel.voiceManager.dismissTtsError() },
+                                onDismissAiError = { viewModel.clearAiError() },
+                                onConfirmPending = { viewModel.confirmPendingAction() },
+                                onCancelPending = { viewModel.cancelPendingAction() },
+                                onConfirmProposedPlan = { viewModel.confirmProposedPlan() },
+                                onRejectProposedPlan = { viewModel.rejectProposedPlan() },
+                                onClearChat = { viewModel.clearChatHistory() },
+                                onOpenSettings = { activeSubScreen = SubScreen.SETTINGS },
+                                onSendVoiceAudioWithSession = { bytes, mime, sessionId ->
+                                    ensureNotificationPermissionIfNeeded()
+                                    viewModel.sendVoiceAudio(bytes, mime, sessionId)
+                                },
+                                onRetryPendingVoiceText = { edited ->
+                                    ensureNotificationPermissionIfNeeded()
+                                    viewModel.retryPendingVoiceAsText(edited)
+                                },
+                                onRetryPendingVoiceAudio = {
+                                    ensureNotificationPermissionIfNeeded()
+                                    viewModel.retryPendingVoiceAudio()
+                                },
+                                onDismissPendingVoiceRecovery = { viewModel.dismissPendingVoiceRecovery() },
+                                autoStartVoiceRequestId = voiceAutoStartRequestId,
+                                onAutoStartVoiceConsumed = { voiceAutoStartRequestId = 0 }
+                            )
 
-                        AppTab.LISTS -> DualListsScreen(
-                            uiState = uiState,
-                            initialShowReminders = openListsRemindersTab,
-                            onToggleTaskDone = { viewModel.toggleTaskDone(it) },
-                            onEditTask = { editingTask = it },
-                            onMoveToList = { t, key -> viewModel.moveTaskToList(t, key) },
-                            onMoveToCategory = { t, cat -> viewModel.moveTaskToCategory(t, cat) },
-                            onPostponeTask = { viewModel.postponeTaskToTomorrow(it) },
-                            onDeleteTask = { viewModel.deleteTask(it) },
-                            onAddSubStep = { id, step -> viewModel.addSubStep(id, step) },
-                            onToggleSubStep = { viewModel.toggleSubStep(it) },
-                            onBreakDownWithAi = { viewModel.breakDownTaskWithAi(it) },
-                            onOpenListsManager = { showListsManager = true },
-                            onOpenAddTask = { listKey -> taskEditorListKey = listKey },
-                            onOpenAddReminder = { showReminderEditor = true },
-                            onEditReminder = { editingReminder = it },
-                            onToggleReminderActive = { viewModel.toggleReminderActive(it) },
-                            onSnoozeReminder = { viewModel.snoozeReminder15m(it) },
-                            onDeleteReminder = { viewModel.deleteReminder(it) },
-                            onActiveTabChanged = { listsShowingReminders = it }
-                        )
+                            AppTab.LISTS -> DualListsScreen(
+                                uiState = uiState,
+                                initialShowReminders = openListsRemindersTab,
+                                onToggleTaskDone = { viewModel.toggleTaskDone(it) },
+                                onEditTask = { editingTask = it },
+                                onMoveToList = { t, key -> viewModel.moveTaskToList(t, key) },
+                                onMoveToCategory = { t, cat -> viewModel.moveTaskToCategory(t, cat) },
+                                onPostponeTask = { viewModel.postponeTaskToTomorrow(it) },
+                                onDeleteTask = { viewModel.deleteTask(it) },
+                                onAddSubStep = { id, step -> viewModel.addSubStep(id, step) },
+                                onToggleSubStep = { viewModel.toggleSubStep(it) },
+                                onBreakDownWithAi = { viewModel.breakDownTaskWithAi(it) },
+                                onOpenListsManager = { showListsManager = true },
+                                onOpenAddTask = { listKey -> taskEditorListKey = listKey },
+                                onOpenAddReminder = { showReminderEditor = true },
+                                onEditReminder = { editingReminder = it },
+                                onToggleReminderActive = { viewModel.toggleReminderActive(it) },
+                                onSnoozeReminder = { viewModel.snoozeReminder15m(it) },
+                                onDeleteReminder = { viewModel.deleteReminder(it) },
+                                onActiveTabChanged = { listsShowingReminders = it }
+                            )
 
-                        AppTab.NOTES -> NotesScreen(
-                            uiState = uiState,
-                            onOpenAddNote = { showQuickAddNote = true },
-                            onEditNote = { editingNote = it },
-                            onConvertToTask = { viewModel.convertNoteToTask(it) },
-                            onSummarizeWithAi = { viewModel.summarizeNoteWithAi(it) },
-                            onDeleteNote = { viewModel.deleteNote(it) }
-                        )
+                            AppTab.NOTES -> NotesScreen(
+                                uiState = uiState,
+                                onOpenAddNote = { showQuickAddNote = true },
+                                onEditNote = { editingNote = it },
+                                onConvertToTask = { viewModel.convertNoteToTask(it) },
+                                onSummarizeWithAi = { viewModel.summarizeNoteWithAi(it) },
+                                onDeleteNote = { viewModel.deleteNote(it) }
+                            )
+                        }
                     }
                 }
             }

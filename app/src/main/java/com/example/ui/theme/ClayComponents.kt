@@ -13,6 +13,7 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
@@ -63,6 +64,9 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -73,6 +77,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 
 @Composable
 fun isClayDarkTheme(): Boolean = MaterialTheme.colorScheme.surface.luminance() < 0.5f
@@ -205,12 +210,18 @@ fun ClayCard(
     content: @Composable ColumnScope.() -> Unit
 ) {
     val isDark = isClayDarkTheme()
+    val haptic = LocalHapticFeedback.current
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (pressed && onClick != null) 0.97f else 1f,
+        targetValue = if (pressed && onClick != null) 0.968f else 1f,
         animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow),
         label = "clay_card_scale"
+    )
+    val animatedElevation by animateFloatAsState(
+        targetValue = if (pressed && onClick != null) (shadowElevation.value * 0.45f) else shadowElevation.value,
+        animationSpec = spring(stiffness = Spring.StiffnessMedium),
+        label = "clay_card_elevation"
     )
 
     val baseSurface = containerColor ?: when {
@@ -245,7 +256,7 @@ fun ClayCard(
                 scaleY = scale
                 this.shape = shape
                 this.clip = false
-                this.shadowElevation = shadowElevation.toPx()
+                this.shadowElevation = animatedElevation.dp.toPx()
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                     this.ambientShadowColor = shadowColor.copy(alpha = if (isDark) 0.44f else 0.28f)
                     this.spotShadowColor = shadowColor.copy(alpha = if (isDark) 0.54f else 0.40f)
@@ -274,7 +285,10 @@ fun ClayCard(
                         interactionSource = interactionSource,
                         indication = androidx.compose.material3.ripple(),
                         role = Role.Button,
-                        onClick = onClick
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onClick()
+                        }
                     )
                 } else {
                     Modifier
@@ -301,12 +315,18 @@ fun ClayHeroCard(
     val heroTop = if (isDark) Color(0xFF705FD8) else Color(0xFF8675EB)
     val heroBottom = if (isDark) ClayVioletDarkHero else ClayVioletPressed
     val heroShadow = if (isDark) Color(0xFF1A1242) else ClayViolet
+    val haptic = LocalHapticFeedback.current
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (pressed && onClick != null) 0.975f else 1f,
+        targetValue = if (pressed && onClick != null) 0.972f else 1f,
         animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow),
         label = "clay_hero_scale"
+    )
+    val animatedElevation by animateFloatAsState(
+        targetValue = if (pressed && onClick != null) 6f else 14f,
+        animationSpec = spring(stiffness = Spring.StiffnessMedium),
+        label = "clay_hero_elevation"
     )
 
     Surface(
@@ -322,7 +342,7 @@ fun ClayHeroCard(
                 scaleY = scale
                 this.shape = shape
                 this.clip = false
-                this.shadowElevation = 14.dp.toPx()
+                this.shadowElevation = animatedElevation.dp.toPx()
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                     this.ambientShadowColor = heroShadow.copy(alpha = if (isDark) 0.48f else 0.34f)
                     this.spotShadowColor = heroShadow.copy(alpha = if (isDark) 0.62f else 0.48f)
@@ -353,7 +373,10 @@ fun ClayHeroCard(
                         interactionSource = interactionSource,
                         indication = androidx.compose.material3.ripple(color = Color.White.copy(alpha = 0.25f)),
                         role = Role.Button,
-                        onClick = onClick
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onClick()
+                        }
                     )
                 } else {
                     Modifier
@@ -433,12 +456,19 @@ fun ClayPill(
     content: @Composable RowScope.() -> Unit
 ) {
     val isDark = isClayDarkTheme()
+    val haptic = LocalHapticFeedback.current
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (pressed && enabled && onClick != null) 0.95f else 1f,
+        targetValue = if (pressed && enabled && onClick != null) 0.94f else 1f,
         animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
         label = "clay_pill_scale"
+    )
+    val baseElevation = if (!enabled) 0f else if (selected) 9f else 5f
+    val animatedElevation by animateFloatAsState(
+        targetValue = if (pressed && enabled && onClick != null) (baseElevation * 0.38f) else baseElevation,
+        animationSpec = spring(stiffness = Spring.StiffnessMedium),
+        label = "clay_pill_elevation"
     )
 
     val selectedBg = if (isDark && color == ClayVioletDark) Color(0xFF7563DC) else color
@@ -478,7 +508,7 @@ fun ClayPill(
                 scaleY = scale
                 this.shape = shape
                 this.clip = false
-                this.shadowElevation = (if (!enabled) 0.dp else if (selected) 9.dp else 5.dp).toPx()
+                this.shadowElevation = animatedElevation.dp.toPx()
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                     this.ambientShadowColor = shadowCol.copy(alpha = if (isDark) 0.36f else 0.24f)
                     this.spotShadowColor = shadowCol.copy(alpha = if (isDark) 0.48f else 0.36f)
@@ -494,7 +524,10 @@ fun ClayPill(
                             color = if (selected) Color.White.copy(alpha = 0.28f) else MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
                         ),
                         role = Role.Button,
-                        onClick = onClick
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onClick()
+                        }
                     )
                 } else {
                     Modifier
@@ -535,12 +568,18 @@ fun ClayButton(
     content: @Composable RowScope.() -> Unit
 ) {
     val isDark = isClayDarkTheme()
+    val haptic = LocalHapticFeedback.current
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (pressed && enabled) 0.96f else 1f,
+        targetValue = if (pressed && enabled) 0.945f else 1f,
         animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
         label = "clay_button_scale"
+    )
+    val animatedElevation by animateFloatAsState(
+        targetValue = if (!enabled) 0f else if (pressed) (shadowElevation.value * 0.35f) else shadowElevation.value,
+        animationSpec = spring(stiffness = Spring.StiffnessMedium),
+        label = "clay_button_elevation"
     )
     val effectiveBg = if (enabled) containerColor else (if (isDark) ClayDarkSurfaceBright else ClayLightInsetWell)
     val effectiveFg = if (enabled) contentColor else (if (isDark) ClayDarkInkMuted else ClayInkMuted)
@@ -560,7 +599,7 @@ fun ClayButton(
                 scaleY = scale
                 this.shape = shape
                 this.clip = false
-                this.shadowElevation = (if (enabled) shadowElevation else 0.dp).toPx()
+                this.shadowElevation = animatedElevation.dp.toPx()
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                     this.ambientShadowColor = shadowCol.copy(alpha = if (isDark) 0.36f else 0.24f)
                     this.spotShadowColor = shadowCol.copy(alpha = if (isDark) 0.48f else 0.34f)
@@ -574,7 +613,10 @@ fun ClayButton(
                     color = if (isLightPill) ClayViolet.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.26f)
                 ),
                 role = Role.Button,
-                onClick = onClick
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onClick()
+                }
             )
     ) {
         CompositionLocalProvider(LocalContentColor provides effectiveFg) {
@@ -780,176 +822,231 @@ fun ClayBottomDock(
     fabContentDescription: String,
     fabTestTag: String = "main_fab_quick_add",
     showFab: Boolean = true,
+    windowInsets: WindowInsets = WindowInsets.navigationBars,
     modifier: Modifier = Modifier
 ) {
     val isDark = isClayDarkTheme()
+    val haptic = LocalHapticFeedback.current
     val dockBg = if (isDark) Color(0xFF26223A) else Color(0xFFFAF8FF)
     val activeViolet = if (isDark) ClayVioletDarkHero else ClayViolet
+    val fontScale = LocalDensity.current.fontScale
     val fabInteraction = remember { MutableInteractionSource() }
     val fabPressed by fabInteraction.collectIsPressedAsState()
     val fabScale by animateFloatAsState(
-        targetValue = if (fabPressed) 0.92f else 1f,
+        targetValue = if (fabPressed) 0.90f else 1f,
         animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
         label = "clay_fab_scale"
     )
+    val fabElevation by animateFloatAsState(
+        targetValue = if (fabPressed) 6f else 14f,
+        animationSpec = spring(stiffness = Spring.StiffnessMedium),
+        label = "clay_fab_elevation"
+    )
 
-    Row(
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
-            .windowInsetsPadding(WindowInsets.navigationBars)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
+            .windowInsetsPadding(windowInsets)
     ) {
-        Surface(
-            shape = RoundedCornerShape(30.dp),
-            color = dockBg,
-            contentColor = if (isDark) ClayDarkInk else ClayInkPrimary,
-            border = clayBorder(width = 1.dp),
-            tonalElevation = 0.dp,
-            shadowElevation = 0.dp,
+        val isCompact = maxWidth < 360.dp || fontScale > 1.15f
+        val isVeryTight = maxWidth < 340.dp && fontScale >= 1.25f
+        val outerHorizontal = if (isCompact) 8.dp else 12.dp
+        val dockFabGap = if (isCompact) 6.dp else 10.dp
+        val fabSize = if (isCompact) 50.dp else 58.dp
+        val fabIconSize = if (isCompact) 24.dp else 28.dp
+        val dockShape = RoundedCornerShape(if (isCompact) 26.dp else 30.dp)
+        val itemShape = RoundedCornerShape(if (isCompact) 20.dp else 24.dp)
+        val dockInnerH = if (isCompact) 4.dp else 6.dp
+        val dockInnerV = if (isCompact) 4.dp else 6.dp
+        val itemGap = if (isCompact) 2.dp else 4.dp
+        val itemPadH = if (isCompact) 2.dp else 4.dp
+        val itemPadV = if (isCompact) 4.dp else 6.dp
+        val iconSize = if (isCompact) 18.dp else 21.dp
+        val iconTextGap = if (isCompact) 1.dp else 2.dp
+        val labelFontSize = when {
+            isVeryTight -> 9.sp
+            isCompact -> 10.sp
+            else -> 11.sp
+        }
+        val labelLineHeight = (labelFontSize.value + 3f).sp
+
+        Row(
             modifier = Modifier
-                .weight(1f)
-                .graphicsLayer {
-                    this.shape = RoundedCornerShape(30.dp)
-                    this.clip = false
-                    this.shadowElevation = 14.dp.toPx()
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                        val s = if (isDark) ClayDarkShadow else ClayLightShadow
-                        this.ambientShadowColor = s.copy(alpha = if (isDark) 0.45f else 0.30f)
-                        this.spotShadowColor = s.copy(alpha = if (isDark) 0.60f else 0.44f)
-                    }
-                }
+                .fillMaxWidth()
+                .padding(start = outerHorizontal, end = outerHorizontal, top = 6.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(dockFabGap)
         ) {
-            Row(
+            Surface(
+                shape = dockShape,
+                color = dockBg,
+                contentColor = if (isDark) ClayDarkInk else ClayInkPrimary,
+                border = clayBorder(width = 1.dp),
+                tonalElevation = 0.dp,
+                shadowElevation = 0.dp,
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 6.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    .weight(1f)
+                    .graphicsLayer {
+                        this.shape = dockShape
+                        this.clip = false
+                        this.shadowElevation = 14.dp.toPx()
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                            val s = if (isDark) ClayDarkShadow else ClayLightShadow
+                            this.ambientShadowColor = s.copy(alpha = if (isDark) 0.45f else 0.30f)
+                            this.spotShadowColor = s.copy(alpha = if (isDark) 0.60f else 0.44f)
+                        }
+                    }
             ) {
-                items.forEach { item ->
-                    val pillBg by animateColorAsState(
-                        targetValue = if (item.selected) activeViolet else Color.Transparent,
-                        label = "dock_item_bg"
-                    )
-                    val itemFg by animateColorAsState(
-                        targetValue = if (item.selected) Color.White else if (isDark) ClayDarkInkMuted else ClayInkMuted,
-                        label = "dock_item_fg"
-                    )
-                    val itemInteraction = remember { MutableInteractionSource() }
-                    val itemPressed by itemInteraction.collectIsPressedAsState()
-                    val itemScale by animateFloatAsState(
-                        targetValue = if (itemPressed) 0.94f else 1f,
-                        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
-                        label = "dock_item_scale"
-                    )
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 52.dp)
-                            .graphicsLayer {
-                                scaleX = itemScale
-                                scaleY = itemScale
-                                if (item.selected) {
-                                    this.shape = RoundedCornerShape(24.dp)
-                                    this.clip = false
-                                    this.shadowElevation = 8.dp.toPx()
-                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                                        this.spotShadowColor = activeViolet.copy(alpha = 0.42f)
-                                        this.ambientShadowColor = activeViolet.copy(alpha = 0.28f)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = dockInnerH, vertical = dockInnerV),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(itemGap)
+                ) {
+                    items.forEach { item ->
+                        val pillBg by animateColorAsState(
+                            targetValue = if (item.selected) activeViolet else Color.Transparent,
+                            label = "dock_item_bg"
+                        )
+                        val itemFg by animateColorAsState(
+                            targetValue = if (item.selected) Color.White else if (isDark) ClayDarkInkMuted else ClayInkMuted,
+                            label = "dock_item_fg"
+                        )
+                        val itemInteraction = remember { MutableInteractionSource() }
+                        val itemPressed by itemInteraction.collectIsPressedAsState()
+                        val itemScale by animateFloatAsState(
+                            targetValue = when {
+                                itemPressed -> 0.92f
+                                item.selected -> 1.02f
+                                else -> 1f
+                            },
+                            animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+                            label = "dock_item_scale"
+                        )
+                        val itemElevation by animateFloatAsState(
+                            targetValue = if (item.selected && !itemPressed) 8f else if (item.selected) 3f else 0f,
+                            animationSpec = spring(stiffness = Spring.StiffnessMedium),
+                            label = "dock_item_elevation"
+                        )
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .graphicsLayer {
+                                    scaleX = itemScale
+                                    scaleY = itemScale
+                                    if (item.selected) {
+                                        this.shape = itemShape
+                                        this.clip = false
+                                        this.shadowElevation = itemElevation.dp.toPx()
+                                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                                            this.spotShadowColor = activeViolet.copy(alpha = 0.42f)
+                                            this.ambientShadowColor = activeViolet.copy(alpha = 0.28f)
+                                        }
                                     }
                                 }
-                            }
-                            .clip(RoundedCornerShape(24.dp))
-                            .background(pillBg, RoundedCornerShape(24.dp))
-                            .clickable(
-                                interactionSource = itemInteraction,
-                                indication = androidx.compose.material3.ripple(
-                                    color = if (item.selected) Color.White.copy(alpha = 0.25f) else activeViolet.copy(alpha = 0.16f)
-                                ),
-                                role = Role.Tab,
-                                onClick = item.onClick
-                            )
-                            .semantics {
-                                selected = item.selected
-                                contentDescription = item.label
-                            }
-                            .testTag(item.testTag)
-                            .padding(horizontal = 4.dp, vertical = 6.dp)
-                    ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center
+                                .clip(itemShape)
+                                .background(pillBg, itemShape)
+                                .clickable(
+                                    interactionSource = itemInteraction,
+                                    indication = androidx.compose.material3.ripple(
+                                        color = if (item.selected) Color.White.copy(alpha = 0.25f) else activeViolet.copy(alpha = 0.16f)
+                                    ),
+                                    role = Role.Tab,
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        item.onClick()
+                                    }
+                                )
+                                .semantics {
+                                    selected = item.selected
+                                    contentDescription = item.label
+                                }
+                                .testTag(item.testTag)
+                                .padding(horizontal = itemPadH, vertical = itemPadV)
                         ) {
-                            Icon(
-                                imageVector = item.icon,
-                                contentDescription = null,
-                                tint = itemFg,
-                                modifier = Modifier.size(21.dp)
-                            )
-                            Spacer(Modifier.height(2.dp))
-                            Text(
-                                text = item.label,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = if (item.selected) FontWeight.Bold else FontWeight.Medium,
-                                color = itemFg,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center
+                            ) {
+                                Icon(
+                                    imageVector = item.icon,
+                                    contentDescription = null,
+                                    tint = itemFg,
+                                    modifier = Modifier.size(iconSize)
+                                )
+                                Spacer(Modifier.height(iconTextGap))
+                                Text(
+                                    text = item.label,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontSize = labelFontSize,
+                                        lineHeight = labelLineHeight,
+                                        letterSpacing = 0.sp
+                                    ),
+                                    fontWeight = if (item.selected) FontWeight.Bold else FontWeight.Medium,
+                                    color = itemFg,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                     }
                 }
             }
-        }
 
-        if (showFab) {
-            // Puffy circular Violet clay quick-add '+' FAB
-            Surface(
-                shape = CircleShape,
-                color = Color.Transparent,
-                contentColor = Color.White,
-                border = clayBorder(width = 1.2.dp, isHero = true),
-                tonalElevation = 0.dp,
-                shadowElevation = 0.dp,
-                modifier = Modifier
-                    .size(58.dp)
-                    .graphicsLayer {
-                        scaleX = fabScale
-                        scaleY = fabScale
-                        this.shape = CircleShape
-                        this.clip = false
-                        this.shadowElevation = 14.dp.toPx()
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                            this.ambientShadowColor = activeViolet.copy(alpha = 0.36f)
-                            this.spotShadowColor = activeViolet.copy(alpha = 0.56f)
+            if (showFab) {
+                // Puffy circular Violet clay quick-add '+' FAB
+                Surface(
+                    shape = CircleShape,
+                    color = Color.Transparent,
+                    contentColor = Color.White,
+                    border = clayBorder(width = 1.2.dp, isHero = true),
+                    tonalElevation = 0.dp,
+                    shadowElevation = 0.dp,
+                    modifier = Modifier
+                        .size(fabSize)
+                        .graphicsLayer {
+                            scaleX = fabScale
+                            scaleY = fabScale
+                            this.shape = CircleShape
+                            this.clip = false
+                            this.shadowElevation = fabElevation.dp.toPx()
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                                this.ambientShadowColor = activeViolet.copy(alpha = 0.36f)
+                                this.spotShadowColor = activeViolet.copy(alpha = 0.56f)
+                            }
                         }
-                    }
-                    .clip(CircleShape)
-                    .drawWithCache {
-                        val sphere = Brush.radialGradient(
-                            colors = listOf(Color(0xFF9686F4), activeViolet, ClayVioletDeep),
-                            center = Offset(size.width * 0.34f, size.height * 0.28f),
-                            radius = size.maxDimension * 0.85f
+                        .clip(CircleShape)
+                        .drawWithCache {
+                            val sphere = Brush.radialGradient(
+                                colors = listOf(Color(0xFF9686F4), activeViolet, ClayVioletDeep),
+                                center = Offset(size.width * 0.34f, size.height * 0.28f),
+                                radius = size.maxDimension * 0.85f
+                            )
+                            onDrawBehind { drawCircle(brush = sphere) }
+                        }
+                        .clickable(
+                            interactionSource = fabInteraction,
+                            indication = androidx.compose.material3.ripple(color = Color.White.copy(alpha = 0.30f)),
+                            role = Role.Button,
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onFabClick()
+                            }
                         )
-                        onDrawBehind { drawCircle(brush = sphere) }
+                        .testTag(fabTestTag)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.Add,
+                            contentDescription = fabContentDescription,
+                            tint = Color.White,
+                            modifier = Modifier.size(fabIconSize)
+                        )
                     }
-                    .clickable(
-                        interactionSource = fabInteraction,
-                        indication = androidx.compose.material3.ripple(color = Color.White.copy(alpha = 0.30f)),
-                        role = Role.Button,
-                        onClick = onFabClick
-                    )
-                    .testTag(fabTestTag)
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.Rounded.Add,
-                        contentDescription = fabContentDescription,
-                        tint = Color.White,
-                        modifier = Modifier.size(28.dp)
-                    )
                 }
             }
         }

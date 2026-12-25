@@ -115,15 +115,16 @@ fun TaskExpandableCard(
         )
     val prioEnum = runCatching { TaskPriority.valueOf(task.priority) }.getOrDefault(TaskPriority.MEDIUM)
     val recurrence = runCatching { RecurrenceRule.valueOf(task.recurrenceRule) }.getOrDefault(RecurrenceRule.NONE)
-    val categoryColor = remember(categories, task.category) {
-        categories.firstOrNull { it.name == task.category }?.colorHex ?: 0xFF2563EBL
-    }
     val isDark = isClayDarkTheme()
+    val categoryColor = remember(categories, task.category, isDark) {
+        categories.firstOrNull { it.name == task.category }?.colorHex?.let { Color(it) }
+            ?: if (isDark) ClayVioletDark else ClayViolet
+    }
     val rawAccent = when {
         prioEnum == TaskPriority.URGENT -> if (isDark) ClayCoralDark else ClayCoral
         isOverdue -> if (isDark) ClayCoralDark else ClayCoral
         prioEnum == TaskPriority.HIGH -> if (isDark) ClayPeachDark else ClayPeach
-        else -> Color(categoryColor)
+        else -> categoryColor
     }
     val accent = readableClayAccent(rawAccent)
 
@@ -168,7 +169,7 @@ fun TaskExpandableCard(
                                 modifier = Modifier
                                     .size(8.dp)
                                     .clip(CircleShape)
-                                    .background(Color(categoryColor))
+                                    .background(categoryColor)
                             )
                             Text(
                                 text = task.category,
