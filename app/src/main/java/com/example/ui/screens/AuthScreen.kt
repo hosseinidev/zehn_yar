@@ -45,7 +45,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -59,8 +59,14 @@ import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.credentials.exceptions.GetCredentialException
 import androidx.credentials.exceptions.NoCredentialException
-import com.example.ui.theme.LiquidAmbientBackground
-import com.example.ui.theme.LiquidGlassCard
+import com.example.ui.theme.ClayAmbientBackground
+import com.example.ui.theme.ClayCard
+import com.example.ui.theme.ClayDotBadge
+import com.example.ui.theme.ClayPrimaryButton
+import com.example.ui.theme.ClayViolet
+import com.example.ui.theme.ClayVioletDark
+import com.example.ui.theme.ClayVioletDarkHero
+import com.example.ui.theme.isClayDarkTheme
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
@@ -184,7 +190,10 @@ fun AuthScreen(
         }
     }
 
-    LiquidAmbientBackground(modifier = modifier) {
+    val isDark = isClayDarkTheme()
+    val accentViolet = if (isDark) ClayVioletDark else ClayViolet
+
+    ClayAmbientBackground(modifier = modifier) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -198,27 +207,17 @@ fun AuthScreen(
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState()),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(64.dp)
-                        .clip(CircleShape)
-                        .background(
-                            Brush.linearGradient(
-                                colors = listOf(
-                                    MaterialTheme.colorScheme.primary,
-                                    MaterialTheme.colorScheme.secondary
-                                )
-                            )
-                        ),
-                    contentAlignment = Alignment.Center
+                ClayDotBadge(
+                    color = if (isDark) ClayVioletDarkHero else ClayViolet,
+                    size = 76.dp
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.AutoAwesome,
                         contentDescription = "لوگوی ذهن‌یار",
-                        tint = MaterialTheme.colorScheme.onPrimary,
-                        modifier = Modifier.size(40.dp)
+                        tint = Color.White,
+                        modifier = Modifier.size(38.dp)
                     )
                 }
 
@@ -241,9 +240,9 @@ fun AuthScreen(
                     )
                 }
 
-                LiquidGlassCard(
+                ClayCard(
                     elevated = true,
-                    shape = RoundedCornerShape(24.dp),
+                    shape = RoundedCornerShape(28.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
@@ -283,9 +282,9 @@ fun AuthScreen(
                 }
             }
 
-            Button(
+            ClayPrimaryButton(
                 onClick = {
-                    if (isLoading) return@Button
+                    if (isLoading) return@ClayPrimaryButton
                     isLoading = true
                     errorMessage = null
                     scope.launch {
@@ -297,29 +296,25 @@ fun AuthScreen(
                     }
                 },
                 enabled = !isLoading,
-                shape = RoundedCornerShape(18.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary
-                ),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(54.dp)
+                    .height(56.dp)
                     .testTag("google_sign_in_button")
             ) {
                 if (isLoading) {
                     CircularProgressIndicator(
                         modifier = Modifier.size(22.dp),
                         strokeWidth = 2.5.dp,
-                        color = MaterialTheme.colorScheme.onPrimary
+                        color = Color.White
                     )
                     Spacer(Modifier.width(10.dp))
-                    Text("در حال اتصال به حساب گوگل...")
+                    Text("در حال اتصال به حساب گوگل...", color = Color.White)
                 } else {
                     Text(
                         text = "ورود با حساب گوگل",
                         style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White
                     )
                 }
             }
@@ -334,24 +329,23 @@ private fun AuthFeatureRow(
     title: String,
     subtitle: String
 ) {
+    val isDark = isClayDarkTheme()
+    val accentViolet = if (isDark) ClayVioletDark else ClayViolet
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.Top,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Surface(
-            color = MaterialTheme.colorScheme.primaryContainer,
-            shape = RoundedCornerShape(12.dp),
-            modifier = Modifier.size(40.dp)
+        ClayDotBadge(
+            color = accentViolet,
+            size = 42.dp
         ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(20.dp)
-                )
-            }
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = Color.White,
+                modifier = Modifier.size(20.dp)
+            )
         }
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(

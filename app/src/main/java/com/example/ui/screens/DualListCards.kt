@@ -37,14 +37,11 @@ import androidx.compose.material.icons.rounded.PriorityHigh
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.Snooze
 import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -57,6 +54,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -74,8 +72,19 @@ import com.example.core.data.db.TaskStatus
 import com.example.core.data.prefs.ReminderAlertMode
 import com.example.core.data.prefs.UserPreferences
 import com.example.core.time.JalaliCalendar
-import com.example.ui.theme.LiquidGlassCard
-import com.example.ui.theme.readableAccentColor
+import com.example.ui.theme.ClayCard
+import com.example.ui.theme.ClayCoral
+import com.example.ui.theme.ClayCoralDark
+import com.example.ui.theme.ClayDotBadge
+import com.example.ui.theme.ClayInsetWell
+import com.example.ui.theme.ClayPeach
+import com.example.ui.theme.ClayPeachDark
+import com.example.ui.theme.ClayPill
+import com.example.ui.theme.ClayTonalButton
+import com.example.ui.theme.ClayViolet
+import com.example.ui.theme.ClayVioletDark
+import com.example.ui.theme.isClayDarkTheme
+import com.example.ui.theme.readableClayAccent
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -109,18 +118,19 @@ fun TaskExpandableCard(
     val categoryColor = remember(categories, task.category) {
         categories.firstOrNull { it.name == task.category }?.colorHex ?: 0xFF2563EBL
     }
+    val isDark = isClayDarkTheme()
     val rawAccent = when {
-        prioEnum == TaskPriority.URGENT -> MaterialTheme.colorScheme.error
-        isOverdue -> MaterialTheme.colorScheme.error
-        prioEnum == TaskPriority.HIGH -> MaterialTheme.colorScheme.tertiary
+        prioEnum == TaskPriority.URGENT -> if (isDark) ClayCoralDark else ClayCoral
+        isOverdue -> if (isDark) ClayCoralDark else ClayCoral
+        prioEnum == TaskPriority.HIGH -> if (isDark) ClayPeachDark else ClayPeach
         else -> Color(categoryColor)
     }
-    val accent = readableAccentColor(rawAccent)
+    val accent = readableClayAccent(rawAccent)
 
-    LiquidGlassCard(
+    ClayCard(
         accentColor = rawAccent,
         elevated = prioEnum == TaskPriority.URGENT || isOverdue,
-        shape = RoundedCornerShape(22.dp),
+        shape = RoundedCornerShape(24.dp),
         modifier = Modifier
             .fillMaxWidth()
             .widthIn(max = 860.dp)
@@ -304,38 +314,41 @@ fun TaskExpandableCard(
 
                     // Move between lists & categories right inside task card
                     if (customLists.size > 1) {
-                        Text("انتقال به فهرست:", style = MaterialTheme.typography.labelMedium)
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("انتقال به فهرست:", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             customLists.forEach { l ->
-                                FilterChip(
+                                ClayPill(
                                     selected = task.listType == l.listKey,
-                                    onClick = { if (task.listType != l.listKey) onMoveToList(l.listKey) },
-                                    label = {
-                                        Text(
-                                            text = l.title,
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                )
+                                    color = if (isDark) ClayVioletDark else ClayViolet,
+                                    onClick = { if (task.listType != l.listKey) onMoveToList(l.listKey) }
+                                ) {
+                                    Text(
+                                        text = l.title,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                             }
                         }
                     }
 
                     if (categories.isNotEmpty()) {
-                        Text("دسته‌بندی:", style = MaterialTheme.typography.labelMedium)
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("دسته‌بندی:", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             categories.forEach { c ->
-                                FilterChip(
+                                ClayPill(
                                     selected = task.category == c.name,
-                                    onClick = { if (task.category != c.name) onMoveToCategory(c.name) },
-                                    label = { Text(c.name) }
-                                )
+                                    color = Color(c.colorHex),
+                                    onClick = { if (task.category != c.name) onMoveToCategory(c.name) }
+                                ) {
+                                    Text(c.name, style = MaterialTheme.typography.labelMedium)
+                                }
                             }
                         }
                     }
 
-                    HorizontalDivider()
+                    Spacer(Modifier.size(4.dp))
 
                     subSteps.forEach { step ->
                         Row(
@@ -356,13 +369,37 @@ fun TaskExpandableCard(
                     }
 
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        OutlinedTextField(
-                            value = newStepText,
-                            onValueChange = { newStepText = it },
-                            placeholder = { Text("افزودن یک قدم کوچک...") },
-                            singleLine = true,
-                            modifier = Modifier.weight(1f)
-                        )
+                        ClayInsetWell(
+                            shape = RoundedCornerShape(18.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                contentAlignment = Alignment.CenterStart
+                            ) {
+                                if (newStepText.isEmpty()) {
+                                    Text(
+                                        text = "افزودن یک قدم کوچک...",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                BasicTextField(
+                                    value = newStepText,
+                                    onValueChange = { newStepText = it },
+                                    singleLine = true,
+                                    textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    ),
+                                    cursorBrush = SolidColor(if (isDark) ClayVioletDark else ClayViolet),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                        }
                         Spacer(Modifier.width(6.dp))
                         IconButton(
                             onClick = {
@@ -375,7 +412,7 @@ fun TaskExpandableCard(
                                 .size(48.dp)
                                 .testTag("add_substep_${task.id}")
                         ) {
-                            Icon(Icons.Rounded.Add, contentDescription = "افزودن مرحله")
+                            Icon(Icons.Rounded.Add, contentDescription = "افزودن مرحله", tint = MaterialTheme.colorScheme.primary)
                         }
                     }
 
@@ -384,12 +421,10 @@ fun TaskExpandableCard(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        OutlinedButton(
+                        ClayTonalButton(
                             onClick = onBreakDownAi,
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                            modifier = Modifier
-                                .widthIn(min = 132.dp)
-                                .heightIn(min = 48.dp)
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                            modifier = Modifier.widthIn(min = 132.dp)
                         ) {
                             Icon(Icons.Rounded.AutoFixHigh, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
@@ -401,12 +436,10 @@ fun TaskExpandableCard(
                                 textAlign = TextAlign.Center
                             )
                         }
-                        OutlinedButton(
+                        ClayTonalButton(
                             onClick = onEditTask,
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                            modifier = Modifier
-                                .widthIn(min = 132.dp)
-                                .heightIn(min = 48.dp)
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                            modifier = Modifier.widthIn(min = 132.dp)
                         ) {
                             Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
@@ -466,19 +499,20 @@ fun ReminderGlassCard(
     val isOverdueReminder = reminder.isActive && !reminder.isFired && reminder.triggerAtUtc < nowUtc
     val isInexactSchedule = reminder.isActive && reminder.schedulingState == "SCHEDULED_INEXACT"
     val isFailedSchedule = reminder.isActive && reminder.schedulingState == "FAILED"
+    val isDark = isClayDarkTheme()
     val rawAccent = when {
-        isFailedSchedule || isInexactSchedule -> MaterialTheme.colorScheme.error
-        prio == TaskPriority.URGENT || alertMode == ReminderAlertMode.PERSISTENT_URGENT -> MaterialTheme.colorScheme.error
-        isOverdueReminder -> MaterialTheme.colorScheme.error
-        isUrgentOrImportant -> MaterialTheme.colorScheme.tertiary
-        else -> MaterialTheme.colorScheme.primary
+        isFailedSchedule || isInexactSchedule -> if (isDark) ClayCoralDark else ClayCoral
+        prio == TaskPriority.URGENT || alertMode == ReminderAlertMode.PERSISTENT_URGENT -> if (isDark) ClayCoralDark else ClayCoral
+        isOverdueReminder -> if (isDark) ClayCoralDark else ClayCoral
+        isUrgentOrImportant -> if (isDark) ClayPeachDark else ClayPeach
+        else -> if (isDark) ClayVioletDark else ClayViolet
     }
-    val accent = readableAccentColor(rawAccent)
+    val accent = readableClayAccent(rawAccent)
 
-    LiquidGlassCard(
+    ClayCard(
         accentColor = rawAccent,
         elevated = (isUrgentOrImportant || isOverdueReminder || isInexactSchedule || isFailedSchedule) && reminder.isActive,
-        shape = RoundedCornerShape(22.dp),
+        shape = RoundedCornerShape(24.dp),
         modifier = Modifier
             .fillMaxWidth()
             .widthIn(max = 860.dp),
@@ -491,23 +525,20 @@ fun ReminderGlassCard(
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Surface(
-                    color = accent.copy(alpha = 0.18f),
-                    contentColor = accent,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.size(42.dp)
+                ClayDotBadge(
+                    color = if (reminder.isActive) rawAccent else MaterialTheme.colorScheme.surfaceVariant,
+                    size = 42.dp
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = when {
-                                !reminder.isActive -> Icons.Rounded.NotificationsOff
-                                isUrgentOrImportant -> Icons.Rounded.PriorityHigh
-                                else -> Icons.Rounded.NotificationsActive
-                            },
-                            contentDescription = null,
-                            tint = if (reminder.isActive) accent else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
+                    Icon(
+                        imageVector = when {
+                            !reminder.isActive -> Icons.Rounded.NotificationsOff
+                            isUrgentOrImportant -> Icons.Rounded.PriorityHigh
+                            else -> Icons.Rounded.NotificationsActive
+                        },
+                        contentDescription = null,
+                        tint = if (reminder.isActive) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp)
+                    )
                 }
                 Spacer(Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {

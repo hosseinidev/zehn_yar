@@ -53,7 +53,8 @@ import com.example.core.data.prefs.AiProviderId
 import com.example.core.data.prefs.LastKnownWorkingAiConfig
 import com.example.core.data.prefs.UserPreferences
 import com.example.core.data.prefs.UserPreferencesRepository
-import com.example.ui.theme.LiquidGlassCard
+import com.example.ui.theme.ClayCard
+import com.example.ui.theme.ClayPrimaryButton
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -100,7 +101,7 @@ fun LazyListScope.settingsAiProvidersSection(
 ) {
     // 4a. Primary Provider Selector & Security Banner
     item(key = "ai_primary_selector") {
-        LiquidGlassCard(
+        ClayCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .widthIn(max = 860.dp)
@@ -325,7 +326,7 @@ fun LazyListScope.settingsAiProvidersSection(
         var geminiLoading by remember { mutableStateOf(false) }
         var geminiStatus by remember { mutableStateOf<String?>(null) }
 
-        LiquidGlassCard(
+        ClayCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .widthIn(max = 860.dp)
@@ -415,7 +416,7 @@ fun LazyListScope.settingsAiProvidersSection(
         var openRouterLoading by remember { mutableStateOf(false) }
         var openRouterStatus by remember { mutableStateOf<String?>(null) }
 
-        LiquidGlassCard(
+        ClayCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .widthIn(max = 860.dp)
@@ -531,7 +532,7 @@ fun LazyListScope.settingsAiProvidersSection(
         var ollamaLoading by remember { mutableStateOf(false) }
         var ollamaStatus by remember { mutableStateOf<String?>(null) }
 
-        LiquidGlassCard(
+        ClayCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .widthIn(max = 860.dp)
@@ -605,7 +606,7 @@ fun LazyListScope.settingsAiProvidersSection(
                     }
                 }
 
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+                Spacer(Modifier.height(6.dp))
 
                 // Local Ollama
                 Row(
@@ -674,7 +675,7 @@ fun LazyListScope.settingsAiProvidersSection(
                     }
                 }
 
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+                Spacer(Modifier.height(6.dp))
 
                 // Built-in Firebase Gemini (Optional)
                 Row(
@@ -709,11 +710,11 @@ fun LazyListScope.settingsAiProvidersSection(
                     }
                 }
 
-                Button(
+                ClayPrimaryButton(
                     onClick = onSaveAiClick,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 48.dp)
+                        .heightIn(min = 52.dp)
                         .testTag("save_ai_settings_button")
                 ) {
                     Text("ذخیره تنظیمات هوش مصنوعی")

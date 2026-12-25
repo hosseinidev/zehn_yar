@@ -63,7 +63,12 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.core.time.JalaliCalendar
 import com.example.core.time.JalaliDate
-import com.example.ui.theme.LiquidGlassCard
+import com.example.ui.theme.ClayCard
+import com.example.ui.theme.ClayPill
+import com.example.ui.theme.ClayPrimaryButton
+import com.example.ui.theme.ClayViolet
+import com.example.ui.theme.ClayVioletDark
+import com.example.ui.theme.isClayDarkTheme
 import java.util.Calendar
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -97,11 +102,14 @@ fun LiquidJalaliDatePickerDialog(
     val monthName = JalaliDate.PERSIAN_MONTHS.getOrElse(viewMonth - 1) { "" }
     val yearStr = if (usePersianDigits) JalaliCalendar.toPersianDigits(viewYear.toString()) else viewYear.toString()
 
+    val isDark = isClayDarkTheme()
+    val accentViolet = if (isDark) ClayVioletDark else ClayViolet
+
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
-        LiquidGlassCard(
+        ClayCard(
             elevated = true,
             shape = RoundedCornerShape(28.dp),
             modifier = Modifier
@@ -153,8 +161,8 @@ fun LiquidJalaliDatePickerDialog(
                     }
                 }
 
-                // Quick Relative Jump Chips
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                // Quick Relative Jump Clay Pills
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf(0 to "امروز", 1 to "فردا", 2 to "پس‌فردا", 7 to "هفته بعد").forEach { (off, label) ->
                         val target = remember(off, timeZoneId) {
                             JalaliCalendar.fromUtcMillis(
@@ -163,17 +171,17 @@ fun LiquidJalaliDatePickerDialog(
                             )
                         }
                         val isCur = selectedYear == target.year && selectedMonth == target.month && selectedDay == target.day
-                        FilterChip(
+                        ClayPill(
                             selected = isCur,
+                            color = accentViolet,
                             onClick = {
                                 selectedYear = target.year
                                 selectedMonth = target.month
                                 selectedDay = target.day
                                 viewYear = target.year
                                 viewMonth = target.month
-                            },
-                            label = { Text(label) }
-                        )
+                            }
+                        ) { Text(label, style = MaterialTheme.typography.labelMedium) }
                     }
                 }
 
@@ -298,7 +306,7 @@ fun LiquidJalaliDatePickerDialog(
                 ) {
                     TextButton(onClick = onDismiss) { Text("لغو") }
                     Spacer(Modifier.width(8.dp))
-                    Button(
+                    ClayPrimaryButton(
                         onClick = {
                             onDateSelected(selectedYear, selectedMonth, selectedDay)
                             onDismiss()
@@ -338,7 +346,9 @@ fun LiquidTimePickerDialog(
                 initialMinute = selectedMinute,
                 is24Hour = true
             )
-            LiquidGlassCard(
+            val isDark = isClayDarkTheme()
+            val accentViolet = if (isDark) ClayVioletDark else ClayViolet
+            ClayCard(
                 elevated = true,
                 shape = RoundedCornerShape(28.dp),
                 modifier = Modifier
@@ -389,22 +399,22 @@ fun LiquidTimePickerDialog(
                         }
                     }
 
-                    // Quick Preset Bar
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    // Quick Preset Clay Pills
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         listOf(
                             8 to 0, 10 to 0, 12 to 30, 15 to 0, 18 to 0, 20 to 0, 22 to 0
                         ).forEach { (h, m) ->
                             val raw = "%02d:%02d".format(h, m)
                             val label = if (usePersianDigits) JalaliCalendar.toPersianDigits(raw) else raw
-                            FilterChip(
+                            ClayPill(
                                 selected = state.hour == h && state.minute == m,
+                                color = accentViolet,
                                 onClick = {
                                     selectedHour = h
                                     selectedMinute = m
                                     pickerSeed++
-                                },
-                                label = { Text(label) }
-                            )
+                                }
+                            ) { Text(label, style = MaterialTheme.typography.labelMedium) }
                         }
                     }
 
@@ -445,7 +455,7 @@ fun LiquidTimePickerDialog(
                         Row {
                             TextButton(onClick = onDismiss) { Text("لغو") }
                             Spacer(Modifier.width(8.dp))
-                            Button(
+                            ClayPrimaryButton(
                                 onClick = {
                                     onTimeSelected(state.hour, state.minute)
                                     onDismiss()

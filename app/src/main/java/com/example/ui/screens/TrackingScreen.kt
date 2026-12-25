@@ -1,6 +1,8 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -25,7 +27,6 @@ import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -45,10 +46,22 @@ import androidx.compose.ui.unit.dp
 import com.example.core.data.db.TaskStatus
 import com.example.core.time.JalaliCalendar
 import com.example.ui.MainUiState
-import com.example.ui.theme.LiquidAmbientBackground
-import com.example.ui.theme.LiquidGlassCard
-import com.example.ui.theme.liquidGlassTopBarColors
-import com.example.ui.theme.readableAccentColor
+import com.example.ui.theme.ClayAmbientBackground
+import com.example.ui.theme.ClayCard
+import com.example.ui.theme.ClayCoral
+import com.example.ui.theme.ClayCoralDark
+import com.example.ui.theme.ClayDotBadge
+import com.example.ui.theme.ClayInsetWell
+import com.example.ui.theme.ClayMint
+import com.example.ui.theme.ClayMintDark
+import com.example.ui.theme.ClayMintText
+import com.example.ui.theme.ClayPeach
+import com.example.ui.theme.ClayPeachDark
+import com.example.ui.theme.ClayTopBarColors
+import com.example.ui.theme.ClayViolet
+import com.example.ui.theme.ClayVioletDark
+import com.example.ui.theme.isClayDarkTheme
+import com.example.ui.theme.readableClayAccent
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -58,6 +71,12 @@ fun TrackingScreen(
     onDeleteMemoryFact: (Long) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val isDark = isClayDarkTheme()
+    val mintColor = if (isDark) ClayMintDark else ClayMint
+    val violetColor = if (isDark) ClayVioletDark else ClayViolet
+    val peachColor = if (isDark) ClayPeachDark else ClayPeach
+    val coralColor = if (isDark) ClayCoralDark else ClayCoral
+
     val prefs = uiState.prefs
     val completedTasksCount = remember(uiState.tasks) {
         uiState.tasks.count { it.status == TaskStatus.DONE.name }
@@ -70,16 +89,16 @@ fun TrackingScreen(
     val planSlotsNonBreak = uiState.todayPlanSlots.filter { it.slotType != "BREAK" }
     val planDoneCount = planSlotsNonBreak.count { it.isCompleted }
     val planRatio = if (planSlotsNonBreak.isNotEmpty()) {
-        planDoneCount.toFloat() / planSlotsNonBreak.size.toFloat()
+        (planDoneCount.toFloat() / planSlotsNonBreak.size.toFloat()).coerceIn(0f, 1f)
     } else 0f
 
-    LiquidAmbientBackground {
+    ClayAmbientBackground {
         Scaffold(
             containerColor = Color.Transparent,
             contentColor = MaterialTheme.colorScheme.onBackground,
             topBar = {
                 TopAppBar(
-                    colors = liquidGlassTopBarColors(),
+                    colors = ClayTopBarColors(),
                     title = {
                         Text(
                             "روند آرام و حافظه دستیار",
@@ -130,34 +149,34 @@ fun TrackingScreen(
                             icon = Icons.Rounded.CheckCircle,
                             label = "کارهای انجام‌شده",
                             value = JalaliCalendar.toPersianDigits(completedTasksCount.toString()),
-                            accentColor = MaterialTheme.colorScheme.secondary,
+                            accentColor = mintColor,
                             modifier = Modifier.weight(1f)
                         )
                         MetricTile(
                             icon = Icons.Rounded.Timer,
                             label = "دقایق تمرکز",
                             value = JalaliCalendar.toPersianDigits(totalFocusMinutes.toString()),
-                            accentColor = MaterialTheme.colorScheme.primary,
+                            accentColor = violetColor,
                             modifier = Modifier.weight(1f)
                         )
                         MetricTile(
                             icon = Icons.Rounded.Psychology,
                             label = "در انتظار اقدام",
                             value = JalaliCalendar.toPersianDigits(openTasksCount.toString()),
-                            accentColor = MaterialTheme.colorScheme.tertiary,
+                            accentColor = peachColor,
                             modifier = Modifier.weight(1f)
                         )
                     }
                 }
 
                 item(key = "plan_progress", contentType = "progress") {
-                    LiquidGlassCard(
-                        shape = MaterialTheme.shapes.medium,
+                    ClayCard(
+                        shape = RoundedCornerShape(24.dp),
                         modifier = Modifier
                             .fillMaxWidth()
                             .widthIn(max = 860.dp)
                     ) {
-                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -174,18 +193,24 @@ fun TrackingScreen(
                                 Text(
                                     text = JalaliCalendar.toPersianDigits("$planDoneCount از ${planSlotsNonBreak.size}"),
                                     style = MaterialTheme.typography.labelLarge,
-                                    color = MaterialTheme.colorScheme.primary,
+                                    color = if (isDark) ClayMintDark else ClayMintText,
                                     fontWeight = FontWeight.Bold
                                 )
                             }
-                            LinearProgressIndicator(
-                                progress = { planRatio },
-                                trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                            ClayInsetWell(
+                                shape = RoundedCornerShape(50),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(10.dp)
-                                    .clip(RoundedCornerShape(50))
-                            )
+                                    .height(14.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth(planRatio)
+                                        .height(14.dp)
+                                        .clip(RoundedCornerShape(50))
+                                        .background(mintColor, RoundedCornerShape(50))
+                                )
+                            }
                             Text(
                                 text = "اگر امروز کمتر پیش رفت، کاملاً طبیعی است؛ برنامه فردا با انرژی واقعی تو تنظیم می‌شود.",
                                 style = MaterialTheme.typography.bodySmall,
@@ -203,7 +228,12 @@ fun TrackingScreen(
                         verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Rounded.Memory, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            ClayDotBadge(
+                                color = violetColor,
+                                size = 26.dp,
+                                icon = Icons.Rounded.Memory,
+                                contentDescription = null
+                            )
                             Spacer(Modifier.width(8.dp))
                             Text(
                                 "حافظه ساختاریافته دستیار",
@@ -222,8 +252,8 @@ fun TrackingScreen(
 
                 if (uiState.memoryFacts.isEmpty()) {
                     item(key = "memory_empty", contentType = "empty") {
-                        LiquidGlassCard(
-                            shape = MaterialTheme.shapes.medium,
+                        ClayCard(
+                            shape = RoundedCornerShape(22.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .widthIn(max = 860.dp)
@@ -242,8 +272,8 @@ fun TrackingScreen(
                         key = { "mem_${it.id}" },
                         contentType = { "memory_fact" }
                     ) { fact ->
-                        LiquidGlassCard(
-                            shape = MaterialTheme.shapes.medium,
+                        ClayCard(
+                            shape = RoundedCornerShape(22.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .widthIn(max = 860.dp)
@@ -251,7 +281,7 @@ fun TrackingScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(12.dp),
+                                    .padding(14.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
@@ -313,12 +343,11 @@ fun TrackingScreen(
                         key = { "usage_${it.id}" },
                         contentType = { "usage_log" }
                     ) { log ->
-                        val statusColor = readableAccentColor(
-                            if (log.success) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.error
-                        )
-                        LiquidGlassCard(
-                            accentColor = if (log.success) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.error,
-                            shape = MaterialTheme.shapes.medium,
+                        val statusAccent = if (log.success) mintColor else coralColor
+                        val statusColor = readableClayAccent(statusAccent)
+                        ClayCard(
+                            accentColor = statusAccent,
+                            shape = RoundedCornerShape(22.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .widthIn(max = 860.dp)
@@ -326,10 +355,12 @@ fun TrackingScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(12.dp),
+                                    .padding(14.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
+                                ClayDotBadge(color = statusAccent, size = 12.dp)
+                                Spacer(Modifier.width(10.dp))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         text = "${log.providerId} • ${log.modelId}",
@@ -371,19 +402,24 @@ private fun MetricTile(
     accentColor: Color,
     modifier: Modifier = Modifier
 ) {
-    LiquidGlassCard(
+    ClayCard(
         modifier = modifier,
         accentColor = accentColor,
-        shape = MaterialTheme.shapes.medium
+        shape = RoundedCornerShape(24.dp)
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(12.dp),
+                .padding(14.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(4.dp)
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Icon(icon, contentDescription = null, tint = readableAccentColor(accentColor), modifier = Modifier.size(22.dp))
+            ClayDotBadge(
+                color = accentColor,
+                size = 36.dp,
+                icon = icon,
+                contentDescription = null
+            )
             Text(
                 value,
                 style = MaterialTheme.typography.headlineSmall,
@@ -403,4 +439,3 @@ private fun MetricTile(
         }
     }
 }
-

@@ -115,11 +115,20 @@ import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.TodayScreen
 import com.example.ui.screens.TrackingScreen
 import com.example.ui.screens.signOutUser
-import com.example.ui.theme.LiquidAmbientBackground
-import com.example.ui.theme.LiquidGlassCard
-import com.example.ui.theme.LiquidGlassPill
+import com.example.ui.theme.ClayAmbientBackground
+import com.example.ui.theme.ClayBottomDock
+import com.example.ui.theme.ClayCard
+import com.example.ui.theme.ClayDockItem
+import com.example.ui.theme.ClayDotBadge
+import com.example.ui.theme.ClayMint
+import com.example.ui.theme.ClayPill
+import com.example.ui.theme.ClayPrimaryButton
+import com.example.ui.theme.ClayTonalButton
+import com.example.ui.theme.ClayViolet
+import com.example.ui.theme.ClayVioletDarkHero
 import com.example.ui.theme.ZehnYarTheme
-import com.example.ui.theme.liquidGlassBorder
+import com.example.ui.theme.clayBorder
+import com.example.ui.theme.isClayDarkTheme
 import com.google.firebase.Firebase
 import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
@@ -683,9 +692,11 @@ fun ZehnYarAppShell(
 
     // ForegroundReminderAlarmDialog is now rendered globally before subscreen early returns above.
 
-    LiquidAmbientBackground {
+    ClayAmbientBackground {
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val useRail = maxWidth >= 600.dp
+            val isDark = isClayDarkTheme()
+            val showFab = currentTab == AppTab.TODAY || currentTab == AppTab.LISTS || currentTab == AppTab.NOTES
 
             Scaffold(
                 contentWindowInsets = WindowInsets.safeDrawing,
@@ -694,53 +705,40 @@ fun ZehnYarAppShell(
                 snackbarHost = { SnackbarHost(snackbarHostState) },
                 bottomBar = {
                     if (!useRail) {
-                        NavigationBar(
-                            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.80f),
-                            contentColor = MaterialTheme.colorScheme.onSurface,
-                            tonalElevation = 0.dp,
-                            modifier = Modifier.border(
-                                liquidGlassBorder(width = 1.dp),
-                                RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
-                            )
-                        ) {
-                            AppTab.entries.forEach { tab ->
+                        ClayBottomDock(
+                            items = AppTab.entries.map { tab ->
                                 val selected = currentTab == tab
-                                NavigationBarItem(
+                                ClayDockItem(
+                                    label = tab.labelFa,
+                                    icon = if (selected) tab.selectedIcon else tab.unselectedIcon,
                                     selected = selected,
+                                    testTag = "nav_tab_${tab.route}",
                                     onClick = {
                                         openListsRemindersTab = false
                                         listsShowingReminders = false
                                         currentTab = tab
-                                    },
-                                    colors = NavigationBarItemDefaults.colors(
-                                        selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                        selectedTextColor = MaterialTheme.colorScheme.primary,
-                                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        indicatorColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f)
-                                    ),
-                                    icon = {
-                                        Icon(
-                                            if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                            contentDescription = tab.labelFa
-                                        )
-                                    },
-                                    label = {
-                                        Text(
-                                            text = tab.labelFa,
-                                            maxLines = 1,
-                                            softWrap = false,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    },
-                                    modifier = Modifier.testTag("nav_tab_${tab.route}")
+                                    }
                                 )
-                            }
-                        }
+                            },
+                            showFab = showFab,
+                            onFabClick = {
+                                when {
+                                    currentTab == AppTab.NOTES -> showQuickAddNote = true
+                                    currentTab == AppTab.LISTS && listsShowingReminders -> showReminderEditor = true
+                                    else -> taskEditorListKey = TaskListType.PRIMARY_FOCUS.name
+                                }
+                            },
+                            fabContentDescription = when {
+                                currentTab == AppTab.NOTES -> "ثبت سریع یادداشت"
+                                currentTab == AppTab.LISTS && listsShowingReminders -> "ثبت سریع یادآور"
+                                else -> "ثبت سریع کار"
+                            },
+                            fabTestTag = "main_fab_quick_add"
+                        )
                     }
                 },
                 floatingActionButton = {
-                    if (currentTab == AppTab.TODAY || currentTab == AppTab.LISTS || currentTab == AppTab.NOTES) {
+                    if (useRail && showFab) {
                         FloatingActionButton(
                             onClick = {
                                 when {
@@ -749,11 +747,12 @@ fun ZehnYarAppShell(
                                     else -> taskEditorListKey = TaskListType.PRIMARY_FOCUS.name
                                 }
                             },
-                            shape = RoundedCornerShape(18.dp),
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                            shape = androidx.compose.foundation.shape.CircleShape,
+                            containerColor = if (isDark) ClayVioletDarkHero else ClayViolet,
+                            contentColor = Color.White,
                             modifier = Modifier
-                                .border(liquidGlassBorder(MaterialTheme.colorScheme.primary), RoundedCornerShape(18.dp))
+                                .size(58.dp)
+                                .border(clayBorder(width = 1.2.dp, isHero = true), androidx.compose.foundation.shape.CircleShape)
                                 .testTag("main_fab_quick_add")
                         ) {
                             Icon(
@@ -775,11 +774,15 @@ fun ZehnYarAppShell(
                 ) {
                     if (useRail) {
                         NavigationRail(
-                            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.76f),
-                            contentColor = MaterialTheme.colorScheme.onSurface
+                            containerColor = MaterialTheme.colorScheme.surface,
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier
+                                .padding(start = 8.dp, top = 8.dp, bottom = 8.dp)
+                                .border(clayBorder(width = 1.dp), RoundedCornerShape(28.dp))
                         ) {
                             AppTab.entries.forEach { tab ->
                                 val selected = currentTab == tab
+                                val activeViolet = if (isDark) ClayVioletDarkHero else ClayViolet
                                 NavigationRailItem(
                                     selected = selected,
                                     onClick = {
@@ -788,11 +791,11 @@ fun ZehnYarAppShell(
                                         currentTab = tab
                                     },
                                     colors = androidx.compose.material3.NavigationRailItemDefaults.colors(
-                                        selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                        selectedTextColor = MaterialTheme.colorScheme.primary,
+                                        selectedIconColor = Color.White,
+                                        selectedTextColor = if (isDark) MaterialTheme.colorScheme.primary else ClayViolet,
                                         unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
                                         unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        indicatorColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f)
+                                        indicatorColor = activeViolet
                                     ),
                                     icon = {
                                         Icon(
@@ -955,7 +958,7 @@ private fun ForegroundReminderAlarmDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
-        LiquidGlassCard(
+        ClayCard(
             accentColor = accent,
             elevated = true,
             shape = RoundedCornerShape(28.dp),
@@ -968,17 +971,17 @@ private fun ForegroundReminderAlarmDialog(
                 modifier = Modifier
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
-                    .padding(20.dp),
+                    .padding(22.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Alarm,
-                    contentDescription = null,
-                    tint = accent,
-                    modifier = Modifier.size(40.dp)
+                ClayDotBadge(
+                    color = accent,
+                    size = 64.dp,
+                    icon = Icons.Rounded.Alarm,
+                    contentDescription = "آلارم"
                 )
-                LiquidGlassPill(color = accent, selected = true) {
+                ClayPill(color = accent, selected = true) {
                     Text(
                         text = "یادآور ${prio.labelFa} • $timeLabel",
                         style = MaterialTheme.typography.labelLarge
@@ -1000,15 +1003,10 @@ private fun ForegroundReminderAlarmDialog(
                     )
                 }
 
-                Button(
+                ClayPrimaryButton(
                     onClick = onMarkDone,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.secondary,
-                        contentColor = MaterialTheme.colorScheme.onSecondary
-                    ),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 50.dp)
                         .testTag("fg_alarm_complete_button")
                 ) {
                     Icon(Icons.Rounded.CheckCircle, contentDescription = null)
@@ -1022,11 +1020,9 @@ private fun ForegroundReminderAlarmDialog(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     listOf(5 to "۵ دقیقه دیگر", 10 to "۱۰ دقیقه دیگر", 30 to "۳۰ دقیقه دیگر").forEach { (mins, label) ->
-                        FilledTonalButton(
+                        ClayTonalButton(
                             onClick = { onSnooze(mins) },
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("fg_alarm_snooze_${mins}_button")
+                            modifier = Modifier.testTag("fg_alarm_snooze_${mins}_button")
                         ) {
                             Icon(Icons.Rounded.Snooze, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
@@ -1040,21 +1036,17 @@ private fun ForegroundReminderAlarmDialog(
                     horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    OutlinedButton(
+                    ClayTonalButton(
                         onClick = onDismiss,
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("fg_alarm_dismiss_button")
+                        modifier = Modifier.testTag("fg_alarm_dismiss_button")
                     ) {
                         Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
                         Text("بستن")
                     }
-                    OutlinedButton(
+                    ClayTonalButton(
                         onClick = onOpenDetails,
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("fg_alarm_open_button")
+                        modifier = Modifier.testTag("fg_alarm_open_button")
                     ) {
                         Icon(Icons.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))

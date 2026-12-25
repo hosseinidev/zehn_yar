@@ -80,9 +80,22 @@ import com.example.core.data.prefs.UserPreferences
 import com.example.core.data.prefs.UserPreferencesRepository
 import com.example.core.data.repo.ActiveOwnerResolver
 import com.example.core.time.JalaliCalendar
-import com.example.ui.theme.LiquidAmbientBackground
-import com.example.ui.theme.LiquidGlassCard
-import com.example.ui.theme.LiquidGlassPill
+import com.example.ui.theme.ClayAmbientBackground
+import com.example.ui.theme.ClayCard
+import com.example.ui.theme.ClayCoral
+import com.example.ui.theme.ClayCoralDark
+import com.example.ui.theme.ClayDotBadge
+import com.example.ui.theme.ClayInsetWell
+import com.example.ui.theme.ClayMint
+import com.example.ui.theme.ClayMintDark
+import com.example.ui.theme.ClayPeach
+import com.example.ui.theme.ClayPeachDark
+import com.example.ui.theme.ClayPill
+import com.example.ui.theme.ClayPrimaryButton
+import com.example.ui.theme.ClayTonalButton
+import com.example.ui.theme.ClayViolet
+import com.example.ui.theme.ClayVioletDark
+import com.example.ui.theme.isClayDarkTheme
 import com.example.ui.theme.ZehnYarTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -435,15 +448,18 @@ fun ReminderAlarmScreen(
     onDismiss: () -> Unit,
     onOpenInApp: () -> Unit
 ) {
+    val isDark = isClayDarkTheme()
     val accent = when (state.priority) {
-        TaskPriority.URGENT -> MaterialTheme.colorScheme.error
-        TaskPriority.HIGH -> MaterialTheme.colorScheme.tertiary
-        else -> MaterialTheme.colorScheme.primary
+        TaskPriority.URGENT -> if (isDark) ClayCoralDark else ClayCoral
+        TaskPriority.HIGH -> if (isDark) ClayPeachDark else ClayPeach
+        else -> if (isDark) ClayVioletDark else ClayViolet
     }
+    val mintAccent = if (isDark) ClayMintDark else ClayMint
+    val violetAccent = if (isDark) ClayVioletDark else ClayViolet
     val transition = rememberInfiniteTransition(label = "alarm_pulse")
     val pulseScale by transition.animateFloat(
         initialValue = 0.94f,
-        targetValue = 1.10f,
+        targetValue = 1.08f,
         animationSpec = infiniteRepeatable(
             animation = tween(durationMillis = 850),
             repeatMode = RepeatMode.Reverse
@@ -451,7 +467,7 @@ fun ReminderAlarmScreen(
         label = "pulse_scale"
     )
 
-    LiquidAmbientBackground {
+    ClayAmbientBackground {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -463,27 +479,24 @@ fun ReminderAlarmScreen(
         ) {
             Spacer(modifier = Modifier.height(8.dp))
 
-            // Pulsing Alarm Beacon
+            // Pulsing Clay Alarm Beacon
             Box(
                 modifier = Modifier
-                    .size(116.dp)
+                    .size(124.dp)
                     .scale(pulseScale)
-                    .background(accent.copy(alpha = 0.18f), CircleShape),
+                    .background(accent.copy(alpha = 0.16f), CircleShape),
                 contentAlignment = Alignment.Center
             ) {
-                Surface(
-                    shape = CircleShape,
-                    color = accent.copy(alpha = 0.24f),
-                    modifier = Modifier.size(84.dp)
+                ClayDotBadge(
+                    color = accent,
+                    size = 86.dp
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Rounded.Alarm,
-                            contentDescription = "آلارم یادآور",
-                            tint = accent,
-                            modifier = Modifier.size(44.dp)
-                        )
-                    }
+                    Icon(
+                        imageVector = Icons.Rounded.Alarm,
+                        contentDescription = "آلارم یادآور",
+                        tint = androidx.compose.ui.graphics.Color.White,
+                        modifier = Modifier.size(44.dp)
+                    )
                 }
             }
 
@@ -491,7 +504,7 @@ fun ReminderAlarmScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                LiquidGlassPill(color = accent, selected = true) {
+                ClayPill(color = accent, selected = true) {
                     Text(
                         text = if (state.isPreview) {
                             "پیش‌نمایش تمام‌صفحه"
@@ -502,7 +515,7 @@ fun ReminderAlarmScreen(
                     )
                 }
                 if (state.scheduledTimeLabel.isNotBlank()) {
-                    LiquidGlassPill(color = MaterialTheme.colorScheme.primary) {
+                    ClayPill(color = violetAccent, selected = false) {
                         Text(
                             text = state.scheduledTimeLabel,
                             style = MaterialTheme.typography.labelMedium
@@ -510,7 +523,7 @@ fun ReminderAlarmScreen(
                     }
                 }
                 if (state.snoozeCount > 0) {
-                    LiquidGlassPill(color = MaterialTheme.colorScheme.secondary) {
+                    ClayPill(color = mintAccent, selected = false) {
                         Text(
                             text = "تعویق ${JalaliCalendar.toPersianDigits(state.snoozeCount.toString())} بار",
                             style = MaterialTheme.typography.labelMedium
@@ -519,10 +532,11 @@ fun ReminderAlarmScreen(
                 }
             }
 
-            // Main Glass Alarm Card
-            LiquidGlassCard(
+            // Main Tactile Clay Alarm Card
+            ClayCard(
                 accentColor = accent,
                 elevated = true,
+                shape = RoundedCornerShape(28.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("alarm_screen_card")
@@ -530,7 +544,7 @@ fun ReminderAlarmScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(22.dp),
+                        .padding(24.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
@@ -549,9 +563,8 @@ fun ReminderAlarmScreen(
                     )
 
                     if (!state.taskTitle.isNullOrBlank()) {
-                        Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.10f),
+                        ClayInsetWell(
+                            shape = RoundedCornerShape(18.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(
@@ -561,7 +574,8 @@ fun ReminderAlarmScreen(
                                 Text(
                                     text = state.taskTitle,
                                     style = MaterialTheme.typography.titleSmall,
-                                    color = MaterialTheme.colorScheme.primary
+                                    color = violetAccent,
+                                    fontWeight = FontWeight.SemiBold
                                 )
                                 state.subSteps.forEachIndexed { idx, step ->
                                     Text(
@@ -576,27 +590,29 @@ fun ReminderAlarmScreen(
                 }
             }
 
-            // Primary Complete CTA
-            Button(
+            // Primary Mint Clay Complete CTA
+            ClayPrimaryButton(
                 onClick = onMarkDone,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.secondary,
-                    contentColor = MaterialTheme.colorScheme.onSecondary
-                ),
+                containerColor = mintAccent,
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 56.dp)
                     .testTag("alarm_complete_button")
             ) {
-                Icon(Icons.Rounded.CheckCircle, contentDescription = null)
+                Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = androidx.compose.ui.graphics.Color.White)
                 Spacer(Modifier.width(8.dp))
-                Text("انجام شد", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "انجام شد",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = androidx.compose.ui.graphics.Color.White
+                )
             }
 
             // Variable Snooze Choices
             Column(
                 modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Text(
@@ -610,11 +626,9 @@ fun ReminderAlarmScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     listOf(5 to "۵ دقیقه", 15 to "۱۵ دقیقه", 60 to "۱ ساعت").forEach { (mins, label) ->
-                        FilledTonalButton(
+                        ClayTonalButton(
                             onClick = { onSnooze(mins) },
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("alarm_snooze_${mins}_button")
+                            modifier = Modifier.testTag("alarm_snooze_${mins}_button")
                         ) {
                             Icon(Icons.Rounded.Snooze, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
@@ -630,21 +644,17 @@ fun ReminderAlarmScreen(
                 horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                OutlinedButton(
+                ClayTonalButton(
                     onClick = onDismiss,
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("alarm_dismiss_button")
+                    modifier = Modifier.testTag("alarm_dismiss_button")
                 ) {
                     Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
                     Text("بستن زنگ")
                 }
-                OutlinedButton(
+                ClayTonalButton(
                     onClick = onOpenInApp,
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("alarm_open_app_button")
+                    modifier = Modifier.testTag("alarm_open_app_button")
                 ) {
                     Icon(Icons.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))

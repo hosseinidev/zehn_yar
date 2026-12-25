@@ -61,8 +61,14 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.core.time.JalaliCalendar
-import com.example.ui.theme.LiquidGlassCard
-import com.example.ui.theme.liquidGlassSheetContainerColor
+import com.example.ui.theme.ClayCard
+import com.example.ui.theme.ClayPill
+import com.example.ui.theme.ClayPrimaryButton
+import com.example.ui.theme.ClaySheetContainerColor
+import com.example.ui.theme.ClayTonalButton
+import com.example.ui.theme.ClayViolet
+import com.example.ui.theme.ClayVioletDark
+import com.example.ui.theme.isClayDarkTheme
 import kotlinx.coroutines.delay
 
 @Composable
@@ -73,11 +79,11 @@ fun CalmEmptyState(
     onAction: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
-    LiquidGlassCard(
+    ClayCard(
         modifier = modifier
             .fillMaxWidth()
             .widthIn(max = 640.dp),
-        shape = MaterialTheme.shapes.large
+        shape = RoundedCornerShape(28.dp)
     ) {
         Column(
             modifier = Modifier
@@ -91,7 +97,7 @@ fun CalmEmptyState(
                 modifier = Modifier
                     .fillMaxWidth(0.75f)
                     .height(148.dp)
-                    .clip(RoundedCornerShape(20.dp)),
+                    .clip(RoundedCornerShape(22.dp)),
                 contentScale = ContentScale.Crop
             )
             Spacer(modifier = Modifier.height(16.dp))
@@ -99,7 +105,7 @@ fun CalmEmptyState(
                 text = title,
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurface,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = FontWeight.Bold,
                 textAlign = TextAlign.Center
             )
             Spacer(modifier = Modifier.height(6.dp))
@@ -111,11 +117,9 @@ fun CalmEmptyState(
             )
             if (actionLabel != null && onAction != null) {
                 Spacer(modifier = Modifier.height(16.dp))
-                Button(
+                ClayPrimaryButton(
                     onClick = onAction,
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("empty_state_action_button")
+                    modifier = Modifier.testTag("empty_state_action_button")
                 ) {
                     Text(actionLabel)
                 }
@@ -140,10 +144,14 @@ fun QuickAddNoteSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scrollState = rememberScrollState()
 
+    val isDark = isClayDarkTheme()
+    val accentViolet = if (isDark) ClayVioletDark else ClayViolet
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = liquidGlassSheetContainerColor(),
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        containerColor = ClaySheetContainerColor(),
         contentColor = MaterialTheme.colorScheme.onSurface,
         contentWindowInsets = { WindowInsets(0) }
     ) {
@@ -212,27 +220,30 @@ fun QuickAddNoteSheet(
                         .fillMaxWidth()
                         .testTag("quick_note_content_input")
                 )
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     listOf("ایده", "کار", "شخصی", "خرید", "یادگیری").forEach { cat ->
-                        FilterChip(
+                        ClayPill(
                             selected = category == cat,
-                            onClick = { category = cat },
-                            label = { Text(cat) },
-                            modifier = Modifier.heightIn(min = 40.dp)
-                        )
+                            color = accentViolet,
+                            onClick = { category = cat }
+                        ) {
+                            Text(cat, style = MaterialTheme.typography.labelMedium)
+                        }
                     }
                 }
                 Spacer(Modifier.height(4.dp))
             }
 
             // Sticky Footer
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 12.dp)
+                    .padding(horizontal = 20.dp, vertical = 14.dp)
             ) {
-                Button(
+                ClayPrimaryButton(
                     onClick = {
                         onSave(title, content, category)
                         onDismiss()
@@ -240,7 +251,7 @@ fun QuickAddNoteSheet(
                     enabled = content.isNotBlank() || title.isNotBlank(),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 50.dp)
+                        .heightIn(min = 52.dp)
                         .testTag("save_quick_note_button")
                 ) {
                     Text(if (isEditing) "ثبت تغییرات" else "ذخیره یادداشت")
@@ -312,11 +323,17 @@ fun AdhdFocusTimerDialog(
     val clockStr = JalaliCalendar.toPersianDigits("%02d:%02d".format(mins, secs))
     val activePresetMinutes = (totalSeconds / 60).coerceAtLeast(1)
 
+    val isDark = isClayDarkTheme()
+    val accentViolet = if (isDark) ClayVioletDark else ClayViolet
+
     AlertDialog(
         onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(28.dp),
+        containerColor = ClaySheetContainerColor(),
         title = {
             Text(
-                "تمرکز آرام (${JalaliCalendar.toPersianDigits(activePresetMinutes.toString())} دقیقه‌ای)"
+                "تمرکز آرام (${JalaliCalendar.toPersianDigits(activePresetMinutes.toString())} دقیقه‌ای)",
+                fontWeight = FontWeight.Bold
             )
         },
         text = {
@@ -335,7 +352,8 @@ fun AdhdFocusTimerDialog(
                 Text(
                     text = clockStr,
                     style = MaterialTheme.typography.displaySmall,
-                    color = MaterialTheme.colorScheme.primary
+                    fontWeight = FontWeight.Bold,
+                    color = accentViolet
                 )
                 Spacer(Modifier.height(8.dp))
                 Text(
@@ -344,31 +362,25 @@ fun AdhdFocusTimerDialog(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center
                 )
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(14.dp))
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    FilterChip(
-                        selected = totalSeconds == 5 * 60,
-                        onClick = { switchPreset(5) },
-                        label = { Text("۵ دقیقه") }
-                    )
-                    FilterChip(
-                        selected = totalSeconds == 15 * 60,
-                        onClick = { switchPreset(15) },
-                        label = { Text("۱۵ دقیقه") }
-                    )
-                    FilterChip(
-                        selected = totalSeconds == 25 * 60,
-                        onClick = { switchPreset(25) },
-                        label = { Text("۲۵ دقیقه") }
-                    )
+                    listOf(5 to "۵ دقیقه", 15 to "۱۵ دقیقه", 25 to "۲۵ دقیقه").forEach { (preset, label) ->
+                        ClayPill(
+                            selected = totalSeconds == preset * 60,
+                            color = accentViolet,
+                            onClick = { switchPreset(preset) }
+                        ) {
+                            Text(label, style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
                 }
             }
         },
         confirmButton = {
-            Button(
+            ClayPrimaryButton(
                 onClick = {
                     if (!sessionCompleted) {
                         sessionCompleted = true
@@ -378,8 +390,7 @@ fun AdhdFocusTimerDialog(
                         onCompleteSession(elapsedMin)
                         onDismiss()
                     }
-                },
-                modifier = Modifier.heightIn(min = 48.dp)
+                }
             ) {
                 Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(4.dp))
@@ -391,9 +402,9 @@ fun AdhdFocusTimerDialog(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                OutlinedButton(
+                ClayTonalButton(
                     onClick = {
-                        if (sessionCompleted) return@OutlinedButton
+                        if (sessionCompleted) return@ClayTonalButton
                         if (running) {
                             flushActiveRunMs()
                             running = false
@@ -401,8 +412,7 @@ fun AdhdFocusTimerDialog(
                             activeRunStartMs = clockMillis()
                             running = true
                         }
-                    },
-                    modifier = Modifier.heightIn(min = 48.dp)
+                    }
                 ) {
                     Icon(
                         if (running) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,

@@ -44,23 +44,14 @@ import androidx.compose.material.icons.rounded.OfflineBolt
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.StopCircle
-import androidx.compose.material3.AssistChip
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilledIconButton
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -73,15 +64,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
-import androidx.compose.material3.AssistChipDefaults
 import com.example.core.ai.AiModelCapabilityRegistry
 import com.example.core.ai.agent.AgentExecutionState
 import com.example.core.ai.agent.ClarifyingPromptState
@@ -91,8 +81,23 @@ import com.example.core.data.prefs.AiProviderId
 import com.example.core.time.JalaliCalendar
 import com.example.ui.MainUiState
 import com.example.ui.PendingVoiceRecoveryUiState
-import com.example.ui.theme.LiquidGlassCard
-import com.example.ui.theme.LiquidGlassPill
+import com.example.ui.theme.ClayCard
+import com.example.ui.theme.ClayCoral
+import com.example.ui.theme.ClayCoralDark
+import com.example.ui.theme.ClayDotBadge
+import com.example.ui.theme.ClayInsetWell
+import com.example.ui.theme.ClayMint
+import com.example.ui.theme.ClayMintDark
+import com.example.ui.theme.ClayPeach
+import com.example.ui.theme.ClayPeachDark
+import com.example.ui.theme.ClayPill
+import com.example.ui.theme.ClayPrimaryButton
+import com.example.ui.theme.ClayTonalButton
+import com.example.ui.theme.ClayViolet
+import com.example.ui.theme.ClayVioletDark
+import com.example.ui.theme.ClayVioletDarkHero
+import com.example.ui.theme.clayElevation
+import com.example.ui.theme.isClayDarkTheme
 import com.example.voice.OfflineModelDownloadState
 import com.example.voice.TtsPlaybackState
 import com.example.voice.VoiceUiState
@@ -215,17 +220,23 @@ fun AssistantScreen(
             .background(Color.Transparent)
             .imePadding()
     ) {
-        // Floating Frosted Liquid Glass Top Header
-        LiquidGlassCard(
-            shape = RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp),
+        // Tactile Clay Top Header
+        val isDark = isClayDarkTheme()
+        val accentViolet = if (isDark) ClayVioletDark else ClayViolet
+        val accentMint = if (isDark) ClayMintDark else ClayMint
+        val accentPeach = if (isDark) ClayPeachDark else ClayPeach
+        val accentCoral = if (isDark) ClayCoralDark else ClayCoral
+
+        ClayCard(
+            shape = RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp),
             elevated = true,
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -233,20 +244,16 @@ fun AssistantScreen(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f),
-                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.size(40.dp)
+                        ClayDotBadge(
+                            color = accentViolet,
+                            size = 42.dp
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    Icons.Rounded.AutoAwesome,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
+                            Icon(
+                                Icons.Rounded.AutoAwesome,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(20.dp)
+                            )
                         }
                         Spacer(Modifier.width(10.dp))
                         Column {
@@ -293,54 +300,48 @@ fun AssistantScreen(
                     }
                 }
 
-                // Voice Mode Toggle Chips & Agent Lifecycle Pill
+                // Voice Mode Toggle Clay Pills & Agent Lifecycle Pill
                 FlowRow(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    FilterChip(
+                    ClayPill(
                         selected = smartAudioSupported && !preferOfflineDictation,
                         enabled = smartAudioSupported,
+                        color = accentViolet,
                         onClick = { onSetOfflineDictation(false) },
-                        leadingIcon = {
-                            Icon(Icons.Rounded.GraphicEq, contentDescription = null, modifier = Modifier.size(16.dp))
-                        },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                            selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                            labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                            iconColor = MaterialTheme.colorScheme.onSurfaceVariant
-                        ),
-                        label = { Text("صوت هوشمند (دقیق)", style = MaterialTheme.typography.labelMedium) },
                         modifier = Modifier.testTag("voice_mode_smart_chip")
-                    )
-                    FilterChip(
+                    ) {
+                        Icon(
+                            Icons.Rounded.GraphicEq,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text("صوت هوشمند (دقیق)", style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    ClayPill(
                         selected = effectiveOfflineDictation,
+                        color = accentMint,
                         onClick = { onSetOfflineDictation(true) },
-                        leadingIcon = {
-                            Icon(Icons.Rounded.OfflineBolt, contentDescription = null, modifier = Modifier.size(16.dp))
-                        },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
-                            selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                            selectedLeadingIconColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                            labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                            iconColor = MaterialTheme.colorScheme.onSurfaceVariant
-                        ),
-                        label = { Text("دیکته آفلاین", style = MaterialTheme.typography.labelMedium) },
                         modifier = Modifier.testTag("voice_mode_offline_chip")
-                    )
+                    ) {
+                        Icon(
+                            Icons.Rounded.OfflineBolt,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text("دیکته آفلاین", style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
 
                     if (uiState.isAiThinking || uiState.chatMessages.isNotEmpty() || uiState.activeProposedPlan != null || uiState.activeClarification != null) {
                         val badgeColor = when (uiState.agentExecutionState) {
-                            AgentExecutionState.FAILED -> MaterialTheme.colorScheme.error
-                            AgentExecutionState.AWAITING_CONFIRMATION -> MaterialTheme.colorScheme.tertiary
-                            AgentExecutionState.SUCCEEDED -> MaterialTheme.colorScheme.secondary
-                            else -> MaterialTheme.colorScheme.primary
+                            AgentExecutionState.FAILED -> accentCoral
+                            AgentExecutionState.AWAITING_CONFIRMATION -> accentPeach
+                            AgentExecutionState.SUCCEEDED -> accentMint
+                            else -> accentViolet
                         }
-                        LiquidGlassPill(
+                        ClayPill(
                             color = badgeColor,
                             selected = true,
                             modifier = Modifier.testTag("agent_status_pill")
@@ -392,19 +393,19 @@ fun AssistantScreen(
         ) {
             if (uiState.chatMessages.isEmpty()) {
                 item {
-                    LiquidGlassCard(
-                        shape = MaterialTheme.shapes.large,
+                    ClayCard(
+                        shape = RoundedCornerShape(26.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(
                             modifier = Modifier.padding(18.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             Text(
                                 text = "سلام! راحت و محاوره‌ای هرچی تو ذهنت هست بگو یا بنویس:",
                                 style = MaterialTheme.typography.titleMedium,
                                 color = MaterialTheme.colorScheme.onSurface,
-                                fontWeight = FontWeight.SemiBold
+                                fontWeight = FontWeight.Bold
                             )
                             Text(
                                 text = "من صحبت‌های فارسی تو را می‌شنوم و می‌خوانم؛ کارها، قرارها، یادآورها و یادداشت‌ها را دقیق جدا و ثبت می‌کنم.",
@@ -413,19 +414,20 @@ fun AssistantScreen(
                             )
                             FlowRow(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 starterPrompts.forEach { prompt ->
-                                    AssistChip(
+                                    ClayPill(
                                         onClick = { onSendMessage(prompt) },
-                                        label = {
-                                            Text(
-                                                prompt,
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurface
-                                            )
-                                        }
-                                    )
+                                        selected = false,
+                                        color = accentViolet
+                                    ) {
+                                        Text(
+                                            prompt,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -443,21 +445,25 @@ fun AssistantScreen(
 
             if (uiState.isAiThinking) {
                 item {
-                    Surface(
-                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
-                        shape = RoundedCornerShape(16.dp),
+                    ClayCard(
+                        shape = RoundedCornerShape(22.dp),
+                        accentColor = accentViolet,
                         modifier = Modifier.padding(vertical = 4.dp)
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
                         ) {
-                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.5.dp,
+                                color = accentViolet
+                            )
                             Spacer(Modifier.width(10.dp))
                             Text(
                                 text = "در حال شنیدن، درک پیام و سازمان‌دهی...",
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                                color = MaterialTheme.colorScheme.onSurface
                             )
                         }
                     }
@@ -487,46 +493,39 @@ fun AssistantScreen(
 
             uiState.pendingConfirmation?.let { pending ->
                 item {
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
-                        shape = MaterialTheme.shapes.medium
+                    ClayCard(
+                        accentColor = accentCoral,
+                        elevated = true,
+                        shape = RoundedCornerShape(24.dp),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Text(
                                 text = "تأیید عملیات حساس",
                                 style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                color = MaterialTheme.colorScheme.error,
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
                                 text = pending.descriptionFa,
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onErrorContainer
+                                color = MaterialTheme.colorScheme.onSurface
                             )
                             FlowRow(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Button(
+                                ClayPrimaryButton(
                                     onClick = onConfirmPending,
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = MaterialTheme.colorScheme.error,
-                                        contentColor = MaterialTheme.colorScheme.onError
-                                    ),
-                                    modifier = Modifier
-                                        .heightIn(min = 48.dp)
-                                        .testTag("confirm_sensitive_action_button")
+                                    containerColor = accentCoral,
+                                    modifier = Modifier.testTag("confirm_sensitive_action_button")
                                 ) {
-                                    Text("بله، انجام شود")
+                                    Text("بله، انجام شود", color = Color.White, fontWeight = FontWeight.Bold)
                                 }
-                                OutlinedButton(
-                                    onClick = onCancelPending,
-                                    colors = ButtonDefaults.outlinedButtonColors(
-                                        contentColor = MaterialTheme.colorScheme.onErrorContainer
-                                    ),
-                                    modifier = Modifier.heightIn(min = 48.dp)
+                                ClayTonalButton(
+                                    onClick = onCancelPending
                                 ) {
-                                    Text("انصراف")
+                                    Text("انصراف", color = MaterialTheme.colorScheme.onSurface)
                                 }
                             }
                         }
@@ -606,9 +605,9 @@ fun AssistantScreen(
             }
         }
 
-        // Frosted Liquid Glass Voice + Text Composer Dock
-        LiquidGlassCard(
-            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        // Tactile Clay Voice + Text Composer Dock
+        ClayCard(
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
             elevated = true,
             modifier = Modifier.fillMaxWidth()
         ) {
@@ -621,7 +620,7 @@ fun AssistantScreen(
                 val isListening = uiState.voiceState is VoiceUiState.RecordingAudio ||
                     uiState.voiceState is VoiceUiState.ListeningDictation
 
-                FilledIconButton(
+                Surface(
                     onClick = {
                         if (isListening) {
                             onStopVoice()
@@ -639,65 +638,79 @@ fun AssistantScreen(
                         }
                     },
                     enabled = !uiState.isAiThinking,
-                    colors = IconButtonDefaults.filledIconButtonColors(
-                        containerColor = if (isListening) {
-                            MaterialTheme.colorScheme.error
-                        } else {
-                            MaterialTheme.colorScheme.primaryContainer
-                        },
-                        contentColor = if (isListening) {
-                            MaterialTheme.colorScheme.onError
-                        } else {
-                            MaterialTheme.colorScheme.onPrimaryContainer
-                        }
-                    ),
+                    shape = CircleShape,
+                    color = if (isListening) accentCoral else if (isDark) ClayVioletDarkHero else ClayViolet,
+                    contentColor = Color.White,
                     modifier = Modifier
                         .size(48.dp)
+                        .clayElevation(
+                            shape = CircleShape,
+                            lightShadowColor = if (isListening) accentCoral else ClayViolet,
+                            elevation = 6.dp
+                        )
                         .testTag("assistant_mic_button")
                 ) {
-                    Icon(
-                        if (isListening) Icons.Rounded.Stop else Icons.Rounded.Mic,
-                        contentDescription = if (isListening) "توقف و ارسال صدا" else "صحبت به فارسی"
-                    )
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            if (isListening) Icons.Rounded.Stop else Icons.Rounded.Mic,
+                            contentDescription = if (isListening) "توقف و ارسال صدا" else "صحبت به فارسی",
+                            tint = Color.White,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
                 }
 
-                Spacer(Modifier.width(8.dp))
+                Spacer(Modifier.width(10.dp))
 
-                OutlinedTextField(
-                    value = inputText,
-                    onValueChange = { inputText = it },
-                    placeholder = {
-                        Text(
-                            text = when (val vs = uiState.voiceState) {
-                                is VoiceUiState.RecordingAudio -> "در حال ضبط صدا... برای ارسال دکمه توقف را بزن"
-                                is VoiceUiState.ListeningDictation -> if (vs.isLoading) {
-                                    "در حال بارگذاری مدل فارسی آفلاین..."
-                                } else {
-                                    "در حال شنیدن فارسی..."
-                                }
-                                else -> "بگو چه کاری داری..."
-                            },
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    },
-                    maxLines = 4,
-                    shape = RoundedCornerShape(22.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = MaterialTheme.colorScheme.onSurface,
-                        unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
-                        focusedBorderColor = MaterialTheme.colorScheme.primary,
-                        unfocusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.55f),
-                        focusedContainerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.45f),
-                        unfocusedContainerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.30f)
-                    ),
+                ClayInsetWell(
+                    shape = RoundedCornerShape(24.dp),
                     modifier = Modifier
                         .weight(1f)
-                        .testTag("assistant_text_input")
-                )
+                        .heightIn(min = 48.dp)
+                ) {
+                    val placeholderText = when (val vs = uiState.voiceState) {
+                        is VoiceUiState.RecordingAudio -> "در حال ضبط صدا... برای ارسال دکمه توقف را بزن"
+                        is VoiceUiState.ListeningDictation -> if (vs.isLoading) {
+                            "در حال بارگذاری مدل فارسی آفلاین..."
+                        } else {
+                            "در حال شنیدن فارسی..."
+                        }
+                        else -> "بگو چه کاری داری..."
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        contentAlignment = Alignment.CenterStart
+                    ) {
+                        if (inputText.isEmpty()) {
+                            Text(
+                                text = placeholderText,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        BasicTextField(
+                            value = inputText,
+                            onValueChange = { inputText = it },
+                            textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                color = MaterialTheme.colorScheme.onSurface
+                            ),
+                            cursorBrush = SolidColor(accentViolet),
+                            maxLines = 4,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("assistant_text_input")
+                        )
+                    }
+                }
 
-                Spacer(Modifier.width(8.dp))
+                Spacer(Modifier.width(10.dp))
 
-                FilledIconButton(
+                val sendEnabled = inputText.isNotBlank() && !uiState.isAiThinking
+                Surface(
                     onClick = {
                         val toSend = inputText.trim()
                         if (toSend.isNotBlank()) {
@@ -705,16 +718,30 @@ fun AssistantScreen(
                             onSendMessage(toSend)
                         }
                     },
-                    enabled = inputText.isNotBlank() && !uiState.isAiThinking,
-                    colors = IconButtonDefaults.filledIconButtonColors(
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary
-                    ),
+                    enabled = sendEnabled,
+                    shape = CircleShape,
+                    color = if (sendEnabled) {
+                        if (isDark) ClayVioletDarkHero else ClayViolet
+                    } else {
+                        MaterialTheme.colorScheme.surfaceVariant
+                    },
+                    contentColor = if (sendEnabled) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier
                         .size(48.dp)
+                        .clayElevation(
+                            shape = CircleShape,
+                            lightShadowColor = if (sendEnabled) ClayViolet else Color.Transparent,
+                            elevation = if (sendEnabled) 6.dp else 0.dp
+                        )
                         .testTag("assistant_send_button")
                 ) {
-                    Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = "ارسال پیام")
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            Icons.AutoMirrored.Rounded.Send,
+                            contentDescription = "ارسال پیام",
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                 }
             }
         }
@@ -816,11 +843,13 @@ private fun ChatBubble(
     val isThisLoading = ttsState is TtsPlaybackState.Loading && ttsState.messageId == message.id
     val isThisSpeaking = ttsState is TtsPlaybackState.Speaking && ttsState.messageId == message.id
 
+    val isDark = isClayDarkTheme()
+    val userBubbleColor = if (isDark) ClayVioletDarkHero else ClayViolet
     val bubbleShape = RoundedCornerShape(
-        topStart = 20.dp,
-        topEnd = 20.dp,
-        bottomStart = if (isUser) 20.dp else 6.dp,
-        bottomEnd = if (isUser) 6.dp else 20.dp
+        topStart = 22.dp,
+        topEnd = 22.dp,
+        bottomStart = if (isUser) 22.dp else 8.dp,
+        bottomEnd = if (isUser) 8.dp else 22.dp
     )
 
     Column(
@@ -829,17 +858,15 @@ private fun ChatBubble(
     ) {
         if (isUser) {
             Surface(
-                color = Color.Transparent,
+                color = userBubbleColor,
                 contentColor = Color.White,
                 shape = bubbleShape,
                 modifier = Modifier
                     .fillMaxWidth(0.88f)
-                    .clip(bubbleShape)
-                    .background(
-                        Brush.linearGradient(
-                            colors = listOf(Color(0xFF1D4ED8), Color(0xFF0E7490))
-                        ),
-                        bubbleShape
+                    .clayElevation(
+                        shape = bubbleShape,
+                        lightShadowColor = userBubbleColor,
+                        elevation = 6.dp
                     )
             ) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -851,7 +878,7 @@ private fun ChatBubble(
                 }
             }
         } else {
-            LiquidGlassCard(
+            ClayCard(
                 shape = bubbleShape,
                 modifier = Modifier.fillMaxWidth(0.90f)
             ) {
@@ -1051,10 +1078,7 @@ private fun OfflinePersianModelInlineCard(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error
                     )
-                    OutlinedButton(
-                        onClick = onDownload,
-                        modifier = Modifier.heightIn(min = 48.dp)
-                    ) {
+                    ClayTonalButton(onClick = onDownload) {
                         Text("تلاش مجدد دانلود مدل فارسی")
                     }
                 }
@@ -1069,10 +1093,12 @@ private fun ClarificationSuggestionsCard(
     clarification: ClarifyingPromptState,
     onSelectSuggestion: (String) -> Unit
 ) {
-    LiquidGlassCard(
-        accentColor = MaterialTheme.colorScheme.primary,
+    val isDark = isClayDarkTheme()
+    val accentViolet = if (isDark) ClayVioletDark else ClayViolet
+    ClayCard(
+        accentColor = accentViolet,
         elevated = true,
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(24.dp),
         modifier = Modifier
             .fillMaxWidth()
             .testTag("clarification_suggestions_card")
@@ -1080,7 +1106,7 @@ private fun ClarificationSuggestionsCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(14.dp),
+                .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Text(
@@ -1103,22 +1129,18 @@ private fun ClarificationSuggestionsCard(
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     clarification.quickSuggestions.forEachIndexed { idx, suggestion ->
-                        AssistChip(
+                        ClayPill(
                             onClick = { onSelectSuggestion(suggestion) },
-                            colors = AssistChipDefaults.assistChipColors(
-                                containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
-                                labelColor = MaterialTheme.colorScheme.onPrimaryContainer
-                            ),
-                            label = {
-                                Text(
-                                    text = suggestion,
-                                    style = MaterialTheme.typography.labelMedium
-                                )
-                            },
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("clarification_chip_$idx")
-                        )
+                            selected = false,
+                            color = accentViolet,
+                            modifier = Modifier.testTag("clarification_chip_$idx")
+                        ) {
+                            Text(
+                                text = suggestion,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
                     }
                 }
             }
@@ -1135,10 +1157,12 @@ private fun ProposedPlanPreviewCard(
     onConfirmPlan: () -> Unit,
     onRejectPlan: () -> Unit
 ) {
-    LiquidGlassCard(
-        accentColor = MaterialTheme.colorScheme.tertiary,
+    val isDark = isClayDarkTheme()
+    val accentPeach = if (isDark) ClayPeachDark else ClayPeach
+    ClayCard(
+        accentColor = accentPeach,
         elevated = true,
-        shape = RoundedCornerShape(22.dp),
+        shape = RoundedCornerShape(26.dp),
         modifier = Modifier
             .fillMaxWidth()
             .testTag("proposed_plan_card")
@@ -1160,7 +1184,7 @@ private fun ProposedPlanPreviewCard(
                     color = MaterialTheme.colorScheme.onSurface,
                     fontWeight = FontWeight.Bold
                 )
-                LiquidGlassPill(color = MaterialTheme.colorScheme.tertiary, selected = true) {
+                ClayPill(color = accentPeach, selected = true) {
                     Text(
                         text = "${JalaliCalendar.toPersianDigits(plan.steps.size.toString())} مرحله",
                         style = MaterialTheme.typography.labelSmall
@@ -1299,23 +1323,19 @@ private fun ProposedPlanPreviewCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Button(
+                ClayPrimaryButton(
                     onClick = onConfirmPlan,
                     enabled = !isBusy,
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("confirm_proposed_plan_button")
+                    modifier = Modifier.testTag("confirm_proposed_plan_button")
                 ) {
                     Icon(Icons.Rounded.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
                     Text("تأیید و ثبت نهایی")
                 }
-                OutlinedButton(
+                ClayTonalButton(
                     onClick = onRejectPlan,
                     enabled = !isBusy,
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("reject_proposed_plan_button")
+                    modifier = Modifier.testTag("reject_proposed_plan_button")
                 ) {
                     Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
@@ -1375,36 +1395,47 @@ private fun PendingVoiceRecoveryCard(
                 text = recovery.errorMessageFa,
                 style = MaterialTheme.typography.bodySmall
             )
-            OutlinedTextField(
-                value = editedTranscript,
-                onValueChange = { editedTranscript = it },
-                label = { Text("متن قابل ویرایش پیام صوتی") },
-                placeholder = { Text("در صورت نیاز متن را اصلاح و ارسال کن...") },
-                maxLines = 3,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("voice_recovery_text_input")
-            )
+            ClayInsetWell(
+                shape = RoundedCornerShape(18.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp)) {
+                    if (editedTranscript.isEmpty()) {
+                        Text(
+                            text = "در صورت نیاز متن را اصلاح و ارسال کن...",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    BasicTextField(
+                        value = editedTranscript,
+                        onValueChange = { editedTranscript = it },
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(
+                            color = MaterialTheme.colorScheme.onSurface
+                        ),
+                        maxLines = 3,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("voice_recovery_text_input")
+                    )
+                }
+            }
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Button(
+                ClayPrimaryButton(
                     onClick = { onRetryAsText(editedTranscript) },
                     enabled = !isBusy && editedTranscript.isNotBlank(),
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("voice_recovery_retry_text_button")
+                    modifier = Modifier.testTag("voice_recovery_retry_text_button")
                 ) {
                     Text("تلاش مجدد با متن")
                 }
                 if (supportsAudioRetry) {
-                    OutlinedButton(
+                    ClayTonalButton(
                         onClick = onRetryAudio,
                         enabled = !isBusy,
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("voice_recovery_retry_audio_button")
+                        modifier = Modifier.testTag("voice_recovery_retry_audio_button")
                     ) {
                         Text("ارسال مجدد صوت")
                     }

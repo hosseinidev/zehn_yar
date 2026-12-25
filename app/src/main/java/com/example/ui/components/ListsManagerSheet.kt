@@ -60,8 +60,9 @@ import androidx.compose.ui.unit.dp
 import com.example.core.data.db.CustomTaskListEntity
 import com.example.core.data.db.TaskCategoryEntity
 import com.example.core.time.JalaliCalendar
-import com.example.ui.theme.LiquidGlassCard
-import com.example.ui.theme.liquidGlassSheetContainerColor
+import com.example.ui.theme.ClayCard
+import com.example.ui.theme.ClayPrimaryButton
+import com.example.ui.theme.ClaySheetContainerColor
 
 val ZehnYarPaletteColors = listOf(
     0xFF2563EBL, // Blue
@@ -108,7 +109,8 @@ fun ListsAndCategoriesManagerSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = liquidGlassSheetContainerColor(),
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        containerColor = ClaySheetContainerColor(),
         contentColor = MaterialTheme.colorScheme.onSurface,
         contentWindowInsets = { WindowInsets(0) }
     ) {
@@ -137,7 +139,7 @@ fun ListsAndCategoriesManagerSheet(
                     Icon(Icons.Rounded.Close, contentDescription = "بستن", tint = MaterialTheme.colorScheme.onSurface)
                 }
             }
-            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+            Spacer(Modifier.height(4.dp))
 
             Column(
                 modifier = Modifier
@@ -194,20 +196,20 @@ fun ListsAndCategoriesManagerSheet(
                     ColorSwatchPicker(selectedHex = listColorHex, onSelect = { listColorHex = it })
 
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(
+                        ClayPrimaryButton(
                             onClick = {
                                 val target = editingList
                                 val cleanTitle = listTitleInput.trim()
                                 if (cleanTitle.isBlank()) {
                                     listValidationError = "نام فهرست نمی‌تواند خالی باشد."
-                                    return@Button
+                                    return@ClayPrimaryButton
                                 }
                                 val isDup = customLists.any {
                                     it.id != target?.id && it.title.equals(cleanTitle, ignoreCase = true)
                                 }
                                 if (isDup) {
                                     listValidationError = "فهرستی با نام «$cleanTitle» از قبل وجود دارد."
-                                    return@Button
+                                    return@ClayPrimaryButton
                                 }
                                 listValidationError = null
                                 if (target == null) {
@@ -243,9 +245,9 @@ fun ListsAndCategoriesManagerSheet(
                         }
                     }
 
-                    HorizontalDivider()
+                    Spacer(Modifier.height(4.dp))
                     customLists.forEachIndexed { idx, item ->
-                        LiquidGlassCard(shape = RoundedCornerShape(16.dp)) {
+                        ClayCard(shape = RoundedCornerShape(18.dp)) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -315,20 +317,20 @@ fun ListsAndCategoriesManagerSheet(
                     ColorSwatchPicker(selectedHex = catColorHex, onSelect = { catColorHex = it })
 
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(
+                        ClayPrimaryButton(
                             onClick = {
                                 val target = editingCategory
                                 val cleanCat = catNameInput.trim()
                                 if (cleanCat.isBlank()) {
                                     categoryValidationError = "نام دسته‌بندی نمی‌تواند خالی باشد."
-                                    return@Button
+                                    return@ClayPrimaryButton
                                 }
                                 val isDuplicate = categories.any {
                                     it.id != target?.id && it.name.equals(cleanCat, ignoreCase = true)
                                 }
                                 if (isDuplicate) {
                                     categoryValidationError = "دسته‌بندی «$cleanCat» از قبل وجود دارد."
-                                    return@Button
+                                    return@ClayPrimaryButton
                                 }
                                 categoryValidationError = null
                                 if (target == null) {
@@ -356,9 +358,9 @@ fun ListsAndCategoriesManagerSheet(
                         }
                     }
 
-                    HorizontalDivider()
+                    Spacer(Modifier.height(4.dp))
                     categories.forEachIndexed { idx, cat ->
-                        LiquidGlassCard(shape = RoundedCornerShape(16.dp)) {
+                        ClayCard(shape = RoundedCornerShape(18.dp)) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()

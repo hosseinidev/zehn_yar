@@ -2,7 +2,6 @@ package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,6 +24,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudOff
@@ -42,13 +42,9 @@ import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Upcoming
 import androidx.compose.material.icons.rounded.WarningAmber
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -60,8 +56,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -78,9 +74,31 @@ import com.example.core.time.JalaliCalendar
 import com.example.ui.MainUiState
 import com.example.ui.components.AdhdFocusTimerDialog
 import com.example.ui.components.CalmEmptyState
-import com.example.ui.theme.LiquidGlassCard
-import com.example.ui.theme.LiquidGlassPill
-import com.example.ui.theme.liquidGlassBorder
+import com.example.ui.theme.ClayCard
+import com.example.ui.theme.ClayCoral
+import com.example.ui.theme.ClayCoralContainer
+import com.example.ui.theme.ClayCoralDark
+import com.example.ui.theme.ClayCoralDarkContainer
+import com.example.ui.theme.ClayDotBadge
+import com.example.ui.theme.ClayHeroCard
+import com.example.ui.theme.ClayInsetWell
+import com.example.ui.theme.ClayMint
+import com.example.ui.theme.ClayMintContainer
+import com.example.ui.theme.ClayMintDark
+import com.example.ui.theme.ClayMintDarkContainer
+import com.example.ui.theme.ClayMintText
+import com.example.ui.theme.ClayPeach
+import com.example.ui.theme.ClayPeachContainer
+import com.example.ui.theme.ClayPeachDark
+import com.example.ui.theme.ClayPeachDarkContainer
+import com.example.ui.theme.ClayPill
+import com.example.ui.theme.ClayPrimaryButton
+import com.example.ui.theme.ClayTonalButton
+import com.example.ui.theme.ClayViolet
+import com.example.ui.theme.ClayVioletDark
+import com.example.ui.theme.ClayVioletDarkHero
+import com.example.ui.theme.ClayWhitePillButton
+import com.example.ui.theme.isClayDarkTheme
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -111,6 +129,7 @@ fun TodayScreen(
     onOpenFullScreenIntentSettings: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val isDark = isClayDarkTheme()
     val prefs = uiState.prefs
     val nowUtc = uiState.currentTimeUtc
     val jalaliToday = remember(prefs.timeZoneId, nowUtc) {
@@ -174,6 +193,11 @@ fun TodayScreen(
         nonBreakSlots.count { it.isCompleted }
     }
 
+    val mintColor = if (isDark) ClayMintDark else ClayMint
+    val peachColor = if (isDark) ClayPeachDark else ClayPeach
+    val coralColor = if (isDark) ClayCoralDark else ClayCoral
+    val violetColor = if (isDark) ClayVioletDark else ClayViolet
+
     var focusTimerTaskTitle by remember { mutableStateOf<String?>(null) }
 
     focusTimerTaskTitle?.let { title ->
@@ -188,121 +212,136 @@ fun TodayScreen(
         modifier = modifier
             .fillMaxSize()
             .testTag("today_lazy_column"),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // 1. Aurora Luminous Glass Hero Card
-        item(key = "hero_card") {
-            val heroShape = RoundedCornerShape(26.dp)
-            Box(
+        // 1. Clean Claymorphism Header: Bold "ذهن‌یار" + Warm Greeting + Puffy Action Icons
+        item(key = "clay_header") {
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .widthIn(max = 860.dp)
-                    .clip(heroShape)
-                    .background(
-                        Brush.linearGradient(
-                            colors = listOf(
-                                Color(0xFF1D4ED8),
-                                Color(0xFF0E7490),
-                                Color(0xFF0F766E)
-                            )
-                        )
-                    )
-                    .border(
-                        BorderStroke(
-                            1.25.dp,
-                            Brush.linearGradient(
-                                colors = listOf(
-                                    Color.White.copy(alpha = 0.55f),
-                                    Color.White.copy(alpha = 0.14f)
-                                )
-                            )
-                        ),
-                        heroShape
-                    )
-                    .padding(18.dp)
+                    .padding(top = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
-                        Surface(
-                            color = Color.White.copy(alpha = 0.18f),
-                            contentColor = Color.White,
-                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.30f)),
-                            shape = RoundedCornerShape(50)
-                        ) {
-                            Text(
-                                text = jalaliToday.formatFa(prefs.usePersianDigits),
-                                style = MaterialTheme.typography.labelLarge,
-                                color = Color.White,
-                                fontWeight = FontWeight.Medium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                            )
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            HeroActionGlassIcon(
-                                onClick = onOpenSettings,
-                                icon = if (isSignedIn) Icons.Rounded.CloudDone else Icons.Rounded.CloudOff,
-                                contentDescription = if (isSignedIn) "همگام‌سازی ابری فعال" else "حالت محلی • ذخیره ابری اختیاری",
-                                testTag = "cloud_sync_status_button"
-                            )
-                            HeroActionGlassIcon(
-                                onClick = onOpenInsights,
-                                icon = Icons.Rounded.Insights,
-                                contentDescription = "روند و حافظه",
-                                testTag = "open_insights_button"
-                            )
-                            HeroActionGlassIcon(
-                                onClick = onOpenSettings,
-                                icon = Icons.Rounded.Settings,
-                                contentDescription = "تنظیمات",
-                                testTag = "open_settings_button"
-                            )
-                        }
-                    }
-
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
-                            text = prefs.heroGreetingTitle.ifBlank { "ذهن‌یار کنار توست" },
-                            style = MaterialTheme.typography.headlineSmall,
-                            color = Color.White,
-                            fontWeight = FontWeight.Bold
+                            text = "ذهن‌یار",
+                            style = MaterialTheme.typography.displaySmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onBackground,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = prefs.heroGreetingSubtitle.ifBlank { "فقط قدم بعدی مهم است؛ بقیه افکار را به من بسپار." },
+                            text = prefs.heroGreetingSubtitle.ifBlank { "سلام، امروز چطوریدی؟" },
                             style = MaterialTheme.typography.bodyMedium,
-                            color = Color.White.copy(alpha = 0.92f)
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
+                    Spacer(Modifier.width(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ClayHeaderIconButton(
+                            onClick = onOpenSettings,
+                            icon = if (isSignedIn) Icons.Rounded.CloudDone else Icons.Rounded.CloudOff,
+                            tint = if (isSignedIn) mintColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                            contentDescription = if (isSignedIn) "همگام‌سازی ابری فعال" else "حالت محلی • ذخیره ابری اختیاری",
+                            testTag = "cloud_sync_status_button"
+                        )
+                        ClayHeaderIconButton(
+                            onClick = onOpenInsights,
+                            icon = Icons.Rounded.Insights,
+                            tint = violetColor,
+                            contentDescription = "روند و حافظه",
+                            testTag = "open_insights_button"
+                        )
+                        ClayHeaderIconButton(
+                            onClick = onOpenSettings,
+                            icon = Icons.Rounded.Settings,
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            contentDescription = "تنظیمات",
+                            testTag = "open_settings_button"
+                        )
+                    }
+                }
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        HeroPillStat(
-                            label = "کار باز",
-                            value = JalaliCalendar.toPersianDigits(activeTasks.size.toString()),
-                            modifier = Modifier.weight(1f)
+                // Compact date pill + lightweight clay stat pills row
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    ClayPill(
+                        selected = false,
+                        minHeight = 36.dp,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                    ) {
+                        Text(
+                            text = jalaliToday.formatFa(prefs.usePersianDigits),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
-                        HeroPillStat(
-                            label = "تکمیل‌شده",
-                            value = JalaliCalendar.toPersianDigits(doneTodayCount.toString()),
-                            modifier = Modifier.weight(1f)
-                        )
-                        HeroPillStat(
-                            label = "انرژی",
-                            value = prefs.currentEnergyLevel.labelFa,
-                            modifier = Modifier.weight(1f)
+                    }
+                    ClayMiniStatPill(
+                        dotColor = peachColor,
+                        label = "${JalaliCalendar.toPersianDigits(activeTasks.size.toString())} کار باز"
+                    )
+                    ClayMiniStatPill(
+                        dotColor = mintColor,
+                        label = "${JalaliCalendar.toPersianDigits(doneTodayCount.toString())} تکمیل‌شده"
+                    )
+                }
+            }
+        }
+
+        // 2. Signature 3-Pill Clay Energy Selector ("زیاد / متوسط / کم")
+        item(key = "energy_card") {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 860.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                EnergyLevel.entries.forEach { level ->
+                    val selected = prefs.currentEnergyLevel == level
+                    ClayPill(
+                        selected = selected,
+                        color = if (isDark) ClayVioletDarkHero else ClayViolet,
+                        onClick = { onSelectEnergy(level) },
+                        minHeight = 48.dp,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("energy_chip_${level.name}")
+                    ) {
+                        Text(
+                            text = level.labelFa,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.Center
                         )
                     }
                 }
             }
         }
 
-        // 1.5 Lockscreen / Exact Alarm Readiness Banner
+        // 3. Soft Coral/Peach Lockscreen & Exact Alarm Readiness Banner
         val hasInexactActiveReminders = uiState.reminders.any { it.isActive && it.schedulingState == "SCHEDULED_INEXACT" }
         val hasFailedActiveReminders = uiState.reminders.any { it.isActive && it.schedulingState == "FAILED" }
         if ((uiState.reminders.any { it.isActive } && !uiState.reminderCapabilities.isFullyReadyForLockScreen) ||
@@ -310,27 +349,29 @@ fun TodayScreen(
         ) {
             val caps = uiState.reminderCapabilities
             item(key = "lockscreen_capability_warning") {
-                LiquidGlassCard(
-                    accentColor = MaterialTheme.colorScheme.error,
+                ClayCard(
+                    containerColor = if (isDark) ClayCoralDarkContainer else ClayCoralContainer,
+                    accentColor = coralColor,
                     elevated = true,
-                    shape = RoundedCornerShape(20.dp),
+                    shape = RoundedCornerShape(26.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .widthIn(max = 860.dp)
                         .testTag("lockscreen_capability_warning_card")
                 ) {
                     Column(
-                        modifier = Modifier.padding(14.dp),
+                        modifier = Modifier.padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Icon(
-                                Icons.Rounded.WarningAmber,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.error
+                            ClayDotBadge(
+                                color = coralColor,
+                                size = 32.dp,
+                                icon = Icons.Rounded.WarningAmber,
+                                contentDescription = "هشدار"
                             )
                             Text(
                                 text = "برای زنگ خوردن یادآورها روی صفحه خاموش و قفل:",
@@ -348,7 +389,7 @@ fun TodayScreen(
                                     "هشدار: یادآورهای فعال شما فعلاً در حالت «تقریبی» تنظیم شده‌اند و ممکن است سر وقت زنگ نزنند."
                                 },
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.error,
+                                color = if (isDark) ClayCoralDark else Color(0xFF9F2A38),
                                 fontWeight = FontWeight.SemiBold,
                                 modifier = Modifier.testTag("today_inexact_warning_text")
                             )
@@ -359,43 +400,35 @@ fun TodayScreen(
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             if (!caps.postNotificationsGranted) {
-                                OutlinedButton(
+                                ClayTonalButton(
                                     onClick = onRequestNotificationPermission,
-                                    modifier = Modifier
-                                        .heightIn(min = 48.dp)
-                                        .testTag("fix_notification_permission_button")
+                                    modifier = Modifier.testTag("fix_notification_permission_button")
                                 ) {
-                                    Text("فعال‌سازی مجوز اعلان")
+                                    Text("فعال‌سازی مجوز اعلان", maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                             }
                             if (!caps.exactAlarmsAllowed) {
-                                OutlinedButton(
+                                ClayTonalButton(
                                     onClick = onOpenExactAlarmSettings,
-                                    modifier = Modifier
-                                        .heightIn(min = 48.dp)
-                                        .testTag("fix_exact_alarm_button")
+                                    modifier = Modifier.testTag("fix_exact_alarm_button")
                                 ) {
-                                    Text("اجازه آلارم دقیق")
+                                    Text("اجازه آلارم دقیق", maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                             }
                             if (!caps.batteryOptimizationIgnored) {
-                                OutlinedButton(
+                                ClayTonalButton(
                                     onClick = onOpenBatteryOptimizationSettings,
-                                    modifier = Modifier
-                                        .heightIn(min = 48.dp)
-                                        .testTag("fix_battery_optimization_button")
+                                    modifier = Modifier.testTag("fix_battery_optimization_button")
                                 ) {
-                                    Text("بهینه‌سازی باتری")
+                                    Text("بهینه‌سازی باتری", maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                             }
                             if (!caps.fullScreenIntentAllowed) {
-                                OutlinedButton(
+                                ClayTonalButton(
                                     onClick = onOpenFullScreenIntentSettings,
-                                    modifier = Modifier
-                                        .heightIn(min = 48.dp)
-                                        .testTag("fix_fullscreen_intent_button")
+                                    modifier = Modifier.testTag("fix_fullscreen_intent_button")
                                 ) {
-                                    Text("اجازه نمایش تمام‌صفحه")
+                                    Text("اجازه نمایش تمام‌صفحه", maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                             }
                         }
@@ -404,257 +437,18 @@ fun TodayScreen(
             }
         }
 
-        // 2. Quick Talk-to-Assistant Glass Launcher
-        item(key = "talk_card") {
-            LiquidGlassCard(
-                onClick = onOpenAssistant,
-                elevated = true,
-                accentColor = MaterialTheme.colorScheme.primary,
-                shape = RoundedCornerShape(22.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .widthIn(max = 860.dp)
-                    .testTag("today_talk_assistant_card")
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f),
-                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                            shape = RoundedCornerShape(14.dp),
-                            border = liquidGlassBorder(MaterialTheme.colorScheme.primary),
-                            modifier = Modifier.size(44.dp)
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    Icons.Rounded.AutoAwesome,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onPrimaryContainer
-                                )
-                            }
-                        }
-                        Spacer(Modifier.width(12.dp))
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                text = "با دستیار صحبت کن یا بنویس...",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = "«فردا ساعت ۱۰ جلسه دارم، یادم بنداز گزارش بنویسم»",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                    Spacer(Modifier.width(10.dp))
-                    Surface(
-                        color = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.size(44.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                Icons.Rounded.Mic,
-                                contentDescription = "ورودی صوتی",
-                                tint = MaterialTheme.colorScheme.onPrimary
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // 3. Compact Quick Notes & Brain-Dump Dock
-        item(key = "notes_card") {
-            val latestNote = uiState.notes.firstOrNull()
-            LiquidGlassCard(
-                shape = RoundedCornerShape(22.dp),
-                accentColor = MaterialTheme.colorScheme.secondary,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .widthIn(max = 860.dp)
-                    .testTag("today_notes_card")
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Surface(
-                                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f),
-                                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.size(40.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        Icons.Rounded.EditNote,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onSecondaryContainer
-                                    )
-                                }
-                            }
-                            Column {
-                                Text(
-                                    text = "یادداشت‌ها و افکار لحظه‌ای",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                                Text(
-                                    text = if (latestNote != null) {
-                                        "آخرین یادداشت: ${latestNote.title}"
-                                    } else {
-                                        "ایده‌ها و افکار پراکنده را سریع ثبت کن."
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                        Surface(
-                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f),
-                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                            shape = RoundedCornerShape(50)
-                        ) {
-                            Text(
-                                text = "${JalaliCalendar.toPersianDigits(uiState.notes.size.toString())} مورد",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                            )
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Button(
-                            onClick = onOpenQuickAddNote,
-                            shape = RoundedCornerShape(14.dp),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 48.dp)
-                                .testTag("today_quick_add_note_button")
-                        ) {
-                            Text(
-                                "ثبت یادداشت",
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                                textAlign = TextAlign.Center
-                            )
-                        }
-                        OutlinedButton(
-                            onClick = onOpenNotes,
-                            shape = RoundedCornerShape(14.dp),
-                            border = liquidGlassBorder(),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 48.dp)
-                                .testTag("today_open_notes_button")
-                        ) {
-                            Text(
-                                "بخش یادداشت‌ها",
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                                textAlign = TextAlign.Center
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // 4. Balanced Inline Energy Check-in
-        item(key = "energy_card") {
-            LiquidGlassCard(
-                shape = RoundedCornerShape(22.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .widthIn(max = 860.dp)
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text(
-                        text = "الان سطح انرژیت چطوره؟",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        EnergyLevel.entries.forEach { level ->
-                            val selected = prefs.currentEnergyLevel == level
-                            LiquidGlassPill(
-                                selected = selected,
-                                color = MaterialTheme.colorScheme.primary,
-                                onClick = { onSelectEnergy(level) },
-                                modifier = Modifier
-                                    .widthIn(min = 92.dp)
-                                    .heightIn(min = 48.dp)
-                                    .testTag("energy_chip_${level.name}")
-                            ) {
-                                Text(
-                                    text = level.labelFa,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                    textAlign = TextAlign.Center,
-                                    modifier = Modifier.align(Alignment.Center)
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // 5. Spotlight Next Right Action Card
+        // 4. Signature Matte Violet-Indigo Hero Card ("اقدام بعدی" + Puffy White Pill Button)
         item(key = "next_action_card") {
             if (nextActionTask != null) {
-                LiquidGlassCard(
-                    elevated = true,
-                    accentColor = MaterialTheme.colorScheme.primary,
-                    shape = RoundedCornerShape(24.dp),
+                ClayHeroCard(
+                    shape = RoundedCornerShape(28.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .widthIn(max = 860.dp)
                         .testTag("next_action_card")
                 ) {
                     Column(
-                        modifier = Modifier.padding(18.dp),
+                        modifier = Modifier.padding(20.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Row(
@@ -663,32 +457,32 @@ fun TodayScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Surface(
-                                color = MaterialTheme.colorScheme.secondaryContainer,
-                                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                color = Color.White.copy(alpha = 0.22f),
+                                contentColor = Color.White,
                                 shape = RoundedCornerShape(50)
                             ) {
                                 Text(
-                                    text = "قدم بعدی پیشنهادی",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                    text = "اقدام بعدی",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = Color.White,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
                                 )
                             }
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 nextActionTask.estimatedMinutes?.let { mins ->
                                     Surface(
-                                        color = MaterialTheme.colorScheme.surfaceVariant,
-                                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        color = Color.White.copy(alpha = 0.18f),
+                                        contentColor = Color.White,
                                         shape = RoundedCornerShape(50)
                                     ) {
                                         Text(
                                             text = "${JalaliCalendar.toPersianDigits(mins.toString())} دقیقه",
                                             style = MaterialTheme.typography.labelMedium,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            color = Color.White,
                                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                                         )
                                     }
@@ -700,7 +494,7 @@ fun TodayScreen(
                                     Icon(
                                         Icons.Rounded.Edit,
                                         contentDescription = "ویرایش کار",
-                                        tint = MaterialTheme.colorScheme.onSurface,
+                                        tint = Color.White,
                                         modifier = Modifier.size(20.dp)
                                     )
                                 }
@@ -709,8 +503,8 @@ fun TodayScreen(
 
                         Text(
                             text = nextActionTask.title,
-                            style = MaterialTheme.typography.titleLarge,
-                            color = MaterialTheme.colorScheme.onSurface,
+                            style = MaterialTheme.typography.headlineSmall,
+                            color = Color.White,
                             fontWeight = FontWeight.Bold
                         )
 
@@ -718,55 +512,53 @@ fun TodayScreen(
                             Text(
                                 text = "شروع از: $nextStepText",
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = Color.White.copy(alpha = 0.90f)
                             )
                         }
 
-                        Row(
+                        FlowRow(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Button(
+                            ClayWhitePillButton(
                                 onClick = { focusTimerTaskTitle = nextActionTask.title },
-                                shape = RoundedCornerShape(14.dp),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = MaterialTheme.colorScheme.primary,
-                                    contentColor = MaterialTheme.colorScheme.onPrimary
-                                ),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 48.dp)
-                                    .testTag("start_focus_timer_button")
+                                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 11.dp),
+                                modifier = Modifier.testTag("start_focus_timer_button")
                             ) {
                                 Icon(Icons.Rounded.PlayArrow, contentDescription = null)
                                 Spacer(Modifier.width(6.dp))
                                 Text(
-                                    "شروع ۵ دقیقه‌ای",
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                    textAlign = TextAlign.Center
+                                    "شروع تمرکز",
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
-                            OutlinedButton(
+                            Surface(
                                 onClick = { onToggleTaskDone(nextActionTask) },
-                                shape = RoundedCornerShape(14.dp),
-                                border = liquidGlassBorder(),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                shape = RoundedCornerShape(50),
+                                color = Color.White.copy(alpha = 0.20f),
+                                contentColor = Color.White,
+                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.35f)),
                                 modifier = Modifier
-                                    .weight(1f)
                                     .heightIn(min = 48.dp)
                                     .testTag("complete_next_task_button")
                             ) {
-                                Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    "انجام شد",
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                    textAlign = TextAlign.Center
-                                )
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 11.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center
+                                ) {
+                                    Icon(Icons.Rounded.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        "انجام شد",
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                             }
                         }
                     }
@@ -781,179 +573,68 @@ fun TodayScreen(
             }
         }
 
-        // 6. Gentle Overdue Notice
-        if (overdueTasks.isNotEmpty()) {
-            item(key = "overdue_card") {
-                LiquidGlassCard(
-                    accentColor = MaterialTheme.colorScheme.tertiary,
-                    elevated = true,
-                    shape = RoundedCornerShape(20.dp),
+        // 5. Recessed Clay Inset Well — Quick Talk-to-Assistant Launcher
+        item(key = "talk_card") {
+            ClayCard(
+                onClick = onOpenAssistant,
+                elevated = false,
+                shape = RoundedCornerShape(26.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 860.dp)
+                    .testTag("today_talk_assistant_card")
+            ) {
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .widthIn(max = 860.dp)
+                        .padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                            Icon(
-                                Icons.Rounded.WarningAmber,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.tertiary
-                            )
-                            Spacer(Modifier.width(10.dp))
-                            Column {
-                                Text(
-                                    text = "${JalaliCalendar.toPersianDigits(overdueTasks.size.toString())} کار از زمان قبلی مانده",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Text(
-                                    text = "بدون استرس می‌توانی به فردا منتقلشان کنی.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                        TextButton(
-                            onClick = onPostponeOverdue,
-                            modifier = Modifier.testTag("postpone_overdue_button")
-                        ) {
-                            Text("انتقال به فردا", color = MaterialTheme.colorScheme.primary)
-                        }
-                    }
-                }
-            }
-        }
-
-        // 6.5 Upcoming Reminders Preview
-        if (upcomingReminders.isNotEmpty()) {
-            item(key = "upcoming_reminders_card") {
-                val hasUrgentReminder = upcomingReminders.any {
-                    it.isImportant || it.priority == TaskPriority.URGENT.name || it.priority == TaskPriority.HIGH.name
-                }
-                val sortedUpcoming = upcomingReminders.sortedWith(
-                    compareByDescending<ReminderEntity> {
-                        it.isImportant || it.priority == TaskPriority.URGENT.name || it.priority == TaskPriority.HIGH.name
-                    }.thenBy { it.triggerAtUtc }
-                )
-                LiquidGlassCard(
-                    onClick = onOpenReminders,
-                    accentColor = if (hasUrgentReminder) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
-                    elevated = hasUrgentReminder,
-                    shape = RoundedCornerShape(22.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .widthIn(max = 860.dp)
-                        .testTag("today_upcoming_reminders_card")
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ClayInsetWell(
+                        shape = RoundedCornerShape(20.dp),
+                        modifier = Modifier.weight(1f)
                     ) {
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Icon(
-                                    if (hasUrgentReminder) Icons.Rounded.PriorityHigh else Icons.Rounded.NotificationsActive,
-                                    contentDescription = null,
-                                    tint = if (hasUrgentReminder) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
-                                )
-                                Text(
-                                    text = "یادآورهای پیش‌رو (${JalaliCalendar.toPersianDigits(upcomingReminders.size.toString())})",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            Spacer(Modifier.width(8.dp))
+                            Icon(
+                                Icons.Rounded.AutoAwesome,
+                                contentDescription = null,
+                                tint = violetColor,
+                                modifier = Modifier.size(20.dp)
+                            )
                             Text(
-                                text = "مدیریت یادآورها",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.primary,
-                                fontWeight = FontWeight.SemiBold,
+                                text = "با دستیار صحبت کن یا بنویس...",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
                             )
                         }
-                        sortedUpcoming.take(3).forEach { rem ->
-                            val isUrg = rem.isImportant || rem.priority == TaskPriority.URGENT.name
-                            val isInexact = rem.schedulingState == "SCHEDULED_INEXACT"
-                            val isFailed = rem.schedulingState == "FAILED"
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "${if (isUrg) "★ " else "• "}${rem.title.removePrefix("یادآوری: ").trim()}",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = if (isUrg || isInexact || isFailed) FontWeight.SemiBold else FontWeight.Normal,
-                                    color = if (isUrg || isInexact || isFailed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.weight(1f),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                if (isInexact || isFailed) {
-                                    Spacer(Modifier.width(6.dp))
-                                    Surface(
-                                        color = MaterialTheme.colorScheme.errorContainer,
-                                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                                        shape = RoundedCornerShape(50),
-                                        modifier = Modifier.testTag("today_reminder_inexact_badge_${rem.id}")
-                                    ) {
-                                        Text(
-                                            text = if (isFailed) "خطای زنگ" else "تقریبی",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onErrorContainer,
-                                            fontWeight = FontWeight.Bold,
-                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                        )
-                                    }
-                                }
-                                Spacer(Modifier.width(8.dp))
-                                TextButton(onClick = { onEditReminder(rem) }) {
-                                    Text(
-                                        text = JalaliCalendar.formatRelativeDateTimeFa(
-                                            rem.triggerAtUtc,
-                                            nowUtc,
-                                            prefs.timeZoneId,
-                                            prefs.usePersianDigits
-                                        ),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (isUrg || isInexact || isFailed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-                        }
                     }
+                    ClayDotBadge(
+                        color = if (isDark) ClayVioletDarkHero else ClayViolet,
+                        size = 48.dp,
+                        icon = Icons.Rounded.Mic,
+                        contentDescription = "ورودی صوتی"
+                    )
                 }
             }
         }
 
-        // 7. Adaptive Daily Plan Header & Dynamic Live Timeline
+        // 6. Adaptive Daily Plan Header & Dynamic Live Timeline
         item(key = "plan_header") {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .widthIn(max = 860.dp)
-                    .padding(top = 4.dp),
+                    .padding(top = 6.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -968,7 +649,9 @@ fun TodayScreen(
                 )
                 TextButton(
                     onClick = onRegeneratePlan,
-                    modifier = Modifier.testTag("regenerate_plan_button")
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("regenerate_plan_button")
                 ) {
                     Icon(
                         Icons.Rounded.Refresh,
@@ -977,15 +660,15 @@ fun TodayScreen(
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(Modifier.width(4.dp))
-                    Text("چینش هوشمند", color = MaterialTheme.colorScheme.primary)
+                    Text("چینش هوشمند", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
 
         if (uiState.todayPlanSlots.isEmpty()) {
             item(key = "empty_plan") {
-                LiquidGlassCard(
-                    shape = RoundedCornerShape(20.dp),
+                ClayCard(
+                    shape = RoundedCornerShape(24.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .widthIn(max = 860.dp)
@@ -993,21 +676,26 @@ fun TodayScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(18.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
+                            .padding(20.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Text(
-                            text = "هنوز برنامه زمانی امروز چیده نشده است.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Spacer(Modifier.height(10.dp))
-                        OutlinedButton(
-                            onClick = onRegeneratePlan,
-                            shape = RoundedCornerShape(14.dp),
-                            border = liquidGlassBorder()
+                        ClayInsetWell(
+                            shape = RoundedCornerShape(18.dp),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text("ساخت برنامه متعادل امروز", color = MaterialTheme.colorScheme.onSurface)
+                            Text(
+                                text = "هنوز برنامه زمانی امروز چیده نشده است.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(14.dp)
+                            )
+                        }
+                        ClayPrimaryButton(onClick = onRegeneratePlan) {
+                            Text("ساخت برنامه متعادل امروز")
                         }
                     }
                 }
@@ -1016,16 +704,16 @@ fun TodayScreen(
             item(key = "plan_progress_summary") {
                 val totalNonBreak = nonBreakSlots.size.coerceAtLeast(1)
                 val progressFraction = (completedSlotsCount.toFloat() / totalNonBreak.toFloat()).coerceIn(0f, 1f)
-                LiquidGlassCard(
-                    shape = RoundedCornerShape(18.dp),
+                ClayCard(
+                    shape = RoundedCornerShape(22.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .widthIn(max = 860.dp)
                         .testTag("today_plan_progress_card")
                 ) {
                     Column(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -1033,7 +721,7 @@ fun TodayScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "پیشرفت زنده امروز (${prefs.currentEnergyLevel.labelFa})",
+                                text = "پیشرفت امروز (${prefs.currentEnergyLevel.labelFa})",
                                 style = MaterialTheme.typography.labelLarge,
                                 color = MaterialTheme.colorScheme.onSurface,
                                 fontWeight = FontWeight.SemiBold,
@@ -1044,18 +732,25 @@ fun TodayScreen(
                             Text(
                                 text = "${JalaliCalendar.toPersianDigits(completedSlotsCount.toString())} از ${JalaliCalendar.toPersianDigits(nonBreakSlots.size.toString())}",
                                 style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.primary,
+                                color = if (isDark) ClayMintDark else ClayMintText,
                                 fontWeight = FontWeight.Bold
                             )
                         }
-                        LinearProgressIndicator(
-                            progress = { progressFraction },
-                            trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                        // Tactile recessed clay capsule progress bar
+                        ClayInsetWell(
+                            shape = RoundedCornerShape(50),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(8.dp)
-                                .clip(RoundedCornerShape(50))
-                        )
+                                .height(12.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(progressFraction)
+                                    .height(12.dp)
+                                    .clip(RoundedCornerShape(50))
+                                    .background(mintColor, RoundedCornerShape(50))
+                            )
+                        }
                     }
                 }
             }
@@ -1079,67 +774,336 @@ fun TodayScreen(
             }
         }
 
-        item(key = "today_bottom_spacer") { Spacer(Modifier.height(80.dp)) }
+        // 7. Gentle Soft-Peach Overdue Notice
+        if (overdueTasks.isNotEmpty()) {
+            item(key = "overdue_card") {
+                ClayCard(
+                    containerColor = if (isDark) ClayPeachDarkContainer else ClayPeachContainer,
+                    accentColor = peachColor,
+                    shape = RoundedCornerShape(24.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = 860.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        ClayDotBadge(
+                            color = peachColor,
+                            size = 30.dp,
+                            icon = Icons.Rounded.WarningAmber,
+                            contentDescription = null
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "${JalaliCalendar.toPersianDigits(overdueTasks.size.toString())} کار از زمان قبلی مانده",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "بدون استرس می‌توانی به فردا منتقلشان کنی.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        ClayTonalButton(
+                            onClick = onPostponeOverdue,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                            modifier = Modifier.testTag("postpone_overdue_button")
+                        ) {
+                            Text("فردا", fontWeight = FontWeight.SemiBold, maxLines = 1)
+                        }
+                    }
+                }
+            }
+        }
+
+        // 8. Upcoming Reminders Preview (Mint/Coral Clay Card)
+        if (upcomingReminders.isNotEmpty()) {
+            item(key = "upcoming_reminders_card") {
+                val hasUrgentReminder = upcomingReminders.any {
+                    it.isImportant || it.priority == TaskPriority.URGENT.name || it.priority == TaskPriority.HIGH.name
+                }
+                val sortedUpcoming = upcomingReminders.sortedWith(
+                    compareByDescending<ReminderEntity> {
+                        it.isImportant || it.priority == TaskPriority.URGENT.name || it.priority == TaskPriority.HIGH.name
+                    }.thenBy { it.triggerAtUtc }
+                )
+                val badgeAccent = if (hasUrgentReminder) coralColor else violetColor
+                ClayCard(
+                    onClick = onOpenReminders,
+                    accentColor = badgeAccent,
+                    elevated = hasUrgentReminder,
+                    shape = RoundedCornerShape(24.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = 860.dp)
+                        .testTag("today_upcoming_reminders_card")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                ClayDotBadge(
+                                    color = badgeAccent,
+                                    size = 30.dp,
+                                    icon = if (hasUrgentReminder) Icons.Rounded.PriorityHigh else Icons.Rounded.NotificationsActive,
+                                    contentDescription = null
+                                )
+                                Text(
+                                    text = "یادآورهای پیش‌رو (${JalaliCalendar.toPersianDigits(upcomingReminders.size.toString())})",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = "مدیریت",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1
+                            )
+                        }
+                        sortedUpcoming.take(3).forEach { rem ->
+                            val isUrg = rem.isImportant || rem.priority == TaskPriority.URGENT.name
+                            val isInexact = rem.schedulingState == "SCHEDULED_INEXACT"
+                            val isFailed = rem.schedulingState == "FAILED"
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                ClayDotBadge(
+                                    color = when {
+                                        isUrg || isFailed -> coralColor
+                                        isInexact -> peachColor
+                                        else -> mintColor
+                                    },
+                                    size = 12.dp
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = rem.title.removePrefix("یادآوری: ").trim(),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = if (isUrg || isInexact || isFailed) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = if (isUrg || isInexact || isFailed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.weight(1f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (isInexact || isFailed) {
+                                    Spacer(Modifier.width(6.dp))
+                                    Surface(
+                                        color = if (isDark) ClayCoralDarkContainer else ClayCoralContainer,
+                                        contentColor = if (isDark) ClayCoralDark else Color(0xFF9F2A38),
+                                        shape = RoundedCornerShape(50),
+                                        modifier = Modifier.testTag("today_reminder_inexact_badge_${rem.id}")
+                                    ) {
+                                        Text(
+                                            text = if (isFailed) "خطای زنگ" else "تقریبی",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.width(6.dp))
+                                TextButton(onClick = { onEditReminder(rem) }) {
+                                    Text(
+                                        text = JalaliCalendar.formatRelativeDateTimeFa(
+                                            rem.triggerAtUtc,
+                                            nowUtc,
+                                            prefs.timeZoneId,
+                                            prefs.usePersianDigits
+                                        ),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (isUrg || isInexact || isFailed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 9. Quick Notes & Brain-Dump Clay Card
+        item(key = "notes_card") {
+            val latestNote = uiState.notes.firstOrNull()
+            ClayCard(
+                shape = RoundedCornerShape(26.dp),
+                accentColor = mintColor,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 860.dp)
+                    .testTag("today_notes_card")
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            ClayDotBadge(
+                                color = mintColor,
+                                size = 38.dp,
+                                icon = Icons.Rounded.EditNote,
+                                contentDescription = null
+                            )
+                            Column {
+                                Text(
+                                    text = "یادداشت‌ها و افکار لحظه‌ای",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = if (latestNote != null) {
+                                        "آخرین: ${latestNote.title}"
+                                    } else {
+                                        "ایده‌ها و افکار پراکنده را سریع ثبت کن."
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        Surface(
+                            color = if (isDark) ClayMintDarkContainer else ClayMintContainer,
+                            contentColor = if (isDark) ClayMintDark else ClayMintText,
+                            shape = RoundedCornerShape(50)
+                        ) {
+                            Text(
+                                text = "${JalaliCalendar.toPersianDigits(uiState.notes.size.toString())} مورد",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        ClayPrimaryButton(
+                            onClick = onOpenQuickAddNote,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("today_quick_add_note_button")
+                        ) {
+                            Text(
+                                "ثبت یادداشت",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        ClayTonalButton(
+                            onClick = onOpenNotes,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("today_open_notes_button")
+                        ) {
+                            Text(
+                                "یادداشت‌ها",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        item(key = "today_bottom_spacer") { Spacer(Modifier.height(88.dp)) }
     }
 }
 
 @Composable
-private fun HeroActionGlassIcon(
+private fun ClayHeaderIconButton(
     onClick: () -> Unit,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
+    tint: Color,
     contentDescription: String,
     testTag: String
 ) {
-    IconButton(
+    ClayCard(
         onClick = onClick,
+        shape = CircleShape,
+        elevated = true,
+        shadowElevation = 6.dp,
         modifier = Modifier
             .size(48.dp)
-            .clip(CircleShape)
-            .background(Color.White.copy(alpha = 0.18f), CircleShape)
-            .border(1.dp, Color.White.copy(alpha = 0.30f), CircleShape)
             .testTag(testTag)
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = contentDescription,
-            tint = Color.White
-        )
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.fillMaxSize()
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                tint = tint,
+                modifier = Modifier.size(22.dp)
+            )
+        }
     }
 }
 
 @Composable
-private fun HeroPillStat(
-    label: String,
-    value: String,
-    modifier: Modifier = Modifier
+private fun ClayMiniStatPill(
+    dotColor: Color,
+    label: String
 ) {
-    Surface(
-        color = Color.White.copy(alpha = 0.16f),
-        contentColor = Color.White,
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.24f)),
-        shape = RoundedCornerShape(16.dp),
-        modifier = modifier
+    ClayPill(
+        selected = false,
+        minHeight = 36.dp,
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
     ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Text(
-                text = value,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = Color.White,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.Center
-            )
+            ClayDotBadge(color = dotColor, size = 10.dp)
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelSmall,
-                color = Color.White.copy(alpha = 0.90f),
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.Center
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }
@@ -1158,20 +1122,24 @@ private fun DailyPlanSlotCard(
     onMoveToTomorrow: () -> Unit,
     onEditTask: () -> Unit
 ) {
+    val isDark = isClayDarkTheme()
     val isBreak = slot.slotType == "BREAK"
     val isFixed = slot.slotType == "FIXED_EVENT"
     val timeLabel = JalaliCalendar.formatMinutesOfDay(slot.startMinuteOfDay, usePersianDigits)
     val durLabel = JalaliCalendar.toPersianDigits(slot.durationMinutes.toString())
 
-    LiquidGlassCard(
+    val dotColor = when {
+        slot.isCompleted -> if (isDark) ClayMintDark else ClayMint
+        isNow -> if (isDark) ClayVioletDark else ClayViolet
+        isFixed || isBreak -> if (isDark) ClayPeachDark else ClayPeach
+        else -> if (isDark) ClayMintDark else ClayMint
+    }
+
+    ClayCard(
         onClick = { if (!isBreak) onToggle() },
         elevated = isNow,
-        accentColor = when {
-            isNow -> MaterialTheme.colorScheme.primary
-            slot.isCompleted -> MaterialTheme.colorScheme.secondary
-            else -> null
-        },
-        shape = RoundedCornerShape(20.dp),
+        accentColor = if (isNow) dotColor else null,
+        shape = RoundedCornerShape(22.dp),
         modifier = Modifier
             .fillMaxWidth()
             .widthIn(max = 860.dp)
@@ -1187,38 +1155,14 @@ private fun DailyPlanSlotCard(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Surface(
-                    color = if (isNow) {
-                        MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)
-                    } else {
-                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.60f)
-                    },
-                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.widthIn(min = 68.dp)
-                ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier.padding(vertical = 8.dp, horizontal = 8.dp)
-                    ) {
-                        Text(
-                            text = timeLabel,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                        Text(
-                            text = "$durLabel د",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f),
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
-                }
-                Spacer(Modifier.width(12.dp))
+                // Raised puffy colored clay dot badge
+                ClayDotBadge(
+                    color = dotColor,
+                    size = 18.dp,
+                    icon = if (slot.isCompleted) Icons.Rounded.Check else null,
+                    contentDescription = null
+                )
+                Spacer(Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -1234,46 +1178,73 @@ private fun DailyPlanSlotCard(
                         )
                         if (isNow) {
                             Surface(
-                                color = MaterialTheme.colorScheme.primary,
-                                contentColor = MaterialTheme.colorScheme.onPrimary,
+                                color = if (isDark) ClayVioletDarkHero else ClayViolet,
+                                contentColor = Color.White,
                                 shape = RoundedCornerShape(50)
                             ) {
                                 Text(
                                     text = "هم‌اکنون",
                                     style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                                 )
                             }
                         }
                     }
-                    if (slot.reasonFa.isNotBlank()) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
                         Text(
-                            text = slot.reasonFa,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            text = "$timeLabel • $durLabel د",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontWeight = FontWeight.Medium
                         )
+                        if (slot.reasonFa.isNotBlank()) {
+                            Text(
+                                text = "• ${slot.reasonFa}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                        }
                     }
                 }
                 Spacer(Modifier.width(6.dp))
+                // Tactile circular clay checkbox / status icon
                 IconButton(
                     onClick = { if (!isBreak) onToggle() },
                     enabled = !isBreak,
                     modifier = Modifier.size(48.dp)
                 ) {
-                    Icon(
-                        imageVector = when {
-                            isBreak -> Icons.Rounded.Coffee
-                            isFixed && !slot.isCompleted -> Icons.Rounded.Lock
-                            slot.isCompleted -> Icons.Rounded.CheckCircle
-                            else -> Icons.Rounded.Schedule
-                        },
-                        contentDescription = if (slot.isCompleted) "انجام‌شده" else "تغییر وضعیت",
-                        tint = when {
-                            slot.isCompleted -> MaterialTheme.colorScheme.secondary
-                            isNow -> MaterialTheme.colorScheme.primary
-                            else -> MaterialTheme.colorScheme.onSurfaceVariant
-                        }
-                    )
+                    if (slot.isCompleted) {
+                        ClayDotBadge(
+                            color = if (isDark) ClayMintDark else ClayMint,
+                            size = 28.dp,
+                            icon = Icons.Rounded.Check,
+                            contentDescription = "انجام‌شده"
+                        )
+                    } else if (isBreak) {
+                        Icon(
+                            Icons.Rounded.Coffee,
+                            contentDescription = "استراحت",
+                            tint = if (isDark) ClayPeachDark else ClayPeach
+                        )
+                    } else if (isFixed) {
+                        Icon(
+                            Icons.Rounded.Lock,
+                            contentDescription = "ثابت",
+                            tint = if (isDark) ClayPeachDark else ClayPeach
+                        )
+                    } else {
+                        ClayInsetWell(
+                            shape = CircleShape,
+                            modifier = Modifier.size(26.dp)
+                        ) {}
+                    }
                 }
             }
 
@@ -1283,51 +1254,57 @@ private fun DailyPlanSlotCard(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    OutlinedButton(
+                    ClayPill(
+                        selected = false,
                         onClick = onStartFocus,
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                        modifier = Modifier
-                            .heightIn(min = 42.dp)
-                            .testTag("slot_focus_${slot.id}")
+                        minHeight = 40.dp,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier.testTag("slot_focus_${slot.id}")
                     ) {
-                        Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("تمرکز ۵د", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("تمرکز ۵د", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                        }
                     }
                     if (!isFixed) {
-                        OutlinedButton(
+                        ClayPill(
+                            selected = false,
                             onClick = onShiftPlus30,
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                            modifier = Modifier
-                                .heightIn(min = 42.dp)
-                                .testTag("shift_slot_${slot.id}")
+                            minHeight = 40.dp,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            modifier = Modifier.testTag("shift_slot_${slot.id}")
                         ) {
-                            Icon(Icons.Rounded.Schedule, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("+۳۰ دقیقه", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Rounded.Schedule, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("+۳۰ دقیقه", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                            }
                         }
                         if (hasLinkedTask) {
-                            OutlinedButton(
+                            ClayPill(
+                                selected = false,
                                 onClick = onMoveToTomorrow,
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                                modifier = Modifier
-                                    .heightIn(min = 42.dp)
-                                    .testTag("postpone_slot_${slot.id}")
+                                minHeight = 40.dp,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                modifier = Modifier.testTag("postpone_slot_${slot.id}")
                             ) {
-                                Icon(Icons.Rounded.Upcoming, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("فردا", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Rounded.Upcoming, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("فردا", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                                }
                             }
                         }
                     }
                     if (hasLinkedTask) {
                         TextButton(
                             onClick = onEditTask,
-                            modifier = Modifier.heightIn(min = 42.dp)
+                            modifier = Modifier.heightIn(min = 40.dp)
                         ) {
                             Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("ویرایش", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("ویرایش", style = MaterialTheme.typography.labelMedium, maxLines = 1)
                         }
                     }
                 }

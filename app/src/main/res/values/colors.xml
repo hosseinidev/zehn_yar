@@ -1,10 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="purple_200">#FFBB86FC</color>
-    <color name="purple_500">#FF6200EE</color>
-    <color name="purple_700">#FF3700B3</color>
-    <color name="teal_200">#FF03DAC5</color>
-    <color name="teal_700">#FF018786</color>
-    <color name="black">#FF000000</color>
+    <color name="clay_light_canvas">#FFF1EDFA</color>
+    <color name="clay_dark_canvas">#FF171524</color>
+    <color name="clay_violet">#FF7A68E2</color>
+    <color name="clay_mint">#FF3EC4B0</color>
+    <color name="clay_peach">#FFF4A45E</color>
+    <color name="clay_coral">#FFE86B78</color>
+    <color name="purple_200">#FF9B8AF2</color>
+    <color name="purple_500">#FF7A68E2</color>
+    <color name="purple_700">#FF5E4BC7</color>
+    <color name="teal_200">#FF5EEAD4</color>
+    <color name="teal_700">#FF3EC4B0</color>
+    <color name="black">#FF211D35</color>
     <color name="white">#FFFFFFFF</color>
 </resources>

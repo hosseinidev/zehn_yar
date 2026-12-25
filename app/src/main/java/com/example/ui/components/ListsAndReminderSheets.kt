@@ -62,8 +62,14 @@ import com.example.core.data.db.TaskPriority
 import com.example.core.data.prefs.ReminderAlertMode
 import com.example.core.data.prefs.UserPreferences
 import com.example.core.time.JalaliCalendar
-import com.example.ui.theme.LiquidGlassCard
-import com.example.ui.theme.liquidGlassSheetContainerColor
+import com.example.ui.theme.ClayCard
+import com.example.ui.theme.ClayPill
+import com.example.ui.theme.ClayPrimaryButton
+import com.example.ui.theme.ClaySheetContainerColor
+import com.example.ui.theme.ClayTonalButton
+import com.example.ui.theme.ClayViolet
+import com.example.ui.theme.ClayVioletDark
+import com.example.ui.theme.isClayDarkTheme
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -81,7 +87,8 @@ fun ReminderEditorSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = liquidGlassSheetContainerColor(),
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        containerColor = ClaySheetContainerColor(),
         contentColor = MaterialTheme.colorScheme.onSurface,
         contentWindowInsets = { WindowInsets(0) }
     ) {
@@ -116,7 +123,7 @@ fun ReminderEditorDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
-        LiquidGlassCard(
+        ClayCard(
             elevated = true,
             shape = RoundedCornerShape(28.dp),
             modifier = Modifier
@@ -249,7 +256,8 @@ private fun ReminderEditorScaffoldContent(
                 Icon(Icons.Rounded.Close, contentDescription = "بستن", tint = MaterialTheme.colorScheme.onSurface)
             }
         }
-        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+        val isDark = isClayDarkTheme()
+        val accentViolet = if (isDark) ClayVioletDark else ClayViolet
 
         // Bounded Scrollable Body
         Column(
@@ -281,21 +289,21 @@ private fun ReminderEditorScaffoldContent(
 
             if (tasks.isNotEmpty()) {
                 Text("اتصال به وظیفه (اختیاری)", style = MaterialTheme.typography.labelLarge)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    FilterChip(
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ClayPill(
                         selected = linkedTaskId == null,
+                        color = accentViolet,
                         onClick = {
                             linkedTaskId = null
                             offsetMinutes = null
-                        },
-                        label = { Text("یادآور مستقل") }
-                    )
+                        }
+                    ) { Text("یادآور مستقل", style = MaterialTheme.typography.labelMedium) }
                     tasks.take(8).forEach { t ->
-                        FilterChip(
+                        ClayPill(
                             selected = linkedTaskId == t.id,
-                            onClick = { linkedTaskId = t.id },
-                            label = { Text(t.title.take(18)) }
-                        )
+                            color = accentViolet,
+                            onClick = { linkedTaskId = t.id }
+                        ) { Text(t.title.take(18), style = MaterialTheme.typography.labelMedium) }
                     }
                 }
             }
@@ -304,18 +312,18 @@ private fun ReminderEditorScaffoldContent(
                 tasks.firstOrNull { it.id == linkedTaskId }?.scheduledAtUtc != null
             if (hasTaskSchedule) {
                 Text("زمان‌بندی نسبت به ساعت انجام کار (اختیاری)", style = MaterialTheme.typography.labelLarge)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    FilterChip(
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ClayPill(
                         selected = offsetMinutes == null,
-                        onClick = { offsetMinutes = null },
-                        label = { Text("تاریخ و ساعت مستقل") }
-                    )
+                        color = accentViolet,
+                        onClick = { offsetMinutes = null }
+                    ) { Text("تاریخ و ساعت مستقل", style = MaterialTheme.typography.labelMedium) }
                     listOf(0 to "سرتایم کار", 10 to "۱۰د قبل", 30 to "۳۰د قبل", 60 to "۱ ساعت قبل").forEach { (off, label) ->
-                        FilterChip(
+                        ClayPill(
                             selected = offsetMinutes == off,
-                            onClick = { offsetMinutes = off },
-                            label = { Text(label) }
-                        )
+                            color = accentViolet,
+                            onClick = { offsetMinutes = off }
+                        ) { Text(label, style = MaterialTheme.typography.labelMedium) }
                     }
                 }
             }
@@ -331,11 +339,10 @@ private fun ReminderEditorScaffoldContent(
                         JalaliCalendar.jalaliDateToUtcMillis(pickedYear, pickedMonth, pickedDay, 12, 0, tzId),
                         tzId
                     ).formatFa(prefs.usePersianDigits, includeDayOfWeek = false)
-                    OutlinedButton(
+                    ClayTonalButton(
                         onClick = { showDatePicker = true },
                         modifier = Modifier
                             .widthIn(min = 140.dp)
-                            .heightIn(min = 48.dp)
                             .testTag("reminder_editor_pick_date_button")
                     ) {
                         Icon(Icons.Rounded.CalendarMonth, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -344,11 +351,10 @@ private fun ReminderEditorScaffoldContent(
                     }
                     val timeRaw = "%02d:%02d".format(pickedHour, pickedMinute)
                     val timeLabel = if (prefs.usePersianDigits) JalaliCalendar.toPersianDigits(timeRaw) else timeRaw
-                    OutlinedButton(
+                    ClayTonalButton(
                         onClick = { showTimePicker = true },
                         modifier = Modifier
                             .widthIn(min = 132.dp)
-                            .heightIn(min = 48.dp)
                             .testTag("reminder_editor_pick_time_button")
                     ) {
                         Icon(Icons.Rounded.Schedule, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -359,18 +365,18 @@ private fun ReminderEditorScaffoldContent(
             }
 
             Text("اهمیت و اولویت یادآور", style = MaterialTheme.typography.labelLarge)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 TaskPriority.entries.forEach { p ->
-                    FilterChip(
+                    ClayPill(
                         selected = priority == p,
+                        color = accentViolet,
                         onClick = {
                             priority = p
                             if (p == TaskPriority.URGENT || p == TaskPriority.HIGH) {
                                 isImportant = true
                             }
-                        },
-                        label = { Text(prefs.priorityLabel(p)) }
-                    )
+                        }
+                    ) { Text(prefs.priorityLabel(p), style = MaterialTheme.typography.labelMedium) }
                 }
             }
 
@@ -405,18 +411,18 @@ private fun ReminderEditorScaffoldContent(
             }
 
             Text("نوع اعلان و نمایش", style = MaterialTheme.typography.labelLarge)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 ReminderAlertMode.entries.forEach { mode ->
-                    FilterChip(
+                    ClayPill(
                         selected = alertMode == mode,
-                        onClick = { alertMode = mode },
-                        label = { Text(mode.labelFa) }
-                    )
+                        color = accentViolet,
+                        onClick = { alertMode = mode }
+                    ) { Text(mode.labelFa, style = MaterialTheme.typography.labelMedium) }
                 }
             }
 
             Text("تکرار یادآوری", style = MaterialTheme.typography.labelLarge)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf(
                     RecurrenceRule.NONE,
                     RecurrenceRule.DAILY,
@@ -425,11 +431,11 @@ private fun ReminderEditorScaffoldContent(
                     RecurrenceRule.CUSTOM_HOURS,
                     RecurrenceRule.CUSTOM_DAYS
                 ).forEach { r ->
-                    FilterChip(
+                    ClayPill(
                         selected = repeatRule == r,
-                        onClick = { repeatRule = r },
-                        label = { Text(r.labelFa) }
-                    )
+                        color = accentViolet,
+                        onClick = { repeatRule = r }
+                    ) { Text(r.labelFa, style = MaterialTheme.typography.labelMedium) }
                 }
             }
             if (repeatRule != RecurrenceRule.NONE) {
@@ -459,13 +465,12 @@ private fun ReminderEditorScaffoldContent(
         }
 
         // Sticky Action Footer
-        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 12.dp)
+                .padding(horizontal = 20.dp, vertical = 14.dp)
         ) {
-            Button(
+            ClayPrimaryButton(
                 onClick = {
                     val resolvedTrigger = currentTriggerUtc()
                     val resolvedLinkType = if (linkedTaskId != null && offsetMinutes != null) {

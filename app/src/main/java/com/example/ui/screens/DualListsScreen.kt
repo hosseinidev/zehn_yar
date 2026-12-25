@@ -62,7 +62,18 @@ import com.example.core.data.db.TaskStatus
 import com.example.core.time.JalaliCalendar
 import com.example.ui.MainUiState
 import com.example.ui.components.CalmEmptyState
-import com.example.ui.theme.LiquidGlassPill
+import com.example.ui.theme.ClayCard
+import com.example.ui.theme.ClayCoral
+import com.example.ui.theme.ClayCoralDark
+import com.example.ui.theme.ClayDotBadge
+import com.example.ui.theme.ClayInsetWell
+import com.example.ui.theme.ClayPill
+import com.example.ui.theme.ClayPrimaryButton
+import com.example.ui.theme.ClayViolet
+import com.example.ui.theme.ClayVioletDarkHero
+import com.example.ui.theme.isClayDarkTheme
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.ui.graphics.SolidColor
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -239,7 +250,9 @@ fun DualListsScreen(
             }
             Spacer(Modifier.height(8.dp))
 
-            // Horizontal Liquid Glass Tabs for Custom Lists + Reminders
+            val isDark = isClayDarkTheme()
+            val activeViolet = if (isDark) ClayVioletDarkHero else ClayViolet
+            // Horizontal Clay Pill Tabs for Custom Lists + Reminders
             LazyRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier
@@ -248,18 +261,16 @@ fun DualListsScreen(
             ) {
                 itemsIndexed(displayLists, key = { _, l -> l.listKey }) { index, list ->
                     val selected = !isRemindersTab && activeList.listKey == list.listKey
-                    LiquidGlassPill(
-                        color = Color(list.colorHex),
+                    ClayPill(
+                        color = activeViolet,
                         selected = selected,
                         onClick = { selectedListKey = list.listKey },
                         modifier = Modifier.testTag("dual_list_tab_$index")
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Box(
-                                modifier = Modifier
-                                    .size(9.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(list.colorHex))
+                            ClayDotBadge(
+                                color = if (selected) Color.White else Color(list.colorHex),
+                                size = 10.dp
                             )
                             Text(
                                 text = list.title,
@@ -273,8 +284,8 @@ fun DualListsScreen(
                 }
                 item(key = "tab_reminders") {
                     val remCount = uiState.reminders.count { it.isActive }
-                    LiquidGlassPill(
-                        color = MaterialTheme.colorScheme.tertiary,
+                    ClayPill(
+                        color = activeViolet,
                         selected = isRemindersTab,
                         onClick = { selectedListKey = "__REMINDERS__" },
                         modifier = Modifier.testTag("dual_list_tab_reminders")
@@ -293,8 +304,10 @@ fun DualListsScreen(
 
         if (!isRemindersTab) {
             item(key = "filters", contentType = "filters") {
-                com.example.ui.theme.LiquidGlassCard(
-                    shape = RoundedCornerShape(22.dp),
+                val isDark = isClayDarkTheme()
+                val activeViolet = if (isDark) ClayVioletDarkHero else ClayViolet
+                ClayCard(
+                    shape = RoundedCornerShape(24.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .widthIn(max = 860.dp)
@@ -305,84 +318,104 @@ fun DualListsScreen(
                             .padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        OutlinedTextField(
-                            value = searchQuery,
-                            onValueChange = { searchQuery = it },
-                            placeholder = {
-                                Text(
-                                    "جست‌وجو در این فهرست...",
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            },
-                            leadingIcon = {
+                        ClayInsetWell(
+                            shape = RoundedCornerShape(18.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
                                 Icon(
                                     Icons.Rounded.Search,
                                     contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp)
                                 )
-                            },
-                            singleLine = true,
-                            shape = RoundedCornerShape(16.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        )
+                                Box(modifier = Modifier.weight(1f)) {
+                                    if (searchQuery.isEmpty()) {
+                                        Text(
+                                            "جست‌وجو در این فهرست...",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    BasicTextField(
+                                        value = searchQuery,
+                                        onValueChange = { searchQuery = it },
+                                        singleLine = true,
+                                        textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        ),
+                                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
+                            }
+                        }
 
                         // Category filter row
                         if (uiState.categories.isNotEmpty()) {
                             LazyRow(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 item(key = "cat_all") {
-                                    FilterChip(
+                                    ClayPill(
                                         selected = selectedCategory == "ALL",
-                                        onClick = { selectedCategory = "ALL" },
-                                        label = { Text("همه دسته‌ها") }
-                                    )
+                                        color = activeViolet,
+                                        minHeight = 40.dp,
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                        onClick = { selectedCategory = "ALL" }
+                                    ) {
+                                        Text("همه دسته‌ها", style = MaterialTheme.typography.labelMedium)
+                                    }
                                 }
                                 items(uiState.categories, key = { "cat_${it.id}" }) { cat ->
-                                    FilterChip(
-                                        selected = selectedCategory == cat.name,
-                                        onClick = { selectedCategory = cat.name },
-                                        leadingIcon = {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(8.dp)
-                                                    .clip(CircleShape)
-                                                    .background(Color(cat.colorHex))
+                                    val catSelected = selectedCategory == cat.name
+                                    ClayPill(
+                                        selected = catSelected,
+                                        color = activeViolet,
+                                        minHeight = 40.dp,
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                        onClick = { selectedCategory = cat.name }
+                                    ) {
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            ClayDotBadge(
+                                                color = if (catSelected) Color.White else Color(cat.colorHex),
+                                                size = 8.dp
                                             )
-                                        },
-                                        label = { Text(cat.name) }
-                                    )
+                                            Text(cat.name, style = MaterialTheme.typography.labelMedium)
+                                        }
+                                    }
                                 }
                             }
                         }
 
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            FilterChip(
-                                selected = filterMode == "ACTIVE",
-                                onClick = { filterMode = "ACTIVE" },
-                                label = { Text("کارهای باز") }
-                            )
-                            FilterChip(
-                                selected = filterMode == "URGENT",
-                                onClick = { filterMode = "URGENT" },
-                                label = { Text("مهم و فوری") }
-                            )
-                            FilterChip(
-                                selected = filterMode == "DONE",
-                                onClick = { filterMode = "DONE" },
-                                label = { Text("انجام‌شده") }
-                            )
-                            Button(
+                            listOf("ACTIVE" to "کارهای باز", "URGENT" to "مهم و فوری", "DONE" to "انجام‌شده").forEach { (key, label) ->
+                                ClayPill(
+                                    selected = filterMode == key,
+                                    color = activeViolet,
+                                    minHeight = 40.dp,
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                    onClick = { filterMode = key }
+                                ) {
+                                    Text(label, style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
+                            ClayPrimaryButton(
                                 onClick = { onOpenAddTask(activeList.listKey) },
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier
-                                    .heightIn(min = 48.dp)
-                                    .testTag("add_task_in_list_button")
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                                modifier = Modifier.testTag("add_task_in_list_button")
                             ) {
                                 Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(4.dp))
@@ -443,11 +476,10 @@ fun DualListsScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.widthIn(min = 180.dp)
                     )
-                    Button(
+                    ClayPrimaryButton(
                         onClick = onOpenAddReminder,
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("add_reminder_button")
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                        modifier = Modifier.testTag("add_reminder_button")
                     ) {
                         Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(4.dp))
@@ -468,14 +500,20 @@ fun DualListsScreen(
             } else {
                 if (importantReminders.isNotEmpty()) {
                     item(key = "urgent_rem_section", contentType = "section_header") {
+                        val isDark = isClayDarkTheme()
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .widthIn(max = 860.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(Icons.Rounded.PriorityHigh, contentDescription = null, tint = MaterialTheme.colorScheme.error)
+                            ClayDotBadge(
+                                color = if (isDark) ClayCoralDark else ClayCoral,
+                                size = 24.dp,
+                                icon = Icons.Rounded.PriorityHigh,
+                                contentDescription = null
+                            )
                             Text(
                                 text = "یادآورهای فوری و مهم (${JalaliCalendar.toPersianDigits(importantReminders.size.toString())})",
                                 style = MaterialTheme.typography.titleMedium,

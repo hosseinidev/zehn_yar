@@ -73,8 +73,14 @@ import com.example.core.data.db.TaskPriority
 import com.example.core.data.prefs.ReminderAlertMode
 import com.example.core.data.prefs.UserPreferences
 import com.example.core.time.JalaliCalendar
-import com.example.ui.theme.LiquidGlassCard
-import com.example.ui.theme.liquidGlassSheetContainerColor
+import com.example.ui.theme.ClayCard
+import com.example.ui.theme.ClayPill
+import com.example.ui.theme.ClayPrimaryButton
+import com.example.ui.theme.ClaySheetContainerColor
+import com.example.ui.theme.ClayTonalButton
+import com.example.ui.theme.ClayViolet
+import com.example.ui.theme.ClayVioletDark
+import com.example.ui.theme.isClayDarkTheme
 
 data class ReminderDraft(
     val id: Long = 0L,
@@ -288,11 +294,14 @@ fun TaskEditorSheet(
 
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scrollState = rememberScrollState()
+    val isDark = isClayDarkTheme()
+    val accentViolet = if (isDark) ClayVioletDark else ClayViolet
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = liquidGlassSheetContainerColor(),
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        containerColor = ClaySheetContainerColor(),
         contentColor = MaterialTheme.colorScheme.onSurface,
         contentWindowInsets = { WindowInsets(0) }
     ) {
@@ -326,7 +335,6 @@ fun TaskEditorSheet(
                     Icon(Icons.Rounded.Close, contentDescription = "بستن فرم", tint = MaterialTheme.colorScheme.onSurface)
                 }
             }
-            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
 
             // Bounded Scrollable Form Body (never locks scroll; IME and footer stay cleanly separated)
             Column(
@@ -380,40 +388,40 @@ fun TaskEditorSheet(
                         Text("مدیریت فهرست و دسته‌ها")
                     }
                 }
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     customLists.forEach { list ->
-                        FilterChip(
+                        ClayPill(
                             selected = selectedListKey == list.listKey,
-                            onClick = { selectedListKey = list.listKey },
-                            leadingIcon = {
-                                Box(
-                                    modifier = Modifier
-                                        .size(10.dp)
-                                        .clip(CircleShape)
-                                        .background(Color(list.colorHex))
-                                )
-                            },
-                            label = { Text(list.title) }
-                        )
+                            color = Color(list.colorHex),
+                            onClick = { selectedListKey = list.listKey }
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(9.dp)
+                                    .clip(CircleShape)
+                                    .background(if (selectedListKey == list.listKey) Color.White else Color(list.colorHex))
+                            )
+                            Text(list.title, style = MaterialTheme.typography.labelMedium)
+                        }
                     }
                 }
 
                 Text("دسته‌بندی", style = MaterialTheme.typography.labelLarge)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     categories.forEach { cat ->
-                        FilterChip(
+                        ClayPill(
                             selected = selectedCategory == cat.name,
-                            onClick = { selectedCategory = cat.name },
-                            leadingIcon = {
-                                Box(
-                                    modifier = Modifier
-                                        .size(10.dp)
-                                        .clip(CircleShape)
-                                        .background(Color(cat.colorHex))
-                                )
-                            },
-                            label = { Text(cat.name) }
-                        )
+                            color = Color(cat.colorHex),
+                            onClick = { selectedCategory = cat.name }
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(9.dp)
+                                    .clip(CircleShape)
+                                    .background(if (selectedCategory == cat.name) Color.White else Color(cat.colorHex))
+                            )
+                            Text(cat.name, style = MaterialTheme.typography.labelMedium)
+                        }
                     }
                 }
 
@@ -433,11 +441,10 @@ fun TaskEditorSheet(
                             tzId
                         ).formatFa(prefs.usePersianDigits, includeDayOfWeek = false)
                     } ?: "انتخاب تاریخ"
-                    OutlinedButton(
+                    ClayTonalButton(
                         onClick = { showDatePicker = true },
                         modifier = Modifier
                             .widthIn(min = 140.dp)
-                            .heightIn(min = 48.dp)
                             .testTag("task_editor_pick_date_button")
                     ) {
                         Icon(Icons.Rounded.CalendarMonth, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -451,11 +458,10 @@ fun TaskEditorSheet(
                     } else {
                         "انتخاب ساعت"
                     }
-                    OutlinedButton(
+                    ClayTonalButton(
                         onClick = { showTimePicker = true },
                         modifier = Modifier
                             .widthIn(min = 132.dp)
-                            .heightIn(min = 48.dp)
                             .testTag("task_editor_pick_time_button")
                     ) {
                         Icon(Icons.Rounded.Schedule, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -482,13 +488,15 @@ fun TaskEditorSheet(
                     Icon(Icons.Rounded.Timer, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
                     Text("مدت‌زمان انجام کار", style = MaterialTheme.typography.labelLarge)
                 }
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf(null to "نامشخص", 15 to "۱۵د", 30 to "۳۰د", 45 to "۴۵د", 60 to "۶۰د", 90 to "۹۰د").forEach { (m, label) ->
-                        FilterChip(
+                        ClayPill(
                             selected = estimatedMinutes == m,
-                            onClick = { estimatedMinutes = m },
-                            label = { Text(label) }
-                        )
+                            color = accentViolet,
+                            onClick = { estimatedMinutes = m }
+                        ) {
+                            Text(label, style = MaterialTheme.typography.labelMedium)
+                        }
                     }
                 }
                 FlowRow(
@@ -523,13 +531,15 @@ fun TaskEditorSheet(
 
                 // Priority
                 Text("اولویت", style = MaterialTheme.typography.labelLarge)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     TaskPriority.entries.forEach { p ->
-                        FilterChip(
+                        ClayPill(
                             selected = priority == p,
-                            onClick = { priority = p },
-                            label = { Text(prefs.priorityLabel(p)) }
-                        )
+                            color = accentViolet,
+                            onClick = { priority = p }
+                        ) {
+                            Text(prefs.priorityLabel(p), style = MaterialTheme.typography.labelMedium)
+                        }
                     }
                 }
 
@@ -538,7 +548,7 @@ fun TaskEditorSheet(
                     Icon(Icons.Rounded.Repeat, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
                     Text("الگوی تکرار", style = MaterialTheme.typography.labelLarge)
                 }
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf(
                         RecurrenceRule.NONE,
                         RecurrenceRule.DAILY,
@@ -548,12 +558,14 @@ fun TaskEditorSheet(
                         RecurrenceRule.CUSTOM_DAYS,
                         RecurrenceRule.CUSTOM_WEEKS
                     ).forEach { r ->
-                        FilterChip(
+                        ClayPill(
                             selected = recurrenceRule == r,
+                            color = accentViolet,
                             onClick = { recurrenceRule = r },
-                            label = { Text(r.labelFa) },
                             modifier = Modifier.testTag("recurrence_chip_${r.name}")
-                        )
+                        ) {
+                            Text(r.labelFa, style = MaterialTheme.typography.labelMedium)
+                        }
                     }
                 }
                 if (recurrenceRule != RecurrenceRule.NONE) {
@@ -599,14 +611,12 @@ fun TaskEditorSheet(
                             fontWeight = FontWeight.SemiBold
                         )
                     }
-                    OutlinedButton(
+                    ClayTonalButton(
                         onClick = {
                             editingReminderIdx = -1
                             showNestedReminderDialog = true
                         },
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("task_editor_add_reminder_button")
+                        modifier = Modifier.testTag("task_editor_add_reminder_button")
                     ) {
                         Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
@@ -615,7 +625,7 @@ fun TaskEditorSheet(
                 }
 
                 reminderDrafts.forEachIndexed { idx, draft ->
-                    LiquidGlassCard(shape = RoundedCornerShape(16.dp)) {
+                    ClayCard(shape = RoundedCornerShape(18.dp)) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -668,13 +678,12 @@ fun TaskEditorSheet(
             }
 
             // Sticky Action Footer (always visible & clickable, never trapped off-screen)
-            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 12.dp)
+                    .padding(horizontal = 20.dp, vertical = 14.dp)
             ) {
-                Button(
+                ClayPrimaryButton(
                     onClick = {
                         val scheduledUtc = computeScheduledUtc()
                         val taskScheduleActuallyChanged = scheduledUtc != existingTask?.scheduledAtUtc
@@ -739,7 +748,7 @@ fun TaskEditorSheet(
                     enabled = title.isNotBlank(),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 50.dp)
+                        .heightIn(min = 52.dp)
                         .testTag("save_task_editor_button")
                 ) {
                     Icon(Icons.Rounded.Check, contentDescription = null)

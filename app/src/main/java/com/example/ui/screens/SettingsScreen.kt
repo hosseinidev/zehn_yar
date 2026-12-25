@@ -74,10 +74,10 @@ import com.example.core.data.prefs.UserPreferences
 import com.example.core.data.repo.ReminderHealthReport
 import com.example.core.time.JalaliCalendar
 import com.example.reminders.ReminderCapabilities
-import com.example.ui.theme.LiquidAmbientBackground
-import com.example.ui.theme.LiquidGlassCard
-import com.example.ui.theme.liquidGlassBorder
-import com.example.ui.theme.liquidGlassTopBarColors
+import com.example.ui.theme.ClayAmbientBackground
+import com.example.ui.theme.ClayCard
+import com.example.ui.theme.ClayTopBarColors
+import com.example.ui.theme.clayBorder
 import com.example.voice.OfflineModelDownloadState
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -299,14 +299,14 @@ fun SettingsScreen(
         }
     }
 
-    LiquidAmbientBackground {
+    ClayAmbientBackground {
         Scaffold(
             containerColor = Color.Transparent,
             contentColor = MaterialTheme.colorScheme.onBackground,
             snackbarHost = { SnackbarHost(localSnackbar) },
             topBar = {
                 TopAppBar(
-                    colors = liquidGlassTopBarColors(),
+                    colors = ClayTopBarColors(),
                     title = {
                         Text(
                             "تنظیمات و شخصی‌سازی",
@@ -352,7 +352,7 @@ fun SettingsScreen(
         ) {
             // 0. Optional Google Cloud Sync & Account Card
             item {
-                LiquidGlassCard(
+                ClayCard(
                     modifier = Modifier
                         .fillMaxWidth()
                         .widthIn(max = 860.dp)
@@ -453,7 +453,7 @@ fun SettingsScreen(
 
             // 1. Font Scale, Appearance & Custom Text Card
             item {
-                LiquidGlassCard(
+                ClayCard(
                     modifier = Modifier
                         .fillMaxWidth()
                         .widthIn(max = 860.dp)
@@ -498,7 +498,7 @@ fun SettingsScreen(
                         Surface(
                             color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.60f),
                             contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                            border = liquidGlassBorder(accentColor = MaterialTheme.colorScheme.primary),
+                            border = clayBorder(accentColor = MaterialTheme.colorScheme.primary),
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
@@ -617,7 +617,7 @@ fun SettingsScreen(
 
             // 2. Offline Persian Voice Recognition (Vosk) & TTS Card
             item {
-                LiquidGlassCard(
+                ClayCard(
                     modifier = Modifier
                         .fillMaxWidth()
                         .widthIn(max = 860.dp)
@@ -770,7 +770,7 @@ fun SettingsScreen(
 
             // 3. Alerts, Lead Time & Quiet Hours Card
             item {
-                LiquidGlassCard(
+                ClayCard(
                     modifier = Modifier
                         .fillMaxWidth()
                         .widthIn(max = 860.dp)
@@ -1255,7 +1255,7 @@ fun SettingsScreen(
 
             // 5. Jalali, TimeZone (Auto DST) & ADHD Capacity
             item {
-                LiquidGlassCard(
+                ClayCard(
                     modifier = Modifier
                         .fillMaxWidth()
                         .widthIn(max = 860.dp)
