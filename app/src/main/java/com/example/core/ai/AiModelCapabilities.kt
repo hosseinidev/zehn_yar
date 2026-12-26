@@ -80,7 +80,7 @@ object AiModelCapabilityRegistry {
                     requiresApiKey = false,
                     availableForCurrentProvider = isSupportedFirebase && modelId.isNotBlank(),
                     supportsTemperature = !isKnownTts,
-                    maxOutputTokens = 8192
+                    maxOutputTokens = 4096
                 )
             }
 
@@ -165,7 +165,8 @@ object AiModelCapabilityRegistry {
 
     fun buildCompatibleParams(
         capabilities: ModelCapabilities,
-        requireStructuredOutput: Boolean = true
+        requireStructuredOutput: Boolean = true,
+        compactOutputBudget: Boolean = false
     ): CompatibleGenerationParams {
         val safeThinking = if (capabilities.supportsThinkingConfig) {
             capabilities.recommendedThinkingLevel
@@ -174,12 +175,17 @@ object AiModelCapabilityRegistry {
         } else {
             null
         }
+        val tokenBudget = if (compactOutputBudget) {
+            capabilities.maxOutputTokens.coerceAtMost(2048).coerceIn(512, 8192)
+        } else {
+            capabilities.maxOutputTokens.coerceIn(512, 8192)
+        }
         return CompatibleGenerationParams(
             useStructuredJsonMimeType = requireStructuredOutput && capabilities.supportsJsonSchema,
             useResponseSchema = requireStructuredOutput && capabilities.supportsJsonSchema,
             thinkingLevel = safeThinking,
             temperature = if (capabilities.supportsTemperature) 0.2 else null,
-            maxOutputTokens = capabilities.maxOutputTokens.coerceIn(512, 8192),
+            maxOutputTokens = tokenBudget,
             useStreaming = capabilities.supportsStreaming
         )
     }

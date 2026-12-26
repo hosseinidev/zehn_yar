@@ -109,9 +109,12 @@ fun TaskExpandableCard(
     var expanded by remember { mutableStateOf(false) }
     var newStepText by remember { mutableStateOf("") }
     val isDone = task.status == TaskStatus.DONE.name
+    val todayStartUtc = remember(nowUtc, prefs.timeZoneId) {
+        JalaliCalendar.startOfLocalDayUtc(nowUtc, prefs.timeZoneId)
+    }
     val isOverdue = !isDone && (
-        (task.scheduledAtUtc != null && task.scheduledAtUtc < nowUtc) ||
-            (task.deadlineUtc != null && task.deadlineUtc < nowUtc)
+        (task.scheduledAtUtc != null && task.scheduledAtUtc < todayStartUtc) ||
+            (task.deadlineUtc != null && task.deadlineUtc < todayStartUtc)
         )
     val prioEnum = runCatching { TaskPriority.valueOf(task.priority) }.getOrDefault(TaskPriority.MEDIUM)
     val recurrence = runCatching { RecurrenceRule.valueOf(task.recurrenceRule) }.getOrDefault(RecurrenceRule.NONE)
@@ -200,7 +203,7 @@ fun TaskExpandableCard(
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Icon(Icons.Rounded.Timer, contentDescription = null, modifier = Modifier.size(12.dp), tint = MaterialTheme.colorScheme.secondary)
                                 Text(
-                                    text = "${JalaliCalendar.toPersianDigits(mins.toString())}د",
+                                    text = "${if (prefs.usePersianDigits) JalaliCalendar.toPersianDigits(mins.toString()) else mins.toString()}د",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.secondary
                                 )
@@ -241,7 +244,7 @@ fun TaskExpandableCard(
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Icon(Icons.Rounded.NotificationsActive, contentDescription = null, modifier = Modifier.size(12.dp), tint = MaterialTheme.colorScheme.primary)
                                 Text(
-                                    text = "${JalaliCalendar.toPersianDigits(attachedReminders.size.toString())} یادآور",
+                                    text = "${if (prefs.usePersianDigits) JalaliCalendar.toPersianDigits(attachedReminders.size.toString()) else attachedReminders.size.toString()} یادآور",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.primary
                                 )
@@ -526,8 +529,18 @@ fun ReminderGlassCard(
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
+                val badgeBg = if (reminder.isActive) {
+                    rawAccent
+                } else {
+                    if (isDark) Color(0xFF423D5C) else Color(0xFFE1DCEB)
+                }
+                val badgeIconTint = if (reminder.isActive) {
+                    com.example.ui.theme.clayContentColorOn(badgeBg)
+                } else {
+                    if (isDark) Color(0xFFDCD6EE) else Color(0xFF443F5A)
+                }
                 ClayDotBadge(
-                    color = if (reminder.isActive) rawAccent else MaterialTheme.colorScheme.surfaceVariant,
+                    color = badgeBg,
                     size = 42.dp
                 ) {
                     Icon(
@@ -537,7 +550,7 @@ fun ReminderGlassCard(
                             else -> Icons.Rounded.NotificationsActive
                         },
                         contentDescription = null,
-                        tint = if (reminder.isActive) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                        tint = badgeIconTint,
                         modifier = Modifier.size(20.dp)
                     )
                 }

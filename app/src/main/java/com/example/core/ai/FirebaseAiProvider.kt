@@ -26,8 +26,8 @@ import org.json.JSONException
 import org.json.JSONObject
 
 private const val TAG = "FirebaseAiProvider"
-private const val PRIMARY_TIMEOUT_MS = 25_000L
-private const val FALLBACK_TIMEOUT_MS = 32_000L
+private const val PRIMARY_TIMEOUT_MS = 12_000L
+private const val FALLBACK_TIMEOUT_MS = 15_000L
 private const val MODEL_HYDROGEN = "gemini-4-hydrogen"
 private const val MODEL_FLASH_LITE = "gemini-3.5-flash-lite"
 
@@ -277,7 +277,8 @@ class FirebaseAiProvider(
             val caps = AiModelCapabilityRegistry.resolve(providerId, candidateModel)
             val params = AiModelCapabilityRegistry.buildCompatibleParams(
                 capabilities = caps,
-                requireStructuredOutput = true
+                requireStructuredOutput = true,
+                compactOutputBudget = request.contextBudgetMode == ContextBudgetMode.FAST_ACTION
             )
             val timeoutMs = if (index == 0) PRIMARY_TIMEOUT_MS else FALLBACK_TIMEOUT_MS
             val attemptStart = System.currentTimeMillis()

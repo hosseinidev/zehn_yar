@@ -25,6 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AddTask
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Search
@@ -82,7 +83,8 @@ fun NotesScreen(
     onConvertToTask: (NoteEntity) -> Unit,
     onSummarizeWithAi: (NoteEntity) -> Unit,
     onDeleteNote: (Long) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onDismissAiError: () -> Unit = {}
 ) {
     val isDark = isClayDarkTheme()
     val activeViolet = if (isDark) ClayVioletDarkHero else ClayViolet
@@ -143,6 +145,41 @@ fun NotesScreen(
                     Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(4.dp))
                     Text("ثبت سریع")
+                }
+            }
+        }
+
+        uiState.aiErrorMessage?.takeIf { it.isNotBlank() }?.let { errMsg ->
+            item(key = "notes_ai_error") {
+                ClayInsetWell(
+                    shape = RoundedCornerShape(18.dp),
+                    containerColor = MaterialTheme.colorScheme.errorContainer,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = 860.dp)
+                        .testTag("notes_ai_error_banner")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 14.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = errMsg,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(onClick = onDismissAiError) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "بستن خطا",
+                                tint = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                        }
+                    }
                 }
             }
         }

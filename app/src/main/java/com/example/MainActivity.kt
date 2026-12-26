@@ -315,7 +315,10 @@ fun ZehnYarAppShell(
                     val prevCaps = viewModel.uiState.value.reminderCapabilities
                     viewModel.onAppResumedForReminderPermissions(prevCaps)
                 }
-                Lifecycle.Event.ON_STOP -> ReminderAlarmBus.setAppForeground(false)
+                Lifecycle.Event.ON_STOP -> {
+                    ReminderAlarmBus.setAppForeground(false)
+                    viewModel.voiceManager.stopSpeaking()
+                }
                 else -> Unit
             }
         }
@@ -370,12 +373,18 @@ fun ZehnYarAppShell(
                 openListsRemindersTab = true
                 editingReminder = matched
                 onConsumeDeepLink()
+            } else {
+                kotlinx.coroutines.delay(900L)
+                onConsumeDeepLink()
             }
         } else if (deepLinkTaskId > 0L) {
             val matched = uiState.tasks.firstOrNull { it.id == deepLinkTaskId }
             if (matched != null) {
                 currentTab = AppTab.LISTS
                 editingTask = matched
+                onConsumeDeepLink()
+            } else {
+                kotlinx.coroutines.delay(900L)
                 onConsumeDeepLink()
             }
         } else if (deepLinkReminderId > 0L) {
@@ -384,6 +393,9 @@ fun ZehnYarAppShell(
                 currentTab = AppTab.LISTS
                 openListsRemindersTab = true
                 editingReminder = matched
+                onConsumeDeepLink()
+            } else {
+                kotlinx.coroutines.delay(900L)
                 onConsumeDeepLink()
             }
         }
@@ -584,7 +596,16 @@ fun ZehnYarAppShell(
                     ensureNotificationPermissionIfNeeded()
                     viewModel.triggerFullScreenTestAlarm()
                 },
-                onSetAutoFailoverImmediate = { viewModel.setAutoFailoverEnabled(it) }
+                onSetAutoFailoverImmediate = { viewModel.setAutoFailoverEnabled(it) },
+                onSetTtsEnabledImmediate = { viewModel.setTtsEnabledImmediate(it) },
+                onSaveAiSettingsCheckedWithClear = { active, failover, gdEn, gdK, gdM, fbEn, fbM, orEn, orK, orM, nvEn, nvK, nvM, olEn, olU, olM, clrGd, clrOr, clrNv ->
+                    viewModel.saveAiProviderSettingsChecked(
+                        active, failover, gdEn, gdK, gdM, fbEn, fbM, orEn, orK, orM, nvEn, nvK, nvM, olEn, olU, olM,
+                        clearGeminiDirectKey = clrGd,
+                        clearOpenRouterKey = clrOr,
+                        clearNvidiaKey = clrNv
+                    )
+                }
             )
             return
         }
@@ -621,119 +642,126 @@ fun ZehnYarAppShell(
             onUpdateCategory = { cat, n, c -> viewModel.updateCategory(cat, n, c) },
             onMoveCategoryOrder = { id, d -> viewModel.moveCategoryOrder(id, d) },
             onDeleteCategory = { viewModel.deleteCategory(it) },
-            onDismiss = { showListsManager = false }
+            onDismiss = { showListsManager = false },
+            usePersianDigits = uiState.prefs.usePersianDigits
         )
     }
 
     if (taskEditorListKey != null || editingTask != null) {
         val targetTask = editingTask
         val defaultKey = taskEditorListKey ?: targetTask?.listType ?: TaskListType.PRIMARY_FOCUS.name
-        TaskEditorSheet(
-            prefs = uiState.prefs,
-            existingTask = targetTask,
-            existingReminders = targetTask?.let { uiState.remindersByTaskId[it.id].orEmpty() }.orEmpty(),
-            defaultListKey = defaultKey,
-            customLists = uiState.customLists,
-            categories = uiState.categories,
-            onOpenListsManager = { showListsManager = true },
-            onDismiss = {
-                taskEditorListKey = null
-                editingTask = null
-                explicitlyRemovedTaskReminders = false
-            },
-            onSave = { title, desc, listKey, cat, prio, est, schedUtc, fixed, rec, interval, hint, rems ->
-                if (schedUtc != null || rems.isNotEmpty()) ensureNotificationPermissionIfNeeded()
-                viewModel.requestSaveTaskWithReminders(
-                    existingTask = targetTask,
-                    title = title,
-                    description = desc,
-                    listKey = listKey,
-                    category = cat,
-                    priority = prio,
-                    estimatedMinutes = est,
-                    scheduledAtUtc = schedUtc,
-                    isFixedEvent = fixed,
-                    recurrenceRule = rec,
-                    recurrenceInterval = interval,
-                    nextStepHint = hint,
-                    reminderDrafts = rems,
-                    explicitlyRemovedAllReminders = explicitlyRemovedTaskReminders
-                )
-            },
-            onExplicitlyRemovedRemindersChange = { explicitlyRemovedTaskReminders = it }
-        )
+        androidx.compose.runtime.key(targetTask?.id ?: -1L, defaultKey) {
+            TaskEditorSheet(
+                prefs = uiState.prefs,
+                existingTask = targetTask,
+                existingReminders = targetTask?.let { uiState.remindersByTaskId[it.id].orEmpty() }.orEmpty(),
+                defaultListKey = defaultKey,
+                customLists = uiState.customLists,
+                categories = uiState.categories,
+                onOpenListsManager = { showListsManager = true },
+                onDismiss = {
+                    taskEditorListKey = null
+                    editingTask = null
+                    explicitlyRemovedTaskReminders = false
+                },
+                onSave = { title, desc, listKey, cat, prio, est, schedUtc, fixed, rec, interval, hint, rems ->
+                    if (schedUtc != null || rems.isNotEmpty()) ensureNotificationPermissionIfNeeded()
+                    viewModel.requestSaveTaskWithReminders(
+                        existingTask = targetTask,
+                        title = title,
+                        description = desc,
+                        listKey = listKey,
+                        category = cat,
+                        priority = prio,
+                        estimatedMinutes = est,
+                        scheduledAtUtc = schedUtc,
+                        isFixedEvent = fixed,
+                        recurrenceRule = rec,
+                        recurrenceInterval = interval,
+                        nextStepHint = hint,
+                        reminderDrafts = rems,
+                        explicitlyRemovedAllReminders = explicitlyRemovedTaskReminders
+                    )
+                },
+                onExplicitlyRemovedRemindersChange = { explicitlyRemovedTaskReminders = it }
+            )
+        }
     }
 
     if (showReminderEditor || editingReminder != null) {
         val targetRem = editingReminder
-        val initialDraft = if (targetRem != null) {
-            ReminderDraft(
-                id = targetRem.id,
-                title = targetRem.title.removePrefix("یادآوری: ").trim(),
-                message = targetRem.message,
-                triggerAtUtc = targetRem.triggerAtUtc,
-                priority = runCatching { TaskPriority.valueOf(targetRem.priority) }.getOrDefault(TaskPriority.HIGH),
-                alertMode = runCatching { ReminderAlertMode.valueOf(targetRem.alertMode) }
-                    .getOrDefault(uiState.prefs.reminderAlertMode),
-                repeatRule = runCatching { RecurrenceRule.valueOf(targetRem.repeatRule) }.getOrDefault(RecurrenceRule.NONE),
-                repeatInterval = targetRem.repeatInterval.coerceAtLeast(1),
-                isImportant = targetRem.isImportant,
-                offsetMinutesBeforeTask = targetRem.offsetMinutesBeforeTask,
-                isActive = targetRem.isActive,
-                isFired = targetRem.isFired,
-                snoozeCount = targetRem.snoozeCount,
-                baseTriggerAtUtc = targetRem.effectiveBaseTriggerAtUtc(),
-                scheduleLinkType = targetRem.scheduleLinkType,
-                isSnoozed = targetRem.isSnoozed
-            )
-        } else {
-            ReminderDraft(
-                message = uiState.prefs.customReminderMessage,
-                priority = TaskPriority.HIGH,
-                alertMode = uiState.prefs.reminderAlertMode,
-                isImportant = true
-            )
-        }
-        ReminderEditorSheet(
-            prefs = uiState.prefs,
-            initialDraft = initialDraft,
-            tasks = uiState.tasks,
-            selectedTaskId = targetRem?.taskId,
-            autoDismissOnSave = false,
-            onDismiss = {
-                showReminderEditor = false
-                editingReminder = null
-            },
-            onSave = { draft, linkedTaskId ->
-                ensureNotificationPermissionIfNeeded()
-                val savedImmediately = viewModel.requestSaveReminder(targetRem, draft, linkedTaskId)
-                if (savedImmediately) {
+        androidx.compose.runtime.key(targetRem?.id ?: -1L) {
+            val initialDraft = if (targetRem != null) {
+                ReminderDraft(
+                    id = targetRem.id,
+                    title = targetRem.title.removePrefix("یادآوری: ").trim(),
+                    message = targetRem.message,
+                    triggerAtUtc = targetRem.triggerAtUtc,
+                    priority = runCatching { TaskPriority.valueOf(targetRem.priority) }.getOrDefault(TaskPriority.HIGH),
+                    alertMode = runCatching { ReminderAlertMode.valueOf(targetRem.alertMode) }
+                        .getOrDefault(uiState.prefs.reminderAlertMode),
+                    repeatRule = runCatching { RecurrenceRule.valueOf(targetRem.repeatRule) }.getOrDefault(RecurrenceRule.NONE),
+                    repeatInterval = targetRem.repeatInterval.coerceAtLeast(1),
+                    isImportant = targetRem.isImportant,
+                    offsetMinutesBeforeTask = targetRem.offsetMinutesBeforeTask,
+                    isActive = targetRem.isActive,
+                    isFired = targetRem.isFired,
+                    snoozeCount = targetRem.snoozeCount,
+                    baseTriggerAtUtc = targetRem.effectiveBaseTriggerAtUtc(),
+                    scheduleLinkType = targetRem.scheduleLinkType,
+                    isSnoozed = targetRem.isSnoozed
+                )
+            } else {
+                ReminderDraft(
+                    message = uiState.prefs.customReminderMessage,
+                    priority = TaskPriority.HIGH,
+                    alertMode = uiState.prefs.reminderAlertMode,
+                    isImportant = true
+                )
+            }
+            ReminderEditorSheet(
+                prefs = uiState.prefs,
+                initialDraft = initialDraft,
+                tasks = uiState.tasks,
+                selectedTaskId = targetRem?.taskId,
+                autoDismissOnSave = false,
+                onDismiss = {
                     showReminderEditor = false
                     editingReminder = null
+                },
+                onSave = { draft, linkedTaskId ->
+                    ensureNotificationPermissionIfNeeded()
+                    val savedImmediately = viewModel.requestSaveReminder(targetRem, draft, linkedTaskId)
+                    if (savedImmediately) {
+                        showReminderEditor = false
+                        editingReminder = null
+                    }
                 }
-            }
-        )
+            )
+        }
     }
 
     if (showQuickAddNote || editingNote != null) {
         val targetNote = editingNote
-        QuickAddNoteSheet(
-            onDismiss = {
-                showQuickAddNote = false
-                editingNote = null
-            },
-            onSave = { title, content, cat ->
-                if (targetNote != null) {
-                    viewModel.updateNote(targetNote, title, content, cat)
-                } else {
-                    viewModel.addQuickNote(title, content, cat)
-                }
-            },
-            initialTitle = targetNote?.title.orEmpty(),
-            initialContent = targetNote?.content.orEmpty(),
-            initialCategory = targetNote?.category ?: "ایده",
-            isEditing = targetNote != null
-        )
+        androidx.compose.runtime.key(targetNote?.id ?: -1L) {
+            QuickAddNoteSheet(
+                onDismiss = {
+                    showQuickAddNote = false
+                    editingNote = null
+                },
+                onSave = { title, content, cat ->
+                    if (targetNote != null) {
+                        viewModel.updateNote(targetNote, title, content, cat)
+                    } else {
+                        viewModel.addQuickNote(title, content, cat)
+                    }
+                },
+                initialTitle = targetNote?.title.orEmpty(),
+                initialContent = targetNote?.content.orEmpty(),
+                initialCategory = targetNote?.category ?: "ایده",
+                isEditing = targetNote != null
+            )
+        }
     }
 
     // ForegroundReminderAlarmDialog is now rendered globally before subscreen early returns above.
@@ -764,8 +792,9 @@ fun ZehnYarAppShell(
                                     selected = selected,
                                     testTag = "nav_tab_${tab.route}",
                                     onClick = {
-                                        openListsRemindersTab = false
-                                        listsShowingReminders = false
+                                        if (tab == AppTab.LISTS) {
+                                            openListsRemindersTab = listsShowingReminders
+                                        }
                                         currentTab = tab
                                     }
                                 )
@@ -977,6 +1006,7 @@ fun ZehnYarAppShell(
                                     viewModel.retryPendingVoiceAudio()
                                 },
                                 onDismissPendingVoiceRecovery = { viewModel.dismissPendingVoiceRecovery() },
+                                onStopTts = { viewModel.voiceManager.stopSpeaking() },
                                 autoStartVoiceRequestId = voiceAutoStartRequestId,
                                 onAutoStartVoiceConsumed = { voiceAutoStartRequestId = 0 }
                             )
@@ -1009,7 +1039,8 @@ fun ZehnYarAppShell(
                                 onEditNote = { editingNote = it },
                                 onConvertToTask = { viewModel.convertNoteToTask(it) },
                                 onSummarizeWithAi = { viewModel.summarizeNoteWithAi(it) },
-                                onDeleteNote = { viewModel.deleteNote(it) }
+                                onDeleteNote = { viewModel.deleteNote(it) },
+                                onDismissAiError = { viewModel.clearAiError() }
                             )
                         }
                     }

@@ -57,8 +57,10 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
@@ -96,6 +98,12 @@ fun readableClayAccent(color: Color): Color {
         color
     }
 }
+
+/**
+ * Picks high-contrast ink/icon color on any solid clay badge or container background.
+ */
+fun clayContentColorOn(background: Color): Color =
+    if (background.luminance() > 0.42f) ClayInkPrimary else Color.White
 
 /**
  * High-performance Claymorphism shadow + matte highlight modifier (60fps, zero heavy blur).
@@ -421,14 +429,15 @@ fun ClayInsetWell(
                     endY = size.height
                 )
                 val rimStroke = Stroke(width = 1.dp.toPx())
-                val r = 22.dp.toPx().coerceAtMost(size.minDimension / 2f)
+                val outline = shape.createOutline(size, layoutDirection, this)
+                val rimBrush = Brush.verticalGradient(listOf(innerTopShadow.copy(alpha = 0.45f), innerBottomRim))
                 onDrawWithContent {
                     drawRect(brush = topInner)
                     drawRect(brush = bottomInner)
                     drawContent()
-                    drawRoundRect(
-                        brush = Brush.verticalGradient(listOf(innerTopShadow.copy(alpha = 0.45f), innerBottomRim)),
-                        cornerRadius = CornerRadius(r, r),
+                    drawOutline(
+                        outline = outline,
+                        brush = rimBrush,
                         style = rimStroke
                     )
                 }
@@ -482,7 +491,7 @@ fun ClayPill(
 
     val pillContentColor = when {
         !enabled -> if (isDark) ClayDarkInkMuted.copy(alpha = 0.55f) else ClayInkMuted.copy(alpha = 0.62f)
-        selected -> if (selectedBg.luminance() > 0.55f) ClayInkPrimary else Color.White
+        selected -> clayContentColorOn(selectedBg)
         isDark -> ClayDarkInk
         else -> ClayInkPrimary
     }
@@ -747,7 +756,7 @@ fun ClayDotBadge(
             Icon(
                 imageVector = icon,
                 contentDescription = contentDescription,
-                tint = Color.White,
+                tint = clayContentColorOn(color),
                 modifier = Modifier.size(size * 0.56f)
             )
         }
@@ -797,7 +806,7 @@ fun ClayDotBadge(
                 }
             }
     ) {
-        CompositionLocalProvider(LocalContentColor provides Color.White) {
+        CompositionLocalProvider(LocalContentColor provides clayContentColorOn(color)) {
             content()
         }
     }

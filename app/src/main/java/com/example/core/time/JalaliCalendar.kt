@@ -415,6 +415,35 @@ object JalaliCalendar {
         return if (usePersianDigits) toPersianDigits(raw) else raw
     }
 
+    fun startOfLocalDayUtc(
+        utcMillis: Long,
+        timeZoneId: String = deviceZoneId()
+    ): Long {
+        val tz = resolveTimeZone(timeZoneId)
+        val cal = Calendar.getInstance(tz).apply {
+            timeInMillis = utcMillis
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        return cal.timeInMillis
+    }
+
+    fun jalaliKeyToUtcMillis(
+        jalaliDateKey: String,
+        hour24: Int,
+        minute: Int,
+        timeZoneId: String = deviceZoneId()
+    ): Long? {
+        val parts = jalaliDateKey.trim().split("-")
+        if (parts.size != 3) return null
+        val y = parts[0].toIntOrNull() ?: return null
+        val m = parts[1].toIntOrNull() ?: return null
+        val d = parts[2].toIntOrNull() ?: return null
+        return jalaliDateToUtcMillis(y, m, d, hour24, minute, timeZoneId)
+    }
+
     fun formatRelativeDateTimeFa(
         utcMillis: Long,
         nowUtcMillis: Long = System.currentTimeMillis(),

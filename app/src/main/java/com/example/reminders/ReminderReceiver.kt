@@ -76,7 +76,7 @@ class ReminderReceiver : BroadcastReceiver() {
 
                     when (intent.action) {
                         ReminderConstants.ACTION_DISMISS -> {
-                            dismissNotification(appContext, reminderId.toInt())
+                            dismissNotification(appContext, ReminderConstants.notificationIdFor(reminderId))
                             ReminderAlarmBus.emitDismissed(reminderId)
                         }
 
@@ -104,7 +104,7 @@ class ReminderReceiver : BroadcastReceiver() {
                                     lastScheduleError = schedOutcome.errorMessageFa
                                 )
                             )
-                            dismissNotification(appContext, reminderId.toInt())
+                            dismissNotification(appContext, ReminderConstants.notificationIdFor(reminderId))
                             ReminderAlarmBus.emitDismissed(reminderId)
                         }
 
@@ -194,7 +194,7 @@ class ReminderReceiver : BroadcastReceiver() {
                                     )
                                 }
                             }
-                            dismissNotification(appContext, reminderId.toInt())
+                            dismissNotification(appContext, ReminderConstants.notificationIdFor(reminderId))
                             ReminderAlarmBus.emitDismissed(reminderId)
                         }
 
@@ -248,17 +248,22 @@ class ReminderReceiver : BroadcastReceiver() {
                                 val deferred = reminder.copy(
                                     triggerAtUtc = deferredUtc,
                                     baseTriggerAtUtc = reminder.effectiveBaseTriggerAtUtc(),
-                                    isSnoozed = true,
+                                    isSnoozed = false,
                                     isFired = false
                                 )
                                 val mode = runCatching { ReminderAlertMode.valueOf(deferred.alertMode) }
                                     .getOrDefault(prefs.reminderAlertMode)
                                 val schedOutcome = scheduler.scheduleReminder(deferred, mode)
+                                val quietEndLabel = "%02d:00".format(prefs.quietHoursEnd.coerceIn(0, 23)).let {
+                                    if (prefs.usePersianDigits) JalaliCalendar.toPersianDigits(it) else it
+                                }
                                 repo.updateReminder(
                                     deferred.copy(
-                                        schedulingState = schedOutcome.stateCode,
+                                        schedulingState = "DEFERRED_QUIET_HOURS",
                                         lastScheduledAtUtc = schedOutcome.scheduledForUtc,
-                                        lastScheduleError = schedOutcome.errorMessageFa
+                                        lastScheduleError = schedOutcome.errorMessageFa.ifBlank {
+                                            "به دلیل ساعات سکوت تا $quietEndLabel به تعویق افتاد."
+                                        }
                                     )
                                 )
                                 return@withLock
@@ -294,12 +299,13 @@ class ReminderReceiver : BroadcastReceiver() {
                             } else {
                                 reminder.isTestReminder
                             }
+                            val appInForeground = ReminderAlarmBus.isForegroundNow()
                             val notifOutcome = ReminderNotificationPresenter.showReminderNotificationDetailed(
                                 context = appContext,
                                 reminder = reminder,
                                 linkedTask = linkedTask,
                                 prefs = prefs,
-                                allowFullScreenIntent = !reminder.isTestReminder,
+                                allowFullScreenIntent = !reminder.isTestReminder && !appInForeground,
                                 allowFullScreenIntentForTest = allowTestFsi
                             )
                             dispatchedOutcome = notifOutcome
@@ -313,19 +319,29 @@ class ReminderReceiver : BroadcastReceiver() {
                                     deliveryLogDao.pruneOlderThan(now - 3_600_000L)
                                     deliveryLogDao.insertLog(ownerId, reminder.id, now)
                                 }
+                                prefsRepo.recordReminderDeliveryTelemetry(
+                                    triggeredAtUtc = now,
+                                    notificationRequestedAtUtc = now,
+                                    channelId = notifOutcome.channelId,
+                                    skipReasonFa = notifOutcome.skipReasonFa,
+                                    fsiUsed = notifOutcome.usedFullScreenIntent,
+                                    fsiDeniedReason = notifOutcome.fsiDeniedReason
+                                )
+                            } else {
+                                prefsRepo.recordReminderDeliveryTelemetry(
+                                    triggeredAtUtc = null,
+                                    notificationRequestedAtUtc = null,
+                                    channelId = notifOutcome.channelId,
+                                    skipReasonFa = notifOutcome.skipReasonFa,
+                                    fsiUsed = false,
+                                    fsiDeniedReason = notifOutcome.fsiDeniedReason
+                                )
                             }
 
-                            prefsRepo.recordReminderDeliveryTelemetry(
-                                triggeredAtUtc = now,
-                                notificationRequestedAtUtc = now,
-                                channelId = notifOutcome.channelId,
-                                skipReasonFa = notifOutcome.skipReasonFa,
-                                fsiUsed = notifOutcome.usedFullScreenIntent,
-                                fsiDeniedReason = notifOutcome.fsiDeniedReason
-                            )
-
-                            // Foreground in-app alarm queue always fires regardless of POST_NOTIFICATIONS state (P4-ALARM-01)
-                            ReminderAlarmBus.emitTriggered(reminder.id)
+                            // Foreground in-app alarm dialog fires when app is visible (or queued for return if no FSI launched)
+                            if (appInForeground || !notifOutcome.usedFullScreenIntent) {
+                                ReminderAlarmBus.emitTriggered(reminder.id)
+                            }
 
                             val mode = runCatching { ReminderAlertMode.valueOf(reminder.alertMode) }
                                 .getOrDefault(prefs.reminderAlertMode)

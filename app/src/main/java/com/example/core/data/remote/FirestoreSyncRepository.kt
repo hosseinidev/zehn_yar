@@ -290,7 +290,7 @@ class FirestoreSyncRepository(context: Context) : RemoteSyncClient {
     private fun docIdForNote(note: NoteEntity): String =
         note.syncId.ifBlank { "note_${note.id}" }.take(128)
 
-    private fun buildTaskCreateMap(uid: String, task: TaskEntity): Map<String, Any> = buildMap<String, Any?> {
+    private fun buildTaskCreateMap(uid: String, task: TaskEntity): Map<String, Any> = buildMap {
         put("userId", uid)
         put("title", task.title.trim().take(MAX_TITLE_LENGTH).ifBlank { "کار جدید" })
         put("description", task.description.take(MAX_LONG_TEXT_LENGTH))
@@ -299,21 +299,21 @@ class FirestoreSyncRepository(context: Context) : RemoteSyncClient {
         put("status", sanitizeStatus(task.status))
         put("category", task.category.trim().take(60).ifBlank { "عمومی" })
         put("fixedEvent", task.isFixedEvent)
-        put("estimatedMinutes", task.estimatedMinutes?.coerceIn(1, 600))
-        put("scheduledAtUtc", task.scheduledAtUtc)
-        put("completedAtUtc", task.completedAtUtc)
+        task.estimatedMinutes?.coerceIn(1, 600)?.let { put("estimatedMinutes", it) }
+        task.scheduledAtUtc?.let { put("scheduledAtUtc", it) }
+        task.completedAtUtc?.let { put("completedAtUtc", it) }
         put("recurrenceRule", sanitizeRecurrenceRule(task.recurrenceRule))
         put("recurrenceInterval", task.recurrenceInterval.coerceIn(1, 365))
         put("scheduledTimeZoneId", task.scheduledTimeZoneId.take(64))
         put("nextStepHint", task.nextStepHint.take(MAX_LONG_TEXT_LENGTH))
         put("syncRevision", task.syncRevision.coerceAtLeast(1L))
         put("isDeleted", task.isDeleted)
-        put("deletedAtUtc", task.deletedAtUtc)
+        task.deletedAtUtc?.let { put("deletedAtUtc", it) }
         put("createdAt", FieldValue.serverTimestamp())
         put("updatedAt", FieldValue.serverTimestamp())
-    }.filterValues { it != null }.mapValues { it.value!! }
+    }
 
-    private fun buildTaskUpdateMap(task: TaskEntity): Map<String, Any> = buildMap<String, Any?> {
+    private fun buildTaskUpdateMap(task: TaskEntity): Map<String, Any> = buildMap {
         put("title", task.title.trim().take(MAX_TITLE_LENGTH).ifBlank { "کار جدید" })
         put("description", task.description.take(MAX_LONG_TEXT_LENGTH))
         put("listType", sanitizeListType(task.listType))
@@ -332,9 +332,9 @@ class FirestoreSyncRepository(context: Context) : RemoteSyncClient {
         put("isDeleted", task.isDeleted)
         put("deletedAtUtc", task.deletedAtUtc ?: FieldValue.delete())
         put("updatedAt", FieldValue.serverTimestamp())
-    }.filterValues { it != null }.mapValues { it.value!! }
+    }
 
-    private fun buildNoteCreateMap(uid: String, note: NoteEntity): Map<String, Any> = buildMap<String, Any?> {
+    private fun buildNoteCreateMap(uid: String, note: NoteEntity): Map<String, Any> = buildMap {
         val safeTitle = note.title.trim().take(MAX_TITLE_LENGTH).ifBlank { "یادداشت" }
         val safeContent = note.content.trim().take(MAX_LONG_TEXT_LENGTH).ifBlank { safeTitle }
         put("userId", uid)
@@ -344,12 +344,12 @@ class FirestoreSyncRepository(context: Context) : RemoteSyncClient {
         put("summary", note.summary.take(MAX_LONG_TEXT_LENGTH))
         put("syncRevision", note.syncRevision.coerceAtLeast(1L))
         put("isDeleted", note.isDeleted)
-        put("deletedAtUtc", note.deletedAtUtc)
+        note.deletedAtUtc?.let { put("deletedAtUtc", it) }
         put("createdAt", FieldValue.serverTimestamp())
         put("updatedAt", FieldValue.serverTimestamp())
-    }.filterValues { it != null }.mapValues { it.value!! }
+    }
 
-    private fun buildNoteUpdateMap(note: NoteEntity): Map<String, Any> = buildMap<String, Any?> {
+    private fun buildNoteUpdateMap(note: NoteEntity): Map<String, Any> = buildMap {
         val safeTitle = note.title.trim().take(MAX_TITLE_LENGTH).ifBlank { "یادداشت" }
         val safeContent = note.content.trim().take(MAX_LONG_TEXT_LENGTH).ifBlank { safeTitle }
         put("title", safeTitle)
@@ -360,7 +360,7 @@ class FirestoreSyncRepository(context: Context) : RemoteSyncClient {
         put("isDeleted", note.isDeleted)
         put("deletedAtUtc", note.deletedAtUtc ?: FieldValue.delete())
         put("updatedAt", FieldValue.serverTimestamp())
-    }.filterValues { it != null }.mapValues { it.value!! }
+    }
 
     private fun sanitizeListType(value: String): String =
         value.trim().take(64).ifBlank { "PRIMARY_FOCUS" }

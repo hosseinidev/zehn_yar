@@ -131,9 +131,13 @@ fun AssistantScreen(
     onRetryPendingVoiceAudio: () -> Unit = {},
     onDismissPendingVoiceRecovery: () -> Unit = {},
     onDismissAiError: () -> Unit = {},
+    onStopTts: () -> Unit = {},
     autoStartVoiceRequestId: Int = 0,
     onAutoStartVoiceConsumed: () -> Unit = {}
 ) {
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose { onStopTts() }
+    }
     val context = LocalContext.current
     var inputText by remember { mutableStateOf("") }
     val preferOfflineDictation = uiState.prefs.preferOfflineDictation
@@ -390,6 +394,7 @@ fun AssistantScreen(
                 AnimatedVisibility(visible = effectiveOfflineDictation) {
                     OfflinePersianModelInlineCard(
                         modelState = uiState.offlineVoiceModelState,
+                        usePersianDigits = uiState.prefs.usePersianDigits,
                         onDownload = onDownloadOfflineModel,
                         onDelete = onDeleteOfflineModel
                     )
@@ -492,6 +497,7 @@ fun AssistantScreen(
                 item(key = "active_clarification_card") {
                     ClarificationSuggestionsCard(
                         clarification = clarification,
+                        usePersianDigits = uiState.prefs.usePersianDigits,
                         onSelectSuggestion = { suggestion -> onSendMessage(suggestion) }
                     )
                 }
@@ -559,7 +565,7 @@ fun AssistantScreen(
                 AiProviderId.OPENROUTER -> uiState.prefs.openRouterModelId
                 AiProviderId.NVIDIA_NIM -> uiState.prefs.nvidiaModelId
                 AiProviderId.LOCAL_OLLAMA -> uiState.prefs.localOllamaModelId
-                AiProviderId.OFFLINE_NLP -> "offline-persian-nlp-v2"
+                AiProviderId.OFFLINE_NLP -> "persian-offline-parser-v2"
             }
             val supportsAudioRetry = recovery.audioBytes != null &&
                 AiModelCapabilityRegistry.resolve(uiState.prefs.activeProvider, activeModelId).supportsAudioInput
@@ -620,6 +626,7 @@ fun AssistantScreen(
                 VoiceRecordingPanel(
                     elapsedSeconds = recordingState.elapsedSeconds,
                     amplitude = recordingState.amplitude,
+                    usePersianDigits = uiState.prefs.usePersianDigits,
                     onCancel = onCancelVoice,
                     onStopAndSend = onStopVoice
                 )
@@ -774,13 +781,15 @@ fun AssistantScreen(
 private fun VoiceRecordingPanel(
     elapsedSeconds: Int,
     amplitude: Float,
+    usePersianDigits: Boolean = true,
     onCancel: () -> Unit,
     onStopAndSend: () -> Unit
 ) {
     val smoothedAmp by animateFloatAsState(targetValue = amplitude, label = "voice_amp")
     val mins = elapsedSeconds / 60
     val secs = elapsedSeconds % 60
-    val timerText = JalaliCalendar.toPersianDigits("%02d:%02d".format(mins, secs))
+    val rawTimer = "%02d:%02d".format(mins, secs)
+    val timerText = if (usePersianDigits) JalaliCalendar.toPersianDigits(rawTimer) else rawTimer
 
     Surface(
         color = MaterialTheme.colorScheme.primaryContainer,
@@ -1005,6 +1014,7 @@ private fun ChatBubble(
 @Composable
 private fun OfflinePersianModelInlineCard(
     modelState: OfflineModelDownloadState,
+    usePersianDigits: Boolean = true,
     onDownload: () -> Unit,
     onDelete: () -> Unit
 ) {
@@ -1046,8 +1056,13 @@ private fun OfflinePersianModelInlineCard(
                     }
                 }
                 is OfflineModelDownloadState.Downloading -> {
+                    val pctStr = if (usePersianDigits) {
+                        JalaliCalendar.toPersianDigits(modelState.progressPercent.toString())
+                    } else {
+                        modelState.progressPercent.toString()
+                    }
                     Text(
-                        text = "در حال دانلود مدل فارسی آفلاین: ${JalaliCalendar.toPersianDigits(modelState.progressPercent.toString())}٪",
+                        text = "در حال دانلود مدل فارسی آفلاین: ${pctStr}٪",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSecondaryContainer
                     )
@@ -1112,6 +1127,7 @@ private fun OfflinePersianModelInlineCard(
 @Composable
 private fun ClarificationSuggestionsCard(
     clarification: ClarifyingPromptState,
+    usePersianDigits: Boolean = true,
     onSelectSuggestion: (String) -> Unit
 ) {
     val isDark = isClayDarkTheme()
@@ -1137,8 +1153,9 @@ private fun ClarificationSuggestionsCard(
                 fontWeight = FontWeight.Bold
             )
             clarification.questionsFa.forEachIndexed { idx, q ->
+                val numStr = if (usePersianDigits) JalaliCalendar.toPersianDigits((idx + 1).toString()) else (idx + 1).toString()
                 Text(
-                    text = "${JalaliCalendar.toPersianDigits((idx + 1).toString())}. $q",
+                    text = "$numStr. $q",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -1206,8 +1223,13 @@ private fun ProposedPlanPreviewCard(
                     fontWeight = FontWeight.Bold
                 )
                 ClayPill(color = accentPeach, selected = true) {
+                    val stepCountStr = if (usePersianDigits) {
+                        JalaliCalendar.toPersianDigits(plan.steps.size.toString())
+                    } else {
+                        plan.steps.size.toString()
+                    }
                     Text(
-                        text = "${JalaliCalendar.toPersianDigits(plan.steps.size.toString())} مرحله",
+                        text = "$stepCountStr مرحله",
                         style = MaterialTheme.typography.labelSmall
                     )
                 }

@@ -55,7 +55,10 @@ class TodayTasksWidgetProvider : AppWidgetProvider() {
         super.onReceive(context, intent)
         val appContext = context.applicationContext
         when (intent.action) {
-            ACTION_REFRESH -> {
+            ACTION_REFRESH,
+            Intent.ACTION_DATE_CHANGED,
+            Intent.ACTION_TIME_CHANGED,
+            Intent.ACTION_TIMEZONE_CHANGED -> {
                 val manager = AppWidgetManager.getInstance(appContext)
                 val ids = manager.getAppWidgetIds(ComponentName(appContext, TodayTasksWidgetProvider::class.java))
                 if (ids.isEmpty()) return
@@ -119,6 +122,12 @@ class TodayTasksWidgetProvider : AppWidgetProvider() {
             )
         }
         val activeCloudOwner = ActiveOwnerResolver.resolveActiveOwnerId(context)
+        runCatching {
+            repo.rebuildTodayAdaptivePlan(
+                plannerEngine = AdaptivePlannerEngine(),
+                nowUtc = System.currentTimeMillis()
+            )
+        }
         if (CloudSyncWorker.shouldSyncForOwner(ownerId, activeCloudOwner)) {
             CloudSyncWorker.enqueue(context, activeCloudOwner)
         }

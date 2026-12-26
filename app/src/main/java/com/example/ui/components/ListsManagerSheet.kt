@@ -88,7 +88,8 @@ fun ListsAndCategoriesManagerSheet(
     onUpdateCategory: (TaskCategoryEntity, newName: String, newColorHex: Long) -> Unit,
     onMoveCategoryOrder: (categoryId: Long, delta: Int) -> Unit,
     onDeleteCategory: (TaskCategoryEntity) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    usePersianDigits: Boolean = true
 ) {
     var modeTab by remember { mutableIntStateOf(0) } // 0 = Lists, 1 = Categories
 
@@ -151,6 +152,16 @@ fun ListsAndCategoriesManagerSheet(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                    val listCountStr = if (usePersianDigits) {
+                        JalaliCalendar.toPersianDigits(customLists.size.toString())
+                    } else {
+                        customLists.size.toString()
+                    }
+                    val catCountStr = if (usePersianDigits) {
+                        JalaliCalendar.toPersianDigits(categories.size.toString())
+                    } else {
+                        categories.size.toString()
+                    }
                     SegmentedButton(
                         selected = modeTab == 0,
                         onClick = {
@@ -159,7 +170,7 @@ fun ListsAndCategoriesManagerSheet(
                         },
                         shape = SegmentedButtonDefaults.itemShape(0, 2),
                         modifier = Modifier.testTag("manager_tab_lists")
-                    ) { Text("فهرست‌ها (${JalaliCalendar.toPersianDigits(customLists.size.toString())})") }
+                    ) { Text("فهرست‌ها ($listCountStr)") }
                     SegmentedButton(
                         selected = modeTab == 1,
                         onClick = {
@@ -168,7 +179,7 @@ fun ListsAndCategoriesManagerSheet(
                         },
                         shape = SegmentedButtonDefaults.itemShape(1, 2),
                         modifier = Modifier.testTag("manager_tab_categories")
-                    ) { Text("دسته‌بندی‌ها (${JalaliCalendar.toPersianDigits(categories.size.toString())})") }
+                    ) { Text("دسته‌بندی‌ها ($catCountStr)") }
                 }
 
                 if (modeTab == 0) {

@@ -765,9 +765,15 @@ class AgentCoordinator(
         var finalVerification = verification1
         val pendingMissingReminders = execReport1.pendingMissingTimeReminders.toMutableList()
 
-        // Multi-step cloud read-then-synthesize loop
+        // Multi-step cloud read-then-synthesize loop (skip slow pass-2 if all read tools returned 0 matches)
+        val allObservationsEmpty = execReport1.observationsForAiFa
+            .lines()
+            .filter { it.isNotBlank() }
+            .all { ": 0 " in it }
+        val shouldSkipRedundantPass2 = allObservationsEmpty && execReport1.dynamicFindingsFa.isNotEmpty()
         if (execReport1.hadReadToolCalls &&
             execReport1.observationsForAiFa.isNotBlank() &&
+            !shouldSkipRedundantPass2 &&
             pass1Result.providerId != AiProviderId.OFFLINE_NLP
         ) {
             val pass2Routed = try {

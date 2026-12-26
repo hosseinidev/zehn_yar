@@ -60,6 +60,13 @@ class OfflinePersianNlpEngine : AiProvider {
             )
         }
 
+        if (isListOrTodayTasksQuery(normalized)) {
+            return AiStructuredReply(
+                assistantReplyFa = "فهرست کارهای فعالت را بررسی کردم:",
+                toolCalls = listOf(AiToolCall(toolName = "search_tasks", searchQuery = ""))
+            )
+        }
+
         if (isNegatedExpandQuery(normalized)) {
             return AiStructuredReply(
                 assistantReplyFa = "باشه، بدون تغییر یا خرد کردن این کار نگهش داشتم.",
@@ -67,8 +74,11 @@ class OfflinePersianNlpEngine : AiProvider {
             )
         }
 
-        if (isExpandTaskQuery(normalized)) {
-            val targetQuery = extractExpandKeyword(normalized)
+        val (textWithoutInlineSteps, inlineSubSteps) = extractExplicitSubSteps(normalized)
+        val effectiveInput = textWithoutInlineSteps.ifBlank { normalized }
+
+        if (inlineSubSteps.isEmpty() && isExpandTaskQuery(effectiveInput)) {
+            val targetQuery = extractExpandKeyword(effectiveInput)
             val category = detectCategory(targetQuery)
             val steps = generateContextualSubSteps(targetQuery, category, forceSteps = true)
             val hint = steps.firstOrNull() ?: "فقط ۲ دقیقه با آماده‌کردن اولین وسیله شروع کن."
@@ -86,8 +96,8 @@ class OfflinePersianNlpEngine : AiProvider {
             )
         }
 
-        if (isMemoryOrSearchQuery(normalized)) {
-            val query = extractSearchKeyword(normalized)
+        if (isMemoryOrSearchQuery(effectiveInput)) {
+            val query = extractSearchKeyword(effectiveInput)
             return AiStructuredReply(
                 assistantReplyFa = "در کارها، یادداشت‌ها و حافظه‌ات جست‌وجو کردم:",
                 toolCalls = listOf(
@@ -98,9 +108,13 @@ class OfflinePersianNlpEngine : AiProvider {
             )
         }
 
-        // Split compound Persian sentences cleanly without breaking trailing time/duration modifiers
+        // Split compound Persian sentences cleanly without breaking trailing time/duration modifiers or inline subtask lists
         val resolver = PersianTemporalResolver(clock = { nowUtc }, timeZoneId = timeZoneId)
-        val clauses = resolver.splitClausesSmart(normalized)
+        val clauses = if (inlineSubSteps.isNotEmpty()) {
+            listOf(effectiveInput)
+        } else {
+            resolver.splitClausesSmart(effectiveInput)
+        }
         val calls = mutableListOf<AiToolCall>()
         val invalidTimeTokens = mutableListOf<String>()
         val negatedNoticeClauses = mutableListOf<String>()
@@ -165,7 +179,14 @@ class OfflinePersianNlpEngine : AiProvider {
             if (shortTitle.isBlank()) continue
             val category = detectCategory(clause)
             val subSteps = if (!isNote && !isComplete && !isDelete && !isReschedule) {
-                generateContextualSubSteps(clause, category, forceSteps = clause.length >= 46)
+                when {
+                    inlineSubSteps.isNotEmpty() -> inlineSubSteps
+                    else -> generateContextualSubSteps(
+                        clause = clause,
+                        category = category,
+                        forceSteps = shouldAutoGenerateSubSteps(clause)
+                    )
+                }
             } else {
                 emptyList()
             }
@@ -604,7 +625,8 @@ class OfflinePersianNlpEngine : AiProvider {
         core = Regex("(?<=^|\\s|[،.؛:؟!\\-])(?:پس[\\s\u200c]*فردا|فردا|امروز|امشب|(?:هفته\\s*(?:بعد|آینده|دیگه)\\s*)?(?:پنج|چهار|سه|دو|یک)?[\\s\u200c]*شنبه|جمعه)(?=$|\\s|[،.؛:؟!\\-])").replace(core, " ")
         core = Regex("(?:ساعت\\s*)?(?:(?:یک|یه)\\s+)?ربع\\s+به\\s+(?:\\d{1,2}|[آ-ی]+)").replace(core, " ")
         core = Regex("(?:ساعت\\s*)?(?:\\d{1,2}|پنج|ده|پانزده|پونزده|بیست|بیست و پنج)\\s*دقیقه\\s+به\\s+(?:\\d{1,2}|[آ-ی]+)").replace(core, " ")
-        core = Regex("(?:ساعت\\s*)?(?:\\d{1,2}|دوازده|یازده|ده|نه|هشت|هفت|شش|شیش|پنج|چهار|سه|دو|یک)\\s+و\\s+(?:سه ربع|ربع|نیم|پانزده|پونزده|چهل و پنج|بیست|سی|ده|پنج|\\d{1,2})(?:\\s*دقیقه)?").replace(core, " ")
+        val unitExclude = "(?!\\s*(?:تا|عدد|دونه|دانه|کیلو|گرم|لیتر|متر|سانت|تومان|تومن|ریال|دلار|هزار|میلیون|درصد|صفحه|فصل|بخش|قدم|مرحله|قسمت|بار|مرتبه|دفعه|نفر|قرص|لیوان|فنجان|قاشق|بسته|مورد|سوال|سؤال|تمرین|روز|هفته|ماه|سال|کتاب|دسته|جفت))"
+        core = Regex("(?<=^|[\\s،.؛:؟!\\-])(?:ساعت\\s*)?(?:\\d{1,2}|دوازده|یازده|ده|نه|هشت|هفت|شش|شیش|پنج|چهار|سه|دو|یک)\\s+و\\s+(?:سه ربع|ربع|نیم|پانزده|پونزده|چهل و پنج|بیست|سی|ده|پنج|\\d{1,2})(?:\\s*دقیقه)?$unitExclude(?=$|[\\s،.؛:؟!\\-])").replace(core, " ")
         core = Regex(
             "(?:(?:برای\\s*)?ساعت\\s*(?:\\d{1,2}|دوازده|یازده|ده|نه|هشت|هفت|شش|شیش|پنج|چهار|سه|دو|یک)(?::\\d{1,2})?(?:\\s*و\\s*نیم)?(?:\\s*(?:صبح|ظهر|عصر|بعدازظهر|بعد از ظهر|شب|بامداد|نیمه‌شب|نیمه شب))?|" +
                 "(?:برای\\s*)?\\d{1,2}:\\d{1,2}(?:\\s*(?:صبح|ظهر|عصر|بعدازظهر|بعد از ظهر|شب|بامداد|نیمه‌شب|نیمه شب))?|" +
@@ -613,17 +635,23 @@ class OfflinePersianNlpEngine : AiProvider {
         core = Regex("(?:تا\\s+)?(?:\\d+|دو|سه|چهار|پنج|نیم|یک|یه)\\s*(?:دقیقه|ساعت)(?:\\s*و\\s*نیم)?(?:\\s*(?:دیگه|دیگر))?").replace(core, " ")
         core = Regex("(?:یک|یه)\\s*ربع(?:\\s*(?:دیگه|دیگر))?").replace(core, " ")
         core = Regex("هر\\s*(?:\\d+\\s*)?(?:روز|هفته|ماه|ساعت)").replace(core, " ")
+        // Strip safe bare leading/trailing clock hours ("9 به علی زنگ بزنم", "راس 9 جلسه", "به علی زنگ بزنم 9") while preserving labels like "پروژه 2"
+        core = Regex("(?:^|\\s)(?:راس|رأس)\\s*\\d{1,2}(?=$|\\s)").replace(core, " ")
+        core = Regex("^\\s*(\\d{1,2})\\s+(?=(?:به\\s+|با\\s+|برم|زنگ|تماس|جلسه|قرار|بخرم|خرید|پرداخت|ارسال|بفرست|شروع|مرور|ورزش|دارو|کلاس|دکتر|پزشک|پیام|ایمیل|بیدار|خواب|ناهار|شام|صبحانه|برگرد|برسیم|بیام|تحویل|بررسی|فروشگاه|بانک|آزمایش|دندان|بریم|ببینم|ملاقات|هماهنگ))").replace(core, " ")
+        core = Regex("(?<=(?:زنگ\\s*(?:بزن|بزنم|زدن)|تماس|جلسه|قرار|برم|بیدار\\s*شم|دارو\\s*بخورم|ورزش|کلاس|دکتر|پزشک))\\s+\\d{1,2}\\s*$").replace(core, " ")
         core = Regex("(?<=^|\\s)(?:صبح|ظهر|عصر|بعدازظهر|بعد از ظهر|شب|بامداد|دیگه|دیگر)(?=$|\\s)").replace(core, " ")
 
         val fillers = listOf(
-            " راستی ", " ولی ", " اما ", " یادم بنداز که ", " یادم بنداز ", " یادآوری کن ", " یادآوری ", " ریماندر ", " ریمایندر ",
-            " یادداشت کن ", " یادداشت ", " فراموش نکنم ", " یادم نره ", " بنویس ",
-            " لطفاً ", " لطفا ", " می‌خوام ", " میخوام ", " قراره ", " باید ",
-            " یه زمانی هم برای ", " یه زمانی برای ", " به مدت ", " برای ", " تنظیم کن ", " بزار ", " بذار ", " حتماً ", " حتما ",
-            " هم ", " رو ", " را "
-        )
+            "یادم بنداز که", "یادم بنداز", "یادآوری کن", "یادآوری", "ریماندر", "ریمایندر",
+            "یادداشت کن", "یادداشت", "فراموش نکنم", "یادم نره", "بنویس",
+            "یه زمانی هم برای", "یه زمانی برای", "تنظیم کن", "به مدت",
+            "راستی", "ولی", "اما", "لطفاً", "لطفا", "می‌خوام", "میخوام", "قراره", "باید",
+            "برای", "بزار", "بذار", "حتماً", "حتما", "هم", "رو", "را"
+        ).sortedByDescending { it.length }
+        val fillerBoundaryLeft = "(?<=^|[\\s،.؛:؟!\\-])"
+        val fillerBoundaryRight = "(?=$|[\\s،.؛:؟!\\-])"
         for (f in fillers) {
-            core = core.replace(f, " ")
+            core = Regex("$fillerBoundaryLeft${Regex.escape(f)}$fillerBoundaryRight").replace(core, " ")
         }
         val cleanedCore = core.replace(Regex("\\s+"), " ").trim()
         val finalCore = if (cleanedCore.length >= 2) cleanedCore else clause.trim()
@@ -696,13 +724,85 @@ class OfflinePersianNlpEngine : AiProvider {
         containsAny(text, listOf("عقب افتاده", "عقب‌افتاده", "انجام نشده", "جا مونده", "فراموش شده"))
 
     private fun isPlanQuery(text: String): Boolean =
-        containsAny(text, listOf("برنامه امروز", "برنامه‌ریزی", "برنامه ریزی", "چیکار کنم امروز", "چی کار کنم"))
+        containsAny(text, listOf("برنامه امروز", "برنامه‌ریزی", "برنامه ریزی", "چیکار کنم امروز", "چی کار کنم", "امروز چیکار کنم"))
+
+    private fun isListOrTodayTasksQuery(text: String): Boolean {
+        val clean = text.trim()
+        val hasCreateVerb = containsAny(clean, listOf("یادم بنداز", "یادآوری کن", "ثبت کن", "اضافه کن", "بنویس", "بذار", "بزار"))
+        if (hasCreateVerb) return false
+        return containsAny(
+            clean,
+            listOf(
+                "چی کار دارم", "چیکار دارم", "چه کار دارم", "چه کارهایی دارم", "چه کارایی دارم",
+                "کارهام چیه", "کارام چیه", "کارهای من چیه", "کارهای امروز", "کارای امروز",
+                "لیست کارها", "لیست کارهام", "لیست کارام", "فهرست کارها",
+                "امروز چی دارم", "برنامه امروزم چیه", "برنامه امروز چیه",
+                "یادآوری‌هام", "یادآوری هام", "یادآوریام", "تسک‌هام چیه", "تسک هام چیه", "تسکام چیه"
+            )
+        )
+    }
 
     private fun isNegatedExpandQuery(text: String): Boolean =
         containsAny(text, listOf("بسط نده", "خرد نکن", "تقسیم نکن", "جزئیات اضافه نکن"))
 
     private fun isExpandTaskQuery(text: String): Boolean =
-        containsAny(text, listOf("بسط بده", "خرد کن", "مراحلشو بنویس", "زیرمرحله", "جزئیات اضافه کن", "کوچیکش کن", "تقسیم کن"))
+        containsAny(
+            text,
+            listOf(
+                "بسط بده", "خرد کن", "مراحلشو بنویس", "مراحلش", "زیرمرحله",
+                "زیرتسک", "زیر تسک", "زیرکار", "زیر کار", "چک لیست", "چک‌لیست",
+                "مرحله بندی", "مرحله‌بندی", "جزئیات اضافه کن", "کوچیکش کن", "تقسیم کن",
+                "تکه تکه", "ریزش کن"
+            )
+        )
+
+    private fun shouldAutoGenerateSubSteps(clause: String): Boolean {
+        if (clause.length >= 40) return true
+        val words = clause.split(Regex("\\s+")).filter { it.isNotBlank() }
+        if (words.size < 3) return false
+        return containsAny(
+            clause,
+            listOf(
+                "زنگ", "تماس", "هماهنگ", "پیام", "ایمیل",
+                "دکتر", "پزشک", "آزمایش", "درمانگاه", "دندان",
+                "گزارش", "ارائه", "پروژه", "قرارداد", "فایل", "مقاله", "تکلیف",
+                "قبض", "بانک", "پرداخت", "مالیات", "قسط", "بیمه",
+                "جلسه", "قرار", "سفر", "تعمیر"
+            )
+        )
+    }
+
+    /**
+     * Extracts explicit inline Persian subtasks like:
+     * - "خرید با زیرتسک: نان، شیر، تخم مرغ"
+     * - "گزارش شامل تحلیل، نمودار و جمع‌بندی"
+     * - "چک‌لیست سفر: پاسپورت، بلیت، شارژر"
+     */
+    private fun extractExplicitSubSteps(text: String): Pair<String, List<String>> {
+        val markerRegex = Regex(
+            "(?:با\\s+(?:زیر[\\s\\u200c]*تسک(?:[\\s\\u200c]*ها(?:ی)?)?|زیر[\\s\\u200c]*مرحله(?:[\\s\\u200c]*ها(?:ی)?)?|زیر[\\s\\u200c]*مراحل|مراحل|چک[\\s\\u200c]*لیست)|" +
+                "(?:زیر[\\s\\u200c]*تسک(?:[\\s\\u200c]*ها)?|زیر[\\s\\u200c]*مراحل|چک[\\s\\u200c]*لیست|مراحل(?:ش)?|شامل)\\s*[:：]|" +
+                "شامل(?=\\s+))\\s*[:：]?\\s*(.+)$"
+        )
+        val match = markerRegex.find(text) ?: return text to emptyList()
+        val head = text.substring(0, match.range.first).trim().trimEnd('،', ',', ':', '؛', '-')
+        val rawTail = match.groupValues[1].trim()
+        if (rawTail.isBlank()) return text to emptyList()
+
+        val parts = rawTail
+            .replace(" و ", "،")
+            .split(Regex("[،,;؛\\n\\-/•]+"))
+            .map { it.trim().trim('"', '«', '»', '.', ' ') }
+            .filter { it.length >= 2 }
+            .distinct()
+            .take(8)
+
+        return if (parts.isNotEmpty() && head.length >= 2) {
+            head to parts
+        } else {
+            text to emptyList()
+        }
+    }
 
     private fun isNegatedModificationClause(text: String): Boolean =
         containsAny(
@@ -737,8 +837,10 @@ class OfflinePersianNlpEngine : AiProvider {
 
     private fun extractActionTargetQuery(clause: String, actionPhrases: List<String>): String {
         var stripped = " $clause "
-        for (phrase in actionPhrases) {
-            stripped = stripped.replace(phrase, " ")
+        val leftB = "(?<=^|[\\s،.؛:؟!\\-])"
+        val rightB = "(?=$|[\\s،.؛:؟!\\-])"
+        for (phrase in actionPhrases.sortedByDescending { it.length }) {
+            stripped = Regex("$leftB${Regex.escape(phrase)}$rightB").replace(stripped, " ")
         }
         stripped = Regex("(?<=^|\\s|[،.؛:؟!\\-])(?:پس[\\s\u200c]*فردا|فردا|امروز|امشب|هفته بعد|هفته آینده)(?=$|\\s|[،.؛:؟!\\-])").replace(stripped, " ")
         stripped = Regex(
@@ -763,7 +865,9 @@ class OfflinePersianNlpEngine : AiProvider {
     private fun extractExpandKeyword(text: String): String {
         val stopWords = setOf(
             "کار", "تسک", "رو", "را", "بسط", "بده", "خرد", "کن", "مراحلشو", "مراحلش", "مراحل",
-            "بنویس", "جزئیات", "اضافه", "به", "کوچیکش", "تقسیم", "این", "اون", "لطفاً", "لطفا", "بیشتر"
+            "زیرتسک", "زیر", "زیرمرحله", "زیرکار", "چک", "لیست", "چک‌لیست", "مرحله", "بندی",
+            "بنویس", "بذار", "بزار", "جزئیات", "اضافه", "به", "برای", "کوچیکش", "تقسیم", "تکه",
+            "این", "اون", "لطفاً", "لطفا", "بیشتر", "ریزش"
         )
         val tokens = text.split(Regex("[\\s،.؛:؟!\\-]+"))
             .map { it.trim() }

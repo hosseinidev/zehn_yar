@@ -171,7 +171,7 @@ object ReminderNotificationPresenter {
         }
         val detailsPendingIntent = PendingIntent.getActivity(
             context,
-            (reminder.id * 10 + 0).toInt(),
+            ReminderConstants.requestCodeFor(reminder.id, 0),
             detailsIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
@@ -185,14 +185,14 @@ object ReminderNotificationPresenter {
         }
         val reschedulePendingIntent = PendingIntent.getActivity(
             context,
-            (reminder.id * 10 + 6).toInt(),
+            ReminderConstants.requestCodeFor(reminder.id, 6),
             rescheduleIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
         val donePendingIntent = PendingIntent.getBroadcast(
             context,
-            (reminder.id * 10 + 2).toInt(),
+            ReminderConstants.requestCodeFor(reminder.id, 2),
             Intent(context, ReminderReceiver::class.java).apply {
                 action = ReminderConstants.ACTION_COMPLETE
                 putExtra(ReminderConstants.EXTRA_REMINDER_ID, reminder.id)
@@ -208,10 +208,11 @@ object ReminderNotificationPresenter {
         val fsiEligibleChannel = mode == ReminderAlertMode.SOUND_AND_VIBRATE ||
             mode == ReminderAlertMode.PERSISTENT_URGENT ||
             mode == ReminderAlertMode.VIBRATE_ONLY
+        val appInForeground = ReminderAlarmBus.isForegroundNow()
         val fsiRequested = if (reminder.isTestReminder) {
             allowFullScreenIntentForTest
         } else {
-            allowFullScreenIntent
+            allowFullScreenIntent && !appInForeground
         }
         val wantsFsi = fsiEligibleChannel && fsiRequested
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -270,7 +271,7 @@ object ReminderNotificationPresenter {
             }
             val alarmPendingIntent = PendingIntent.getActivity(
                 context,
-                (reminder.id * 10 + 8).toInt(),
+                ReminderConstants.requestCodeFor(reminder.id, 8),
                 alarmIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
@@ -286,7 +287,7 @@ object ReminderNotificationPresenter {
                 }
                 val fsiSettingsPendingIntent = PendingIntent.getActivity(
                     context,
-                    (reminder.id * 10 + 4).toInt(),
+                    ReminderConstants.requestCodeFor(reminder.id, 4),
                     fsiSettingsIntent,
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
                 )
@@ -299,6 +300,7 @@ object ReminderNotificationPresenter {
         } else {
             fsiDeniedReason = when {
                 !fsiEligibleChannel -> "حالت اعلان بی‌صدا است (فقط نوتیفیکیشن آرام)"
+                !reminder.isTestReminder && appInForeground -> "اپ در پیش‌زمینه است؛ پنجره داخلی نمایش داده می‌شود"
                 reminder.isTestReminder && !allowFullScreenIntentForTest -> "نمایش تمام‌صفحه برای این تست غیرفعال شده بود"
                 else -> "ارسال تمام‌صفحه برای این رویداد درخواست نشد"
             }
@@ -319,7 +321,7 @@ object ReminderNotificationPresenter {
             }
         }
 
-        nm.notify(reminder.id.toInt(), notification)
+        nm.notify(ReminderConstants.notificationIdFor(reminder.id), notification)
         return NotificationDispatchOutcome(
             delivered = true,
             channelId = channelId,
@@ -378,7 +380,7 @@ object ReminderNotificationPresenter {
         requestOffset: Int
     ): PendingIntent = PendingIntent.getBroadcast(
         context,
-        (reminderId * 10 + requestOffset).toInt(),
+        ReminderConstants.requestCodeFor(reminderId, requestOffset),
         Intent(context, ReminderReceiver::class.java).apply {
             action = ReminderConstants.ACTION_SNOOZE
             putExtra(ReminderConstants.EXTRA_REMINDER_ID, reminderId)

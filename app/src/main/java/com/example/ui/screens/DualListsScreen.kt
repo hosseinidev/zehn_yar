@@ -97,7 +97,8 @@ fun DualListsScreen(
     onSnoozeReminder: (ReminderEntity) -> Unit,
     onDeleteReminder: (Long) -> Unit,
     modifier: Modifier = Modifier,
-    onActiveTabChanged: ((Boolean) -> Unit)? = null
+    onActiveTabChanged: ((Boolean) -> Unit)? = null,
+    onDismissAiError: (() -> Unit)? = null
 ) {
     val prefs = uiState.prefs
     val displayLists = remember(uiState.customLists, prefs.listOneTitle, prefs.listTwoTitle) {
@@ -128,11 +129,18 @@ fun DualListsScreen(
     }
 
     val nowUtc = uiState.currentTimeUtc
-    var selectedListKey by rememberSaveable(initialShowReminders) {
+    var selectedListKey by rememberSaveable {
         mutableStateOf(
             if (initialShowReminders) "__REMINDERS__"
             else displayLists.firstOrNull()?.listKey ?: TaskListType.PRIMARY_FOCUS.name
         )
+    }
+    LaunchedEffect(initialShowReminders) {
+        if (initialShowReminders) {
+            selectedListKey = "__REMINDERS__"
+        } else if (selectedListKey == "__REMINDERS__") {
+            selectedListKey = displayLists.firstOrNull()?.listKey ?: TaskListType.PRIMARY_FOCUS.name
+        }
     }
     LaunchedEffect(displayLists) {
         if (selectedListKey != "__REMINDERS__" && displayLists.none { it.listKey == selectedListKey }) {
@@ -142,6 +150,7 @@ fun DualListsScreen(
     var selectedCategory by rememberSaveable { mutableStateOf("ALL") }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var filterMode by rememberSaveable { mutableStateOf("ACTIVE") } // ACTIVE, URGENT, DONE
+    var reminderFilterMode by rememberSaveable { mutableStateOf("ACTIVE") } // ACTIVE, ALL, INACTIVE
 
     val isRemindersTab = selectedListKey == "__REMINDERS__"
     LaunchedEffect(isRemindersTab) {
@@ -187,14 +196,21 @@ fun DualListsScreen(
         }
     }
 
-    val importantReminders = remember(uiState.reminders) {
-        uiState.reminders.filter { rem ->
+    val filteredReminders = remember(uiState.reminders, reminderFilterMode) {
+        when (reminderFilterMode) {
+            "ACTIVE" -> uiState.reminders.filter { it.isActive }
+            "INACTIVE" -> uiState.reminders.filter { !it.isActive }
+            else -> uiState.reminders
+        }
+    }
+    val importantReminders = remember(filteredReminders) {
+        filteredReminders.filter { rem ->
             val p = runCatching { TaskPriority.valueOf(rem.priority) }.getOrDefault(TaskPriority.HIGH)
             rem.isImportant || p == TaskPriority.URGENT || p == TaskPriority.HIGH
         }.sortedBy { it.triggerAtUtc }
     }
-    val normalReminders = remember(uiState.reminders) {
-        uiState.reminders.filter { rem ->
+    val normalReminders = remember(filteredReminders) {
+        filteredReminders.filter { rem ->
             val p = runCatching { TaskPriority.valueOf(rem.priority) }.getOrDefault(TaskPriority.HIGH)
             !rem.isImportant && p != TaskPriority.URGENT && p != TaskPriority.HIGH
         }.sortedBy { it.triggerAtUtc }
@@ -284,6 +300,7 @@ fun DualListsScreen(
                 }
                 item(key = "tab_reminders") {
                     val remCount = uiState.reminders.count { it.isActive }
+                    val remCountLabel = if (prefs.usePersianDigits) JalaliCalendar.toPersianDigits(remCount.toString()) else remCount.toString()
                     ClayPill(
                         color = activeViolet,
                         selected = isRemindersTab,
@@ -291,12 +308,46 @@ fun DualListsScreen(
                         modifier = Modifier.testTag("dual_list_tab_reminders")
                     ) {
                         Text(
-                            text = "یادآورها (${JalaliCalendar.toPersianDigits(remCount.toString())})",
+                            text = "یادآورها ($remCountLabel)",
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = if (isRemindersTab) FontWeight.Bold else FontWeight.Medium,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                    }
+                }
+            }
+
+            uiState.aiErrorMessage?.takeIf { it.isNotBlank() }?.let { errMsg ->
+                Spacer(Modifier.height(8.dp))
+                ClayInsetWell(
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = 860.dp)
+                        .testTag("dual_lists_ai_error_banner")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = errMsg,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (onDismissAiError != null) {
+                            androidx.compose.material3.TextButton(
+                                onClick = onDismissAiError,
+                                modifier = Modifier.heightIn(min = 48.dp)
+                            ) {
+                                Text("بستن")
+                            }
+                        }
                     }
                 }
             }
@@ -463,36 +514,77 @@ fun DualListsScreen(
             }
         } else {
             item(key = "reminders_header", contentType = "reminders_header") {
-                FlowRow(
+                val isDark = isClayDarkTheme()
+                val activeViolet = if (isDark) ClayVioletDarkHero else ClayViolet
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .widthIn(max = 860.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text(
-                        text = "یادآورهای زمان‌بندی‌شده (با اولویت و هشدار سفارشی)",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.widthIn(min = 180.dp)
-                    )
-                    ClayPrimaryButton(
-                        onClick = onOpenAddReminder,
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                        modifier = Modifier.testTag("add_reminder_button")
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("یادآوری")
+                        Text(
+                            text = "یادآورهای زمان‌بندی‌شده (با اولویت و هشدار سفارشی)",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.widthIn(min = 180.dp)
+                        )
+                        ClayPrimaryButton(
+                            onClick = onOpenAddReminder,
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                            modifier = Modifier.testTag("add_reminder_button")
+                        ) {
+                            Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("یادآوری")
+                        }
+                    }
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        val activeRemCount = uiState.reminders.count { it.isActive }
+                        val allRemCount = uiState.reminders.size
+                        val inactiveRemCount = uiState.reminders.count { !it.isActive }
+                        fun fmt(n: Int): String =
+                            if (prefs.usePersianDigits) JalaliCalendar.toPersianDigits(n.toString()) else n.toString()
+                        listOf(
+                            "ACTIVE" to "فعال‌ها (${fmt(activeRemCount)})",
+                            "ALL" to "همه (${fmt(allRemCount)})",
+                            "INACTIVE" to "غیرفعال‌ها (${fmt(inactiveRemCount)})"
+                        ).forEach { (key, label) ->
+                            ClayPill(
+                                selected = reminderFilterMode == key,
+                                color = activeViolet,
+                                minHeight = 40.dp,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                onClick = { reminderFilterMode = key },
+                                modifier = Modifier.testTag("reminder_filter_${key.lowercase()}")
+                            ) {
+                                Text(label, style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
                     }
                 }
             }
 
-            if (uiState.reminders.isEmpty()) {
+            if (filteredReminders.isEmpty()) {
                 item(key = "empty_reminders", contentType = "empty") {
                     CalmEmptyState(
-                        title = "یادآوری فعالی تنظیم نشده",
-                        subtitle = "برای هر کار یا به صورت مستقل می‌توانی چند یادآور با اولویت و صدای متفاوت بسازی.",
+                        title = when (reminderFilterMode) {
+                            "ACTIVE" -> "یادآوری فعالی تنظیم نشده"
+                            "INACTIVE" -> "یادآور غیرفعالی وجود ندارد"
+                            else -> "هنوز یادآوری ثبت نشده"
+                        },
+                        subtitle = if (reminderFilterMode == "ACTIVE" && uiState.reminders.any { !it.isActive }) {
+                            "یادآورهای غیرفعال یا گذشته در بخش «همه» و «غیرفعال‌ها» در دسترس هستند."
+                        } else {
+                            "برای هر کار یا به صورت مستقل می‌توانی چند یادآور با اولویت و صدای متفاوت بسازی."
+                        },
                         actionLabel = "تنظیم یادآوری",
                         onAction = onOpenAddReminder
                     )
@@ -501,6 +593,11 @@ fun DualListsScreen(
                 if (importantReminders.isNotEmpty()) {
                     item(key = "urgent_rem_section", contentType = "section_header") {
                         val isDark = isClayDarkTheme()
+                        val impCountStr = if (prefs.usePersianDigits) {
+                            JalaliCalendar.toPersianDigits(importantReminders.size.toString())
+                        } else {
+                            importantReminders.size.toString()
+                        }
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -515,7 +612,7 @@ fun DualListsScreen(
                                 contentDescription = null
                             )
                             Text(
-                                text = "یادآورهای فوری و مهم (${JalaliCalendar.toPersianDigits(importantReminders.size.toString())})",
+                                text = "یادآورهای فوری و مهم ($impCountStr)",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.error
@@ -542,8 +639,13 @@ fun DualListsScreen(
 
                 if (normalReminders.isNotEmpty()) {
                     item(key = "normal_rem_section", contentType = "section_header") {
+                        val normCountStr = if (prefs.usePersianDigits) {
+                            JalaliCalendar.toPersianDigits(normalReminders.size.toString())
+                        } else {
+                            normalReminders.size.toString()
+                        }
                         Text(
-                            text = "سایر یادآورها (${JalaliCalendar.toPersianDigits(normalReminders.size.toString())})",
+                            text = "سایر یادآورها ($normCountStr)",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,

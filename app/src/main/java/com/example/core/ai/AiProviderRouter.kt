@@ -8,6 +8,8 @@ import com.example.core.data.prefs.AiProviderId
 import com.example.core.data.prefs.UserPreferences
 import com.example.core.data.repo.ZehnYarRepository
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
 
 data class RoutedAiResponse(
@@ -230,33 +232,49 @@ class AiProviderRouter(
         prefs: UserPreferences,
         agentObservations: String? = null
     ): RoutedAiResponse {
-        val activeTasks = repo.getActiveTasksOnce()
-        val recentNotes = repo.searchNotes("")
-        val memoryFacts = repo.getTopMemoryFacts()
-        val recentChat = repo.getRecentChatMessages(6)
-        val activeReminders = repo.getPendingReminders()
-        val subStepsByTaskId = runCatching {
-            repo.allSubSteps.first().groupBy { it.taskId }
-        }.getOrDefault(emptyMap())
-        val pendingAction = runCatching {
-            repo.getLatestActivePendingAction()
-        }.getOrNull()
-
-        val sysInstr = AssistantPromptBuilder.buildSystemInstruction(prefs)
-        val contextPrompt = AssistantPromptBuilder.buildContextPrompt(
-            userMessage = userMessage,
-            prefs = prefs,
-            activeTasks = activeTasks,
-            recentNotes = recentNotes,
-            memoryFacts = memoryFacts,
-            recentChat = recentChat,
-            activeReminders = activeReminders,
-            subStepsByTaskId = subStepsByTaskId,
-            agentObservations = agentObservations,
-            pendingAction = pendingAction
-        )
-
         val isOnline = isNetworkAvailable()
+        val isFastActionEligible = isFastActionTurn(userMessage, agentObservations)
+        val sysInstr = AssistantPromptBuilder.buildSystemInstruction(prefs)
+
+        val (contextPrompt, contextMode) = if (isFastActionEligible) {
+            val (activeTasks, recentChat, pendingAction) = coroutineScope {
+                val t = async { repo.getActiveTasksOnce() }
+                val c = async { repo.getRecentChatMessages(2) }
+                val p = async { runCatching { repo.getLatestActivePendingAction() }.getOrNull() }
+                Triple(t.await(), c.await(), p.await())
+            }
+            AssistantPromptBuilder.buildFastActionContextPrompt(
+                userMessage = userMessage,
+                prefs = prefs,
+                activeTasks = activeTasks,
+                recentChat = recentChat,
+                pendingAction = pendingAction
+            ) to ContextBudgetMode.FAST_ACTION
+        } else {
+            val prompt = coroutineScope {
+                val activeTasksDef = async { repo.getActiveTasksOnce() }
+                val recentNotesDef = async { repo.searchNotes("") }
+                val memoryFactsDef = async { repo.getTopMemoryFacts() }
+                val recentChatDef = async { repo.getRecentChatMessages(4) }
+                val activeRemindersDef = async { repo.getPendingReminders() }
+                val subStepsDef = async { runCatching { repo.allSubSteps.first().groupBy { it.taskId } }.getOrDefault(emptyMap()) }
+                val pendingActionDef = async { runCatching { repo.getLatestActivePendingAction() }.getOrNull() }
+                AssistantPromptBuilder.buildContextPrompt(
+                    userMessage = userMessage,
+                    prefs = prefs,
+                    activeTasks = activeTasksDef.await(),
+                    recentNotes = recentNotesDef.await(),
+                    memoryFacts = memoryFactsDef.await(),
+                    recentChat = recentChatDef.await(),
+                    activeReminders = activeRemindersDef.await(),
+                    subStepsByTaskId = subStepsDef.await(),
+                    agentObservations = agentObservations,
+                    pendingAction = pendingActionDef.await()
+                )
+            }
+            prompt to ContextBudgetMode.FULL
+        }
+
         if (!isOnline || prefs.activeProvider == AiProviderId.OFFLINE_NLP) {
             val offlineResult = offlineProvider.generateStructuredReply(
                 AiTurnRequest(userMessage, sysInstr, contextPrompt, "persian-offline-parser-v2", prefs.timeZoneId)
@@ -280,7 +298,17 @@ class AiProviderRouter(
         val failedMessages = mutableListOf<String>()
         var lastNonRetryableFailure: AiProviderResult.Failure? = null
 
-        for ((providerId, modelId) in orderedChain) {
+        for ((providerId, configuredModelId) in orderedChain) {
+            val modelId = if (
+                providerId == AiProviderId.FIREBASE_GEMINI &&
+                isFastActionEligible &&
+                prefs.autoFailoverEnabled &&
+                configuredModelId == "gemini-4-hydrogen"
+            ) {
+                "gemini-3.5-flash-lite"
+            } else {
+                configuredModelId
+            }
             val provider = instantiateProvider(providerId, prefs)
             val turnRequest = AiTurnRequest(
                 userMessage = userMessage,
@@ -290,7 +318,7 @@ class AiProviderRouter(
                 timeZoneId = prefs.timeZoneId,
                 autoFailoverEnabled = prefs.autoFailoverEnabled,
                 requireAudioInput = false,
-                contextBudgetMode = ContextBudgetMode.FULL,
+                contextBudgetMode = contextMode,
                 requireStructuredAction = requireStructured
             )
 
@@ -488,6 +516,19 @@ class AiProviderRouter(
                 success = true
             )
         )
+    }
+
+    private fun isFastActionTurn(userMessage: String, agentObservations: String?): Boolean {
+        if (!agentObservations.isNullOrBlank()) return false
+        val trimmed = userMessage.trim()
+        if (trimmed.isBlank() || trimmed.length > 140) return false
+        val norm = PersianTextNormalizer.normalizeForSearch(trimmed)
+        val deepQueryKeywords = listOf(
+            "خلاصه", "جستجو", "جست و جو", "پیدا کن", "یادداشت", "چی بود", "کجا بود",
+            "حافظه", "عقب افتاده", "جا مونده", "برنامه امروز", "برنامه ریزی",
+            "لیست کار", "کارهام چیا", "آمار", "تحلیل"
+        )
+        return deepQueryKeywords.none { it in norm }
     }
 
     private fun isNetworkAvailable(): Boolean {

@@ -269,11 +269,13 @@ fun computeElapsedFocusMinutes(workedMs: Long): Int =
 fun AdhdFocusTimerDialog(
     taskTitle: String,
     initialMinutes: Int = 5,
+    usePersianDigits: Boolean = true,
     clockMillis: () -> Long = { android.os.SystemClock.elapsedRealtime() },
     onDismiss: () -> Unit,
     onCompleteSession: (minutes: Int) -> Unit
 ) {
     var totalSeconds by rememberSaveable(taskTitle, initialMinutes) { mutableIntStateOf(initialMinutes * 60) }
+    var remainingMsAtRunStart by rememberSaveable(taskTitle, initialMinutes) { mutableLongStateOf(initialMinutes * 60_000L) }
     var remainingSeconds by rememberSaveable(taskTitle, initialMinutes) { mutableIntStateOf(initialMinutes * 60) }
     var accumulatedWorkedMs by rememberSaveable(taskTitle, initialMinutes) { mutableLongStateOf(0L) }
     var activeRunStartMs by rememberSaveable(taskTitle, initialMinutes) { mutableLongStateOf(clockMillis()) }
@@ -285,6 +287,8 @@ fun AdhdFocusTimerDialog(
         val delta = if (startedAt >= 0L) (clockMillis() - startedAt).coerceAtLeast(0L) else 0L
         if (delta > 0L) {
             accumulatedWorkedMs += delta
+            remainingMsAtRunStart = (remainingMsAtRunStart - delta).coerceAtLeast(0L)
+            remainingSeconds = ((remainingMsAtRunStart + 999L) / 1_000L).toInt().coerceAtLeast(0)
         }
         activeRunStartMs = -1L
         return accumulatedWorkedMs
@@ -299,14 +303,21 @@ fun AdhdFocusTimerDialog(
         val nextTotal = targetMinutes * 60
         totalSeconds = nextTotal
         remainingSeconds = nextTotal
+        remainingMsAtRunStart = nextTotal * 1_000L
     }
 
     LaunchedEffect(running, totalSeconds) {
-        while (running && remainingSeconds > 0 && !sessionCompleted) {
-            delay(1_000L)
-            if (remainingSeconds > 0) {
-                remainingSeconds--
-            }
+        if (!running || sessionCompleted) return@LaunchedEffect
+        if (activeRunStartMs < 0L) {
+            activeRunStartMs = clockMillis()
+        }
+        while (running && !sessionCompleted) {
+            val startedAt = activeRunStartMs
+            val elapsed = if (startedAt >= 0L) (clockMillis() - startedAt).coerceAtLeast(0L) else 0L
+            val leftMs = (remainingMsAtRunStart - elapsed).coerceAtLeast(0L)
+            remainingSeconds = ((leftMs + 999L) / 1_000L).toInt().coerceAtLeast(0)
+            if (leftMs <= 0L) break
+            delay(minOf(250L, leftMs))
         }
         if (running && remainingSeconds == 0 && !sessionCompleted) {
             sessionCompleted = true
@@ -320,8 +331,10 @@ fun AdhdFocusTimerDialog(
 
     val mins = remainingSeconds / 60
     val secs = remainingSeconds % 60
-    val clockStr = JalaliCalendar.toPersianDigits("%02d:%02d".format(mins, secs))
+    val clockRaw = "%02d:%02d".format(mins, secs)
+    val clockStr = if (usePersianDigits) JalaliCalendar.toPersianDigits(clockRaw) else clockRaw
     val activePresetMinutes = (totalSeconds / 60).coerceAtLeast(1)
+    val presetLabel = if (usePersianDigits) JalaliCalendar.toPersianDigits(activePresetMinutes.toString()) else activePresetMinutes.toString()
 
     val isDark = isClayDarkTheme()
     val accentViolet = if (isDark) ClayVioletDark else ClayViolet
@@ -332,7 +345,7 @@ fun AdhdFocusTimerDialog(
         containerColor = ClaySheetContainerColor(),
         title = {
             Text(
-                "تمرکز آرام (${JalaliCalendar.toPersianDigits(activePresetMinutes.toString())} دقیقه‌ای)",
+                "تمرکز آرام ($presetLabel دقیقه‌ای)",
                 fontWeight = FontWeight.Bold
             )
         },
@@ -367,13 +380,14 @@ fun AdhdFocusTimerDialog(
                     horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    listOf(5 to "۵ دقیقه", 15 to "۱۵ دقیقه", 25 to "۲۵ دقیقه").forEach { (preset, label) ->
+                    listOf(5, 15, 25).forEach { preset ->
+                        val pStr = if (usePersianDigits) JalaliCalendar.toPersianDigits(preset.toString()) else preset.toString()
                         ClayPill(
                             selected = totalSeconds == preset * 60,
                             color = accentViolet,
                             onClick = { switchPreset(preset) }
                         ) {
-                            Text(label, style = MaterialTheme.typography.labelMedium)
+                            Text("$pStr دقیقه", style = MaterialTheme.typography.labelMedium)
                         }
                     }
                 }

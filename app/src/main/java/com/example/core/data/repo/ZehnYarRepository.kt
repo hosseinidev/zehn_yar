@@ -596,7 +596,9 @@ class ZehnYarRepository(
                     val reEnabled = !existingRem.isActive && preservedActive
                     val updatedEntity = existingRem.copy(
                         ownerId = ownerId,
-                        title = "یادآوری: ${d.title.ifBlank { taskDraft.title }}",
+                        title = d.title.ifBlank { taskDraft.title }.trim().let {
+                            if (it.startsWith("یادآوری:")) it else "یادآوری: $it"
+                        },
                         message = d.message.ifBlank { prefs.customReminderMessage },
                         triggerAtUtc = d.triggerAtUtc,
                         baseTriggerAtUtc = if (scheduleChanged) d.triggerAtUtc else existingRem.effectiveBaseTriggerAtUtc(),
@@ -629,7 +631,9 @@ class ZehnYarRepository(
                     val remEntity = ReminderEntity(
                         ownerId = ownerId,
                         taskId = taskId,
-                        title = "یادآوری: ${d.title.ifBlank { taskDraft.title }}",
+                        title = d.title.ifBlank { taskDraft.title }.trim().let {
+                            if (it.startsWith("یادآوری:")) it else "یادآوری: $it"
+                        },
                         message = d.message.ifBlank { prefs.customReminderMessage },
                         triggerAtUtc = d.triggerAtUtc,
                         baseTriggerAtUtc = if (d.baseTriggerAtUtc > 0L) d.baseTriggerAtUtc else d.triggerAtUtc,
@@ -1032,6 +1036,9 @@ class ZehnYarRepository(
     suspend fun searchTasks(query: String): List<TaskEntity> = taskDao.searchTasks(ownerId, query)
     suspend fun getOverdueTasks(nowUtc: Long = System.currentTimeMillis()): List<TaskEntity> =
         taskDao.getOverdueTasks(ownerId, nowUtc)
+
+    suspend fun getSubStepsOnce(taskId: Long): List<SubStepEntity> =
+        taskDao.getSubStepsForOwnerOnce(taskId, ownerId)
 
     suspend fun addSubStep(taskId: Long, title: String): Long {
         val cleanTitle = title.trim()
@@ -1700,7 +1707,9 @@ class ZehnYarRepository(
                         val newRem = ReminderEntity(
                             ownerId = ownerId,
                             taskId = insertedTaskId,
-                            title = "یادآوری: ${record.title.ifBlank { "کار زمان‌بندی‌شده" }}",
+                            title = record.title.ifBlank { "کار زمان‌بندی‌شده" }.trim().let {
+                                if (it.startsWith("یادآوری:")) it else "یادآوری: $it"
+                            },
                             message = record.nextStepHint.ifBlank { record.description.take(160) },
                             triggerAtUtc = record.scheduledAtUtc,
                             baseTriggerAtUtc = record.scheduledAtUtc,

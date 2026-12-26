@@ -6,7 +6,7 @@
     android:background="@drawable/widget_clay_bg"
     android:layoutDirection="rtl"
     android:orientation="vertical"
-    android:padding="12dp">
+    android:padding="10dp">
 
     <!-- Header Row -->
     <LinearLayout
@@ -130,8 +130,9 @@
     <LinearLayout
         android:id="@+id/widget_tasks_container"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="8dp"
+        android:layout_height="0dp"
+        android:layout_marginTop="6dp"
+        android:layout_weight="1"
         android:orientation="vertical">
 
         <!-- Row 1 -->
@@ -139,14 +140,14 @@
             android:id="@+id/widget_row_0"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginBottom="5dp"
+            android:layout_marginBottom="4dp"
             android:background="@drawable/widget_clay_row_bg"
             android:gravity="center_vertical"
             android:orientation="horizontal"
-            android:paddingStart="10dp"
-            android:paddingTop="3dp"
+            android:paddingStart="8dp"
+            android:paddingTop="2dp"
             android:paddingEnd="4dp"
-            android:paddingBottom="3dp">
+            android:paddingBottom="2dp">
 
             <ImageView
                 android:id="@+id/widget_dot_0"
@@ -197,14 +198,14 @@
             android:id="@+id/widget_row_1"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginBottom="5dp"
+            android:layout_marginBottom="4dp"
             android:background="@drawable/widget_clay_row_bg"
             android:gravity="center_vertical"
             android:orientation="horizontal"
-            android:paddingStart="10dp"
-            android:paddingTop="3dp"
+            android:paddingStart="8dp"
+            android:paddingTop="2dp"
             android:paddingEnd="4dp"
-            android:paddingBottom="3dp">
+            android:paddingBottom="2dp">
 
             <ImageView
                 android:id="@+id/widget_dot_1"
@@ -255,14 +256,14 @@
             android:id="@+id/widget_row_2"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginBottom="5dp"
+            android:layout_marginBottom="4dp"
             android:background="@drawable/widget_clay_row_bg"
             android:gravity="center_vertical"
             android:orientation="horizontal"
-            android:paddingStart="10dp"
-            android:paddingTop="3dp"
+            android:paddingStart="8dp"
+            android:paddingTop="2dp"
             android:paddingEnd="4dp"
-            android:paddingBottom="3dp">
+            android:paddingBottom="2dp">
 
             <ImageView
                 android:id="@+id/widget_dot_2"
@@ -316,10 +317,10 @@
             android:background="@drawable/widget_clay_row_bg"
             android:gravity="center_vertical"
             android:orientation="horizontal"
-            android:paddingStart="10dp"
-            android:paddingTop="3dp"
+            android:paddingStart="8dp"
+            android:paddingTop="2dp"
             android:paddingEnd="4dp"
-            android:paddingBottom="3dp">
+            android:paddingBottom="2dp">
 
             <ImageView
                 android:id="@+id/widget_dot_3"

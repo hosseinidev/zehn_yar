@@ -17,6 +17,7 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Refresh
@@ -97,7 +98,16 @@ fun LazyListScope.settingsAiProvidersSection(
     lastDiagnosticReport: ProviderDiagnosticReport? = null,
     lastKnownWorkingConfig: LastKnownWorkingAiConfig? = null,
     onTestConnectionClick: () -> Unit = {},
-    onRestoreLastWorkingClick: () -> Unit = {}
+    onRestoreLastWorkingClick: () -> Unit = {},
+    clearGeminiKeyPending: Boolean = false,
+    onClearGeminiKey: () -> Unit = {},
+    clearOpenRouterKeyPending: Boolean = false,
+    onClearOpenRouterKey: () -> Unit = {},
+    clearNvidiaKeyPending: Boolean = false,
+    onClearNvidiaKey: () -> Unit = {},
+    hasSavedGeminiKey: Boolean = false,
+    hasSavedOpenRouterKey: Boolean = false,
+    hasSavedNvidiaKey: Boolean = false
 ) {
     // 4a. Primary Provider Selector & Security Banner
     item(key = "ai_primary_selector") {
@@ -144,15 +154,27 @@ fun LazyListScope.settingsAiProvidersSection(
                 )
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     AiProviderId.entries.forEach { pid ->
+                        val isEnabledChip = when (pid) {
+                            AiProviderId.GEMINI_DIRECT -> geminiDirectEnabled
+                            AiProviderId.FIREBASE_GEMINI -> firebaseEnabled
+                            AiProviderId.OPENROUTER -> openRouterEnabled
+                            AiProviderId.NVIDIA_NIM -> nvidiaEnabled
+                            AiProviderId.LOCAL_OLLAMA -> ollamaEnabled
+                            AiProviderId.OFFLINE_NLP -> true
+                        }
                         FilterChip(
                             selected = activeProvider == pid,
                             onClick = { onSelectActiveProvider(pid) },
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
                                 selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                labelColor = MaterialTheme.colorScheme.onSurface
+                                labelColor = if (isEnabledChip) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
                             ),
-                            label = { Text(pid.displayNameFa) },
+                            label = {
+                                Text(
+                                    if (isEnabledChip) pid.displayNameFa else "${pid.displayNameFa} (خاموش)"
+                                )
+                            },
                             modifier = Modifier.testTag("provider_chip_${pid.name}")
                         )
                     }
@@ -358,6 +380,32 @@ fun LazyListScope.settingsAiProvidersSection(
                         .fillMaxWidth()
                         .testTag("gemini_direct_key_input")
                 )
+                if (geminiDirectKey.isNotBlank() || hasSavedGeminiKey || clearGeminiKeyPending) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (clearGeminiKeyPending) "کلید Gemini پس از ذخیره پاک می‌شود." else "کلید ذخیره‌شده فعال است.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (clearGeminiKeyPending) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (!clearGeminiKeyPending) {
+                            OutlinedButton(
+                                onClick = onClearGeminiKey,
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("clear_gemini_key_button")
+                            ) {
+                                Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("حذف کلید")
+                            }
+                        }
+                    }
+                }
                 OutlinedTextField(
                     value = geminiDirectModel,
                     onValueChange = onGeminiDirectModelChange,
@@ -445,6 +493,32 @@ fun LazyListScope.settingsAiProvidersSection(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
+                if (openRouterKey.isNotBlank() || hasSavedOpenRouterKey || clearOpenRouterKeyPending) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (clearOpenRouterKeyPending) "کلید OpenRouter پس از ذخیره پاک می‌شود." else "کلید ذخیره‌شده فعال است.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (clearOpenRouterKeyPending) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (!clearOpenRouterKeyPending) {
+                            OutlinedButton(
+                                onClick = onClearOpenRouterKey,
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("clear_openrouter_key_button")
+                            ) {
+                                Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("حذف کلید")
+                            }
+                        }
+                    }
+                }
                 OutlinedTextField(
                     value = openRouterModel,
                     onValueChange = onOpenRouterModelChange,
@@ -562,6 +636,32 @@ fun LazyListScope.settingsAiProvidersSection(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
+                if (nvidiaKey.isNotBlank() || hasSavedNvidiaKey || clearNvidiaKeyPending) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (clearNvidiaKeyPending) "کلید NVIDIA پس از ذخیره پاک می‌شود." else "کلید ذخیره‌شده فعال است.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (clearNvidiaKeyPending) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (!clearNvidiaKeyPending) {
+                            OutlinedButton(
+                                onClick = onClearNvidiaKey,
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("clear_nvidia_key_button")
+                            ) {
+                                Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("حذف کلید")
+                            }
+                        }
+                    }
+                }
                 OutlinedTextField(
                     value = nvidiaModel,
                     onValueChange = onNvidiaModelChange,

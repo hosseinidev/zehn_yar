@@ -368,9 +368,10 @@ class PersianTemporalResolver(
         out = normalizeSpokenHourAndFractionWords(out)
         out = " $out "
         out = Regex("(?<=^|\\s|[،.؛:؟!\\-])(?:پس[\\s\u200c]*فردا|فردا|امروز|امشب|هفته بعد|هفته آینده)(?=$|\\s|[،.؛:؟!\\-])").replace(out, " ")
-        out = Regex("(?:یک|یه)\\s*ربع\\s*به\\s*(?:\\d{1,2}|[آ-ی]+)").replace(out, " ")
-        out = Regex("\\d{1,2}\\s*دقیقه\\s*به\\s*(?:\\d{1,2}|[آ-ی]+)").replace(out, " ")
-        out = Regex("(?:\\d{1,2}|[آ-ی]+)\\s*و\\s*(?:ربع|نیم|پانزده|پونزده|چهل و پنج|بیست|سی|ده|پنج)\\s*(?:دقیقه)?").replace(out, " ")
+        val unitExclude = "(?!\\s*(?:تا|عدد|دونه|دانه|کیلو|گرم|لیتر|متر|سانت|تومان|تومن|ریال|دلار|هزار|میلیون|درصد|صفحه|فصل|بخش|قدم|مرحله|قسمت|بار|مرتبه|دفعه|نفر|قرص|لیوان|فنجان|قاشق|بسته|مورد|سوال|سؤال|تمرین|روز|هفته|ماه|سال|کتاب|دسته|جفت))"
+        out = Regex("(?<=^|[\\s،.؛:؟!\\-])(?:یک|یه)\\s*ربع\\s*به\\s*(?:\\d{1,2}|دوازده|یازده|ده|نه|هشت|هفت|شش|شیش|پنج|چهار|سه|دو|یک)(?=$|[\\s،.؛:؟!\\-])").replace(out, " ")
+        out = Regex("(?<=^|[\\s،.؛:؟!\\-])\\d{1,2}\\s*دقیقه\\s*به\\s*(?:\\d{1,2}|دوازده|یازده|ده|نه|هشت|هفت|شش|شیش|پنج|چهار|سه|دو|یک)(?=$|[\\s،.؛:؟!\\-])").replace(out, " ")
+        out = Regex("(?<=^|[\\s،.؛:؟!\\-])(?:\\d{1,2}|دوازده|یازده|ده|نه|هشت|هفت|شش|شیش|پنج|چهار|سه|دو|یک)\\s+و\\s+(?:سه ربع|ربع|نیم|پانزده|پونزده|چهل و پنج|بیست|سی|ده|پنج|\\d{1,2})(?:\\s*دقیقه)?$unitExclude(?=$|[\\s،.؛:؟!\\-])").replace(out, " ")
         out = Regex("(?:برای\\s*|به\\s*مدت\\s*|حدود\\s*|تا\\s*)?(?:ساعت\\s*)?\\d{1,2}(?:\\s*[:：]\\s*\\d{1,2})?(?:\\s*(?:صبح|ظهر|عصر|بعدازظهر|بعد از ظهر|شب|بامداد|نیمه‌شب|نیمه شب))?").replace(out, " ")
         out = Regex("\\d+\\s*(?:دقیقه|ساعت)\\s*(?:دیگه|دیگر|پیش|قبل)?").replace(out, " ")
         out = Regex("(?:نیم ساعت|یک ربع|یه ربع)\\s*(?:دیگه|دیگر)?").replace(out, " ")
@@ -551,14 +552,23 @@ class PersianTemporalResolver(
                 "صبح", "ظهر", "عصر", "بعدازظهر", "بعد از ظهر", "شب", "بامداد", "نیمه‌شب", "نیمه شب"
             ).any { afterTrimmed.startsWith(it) }
             val beforeEndsWithSaAt = Regex("ساعت\\s*$").containsMatchIn(beforeMatch)
+            val isBareClockHour = !looksLikeDuration &&
+                match.groupValues[2].isBlank() &&
+                isSafeBareClockHour(
+                    rawHour = rawHour,
+                    beforeMatch = beforeMatch,
+                    afterMatch = afterMatch,
+                    matchedToken = match.value
+                )
 
-            // Support bare "HH:MM" standalone follow-up or inside sentence
+            // Support bare "HH:MM" standalone follow-up or inside sentence, plus safe colloquial bare hours ("9 به علی زنگ بزنم")
             val hasExplicitMarker = !looksLikeDuration && (
                 beforeEndsWithSaAt ||
                     "ساعت" in match.value ||
                     match.groupValues[2].isNotBlank() ||
                     "و نیم" in match.value ||
                     periodImmediatelyAfter ||
+                    isBareClockHour ||
                     (hasPeriod && rawHour in 0..23 && "ساعت" in beforeMatch.takeLast(16))
                 )
             if (!hasExplicitMarker) continue
@@ -614,6 +624,74 @@ class PersianTemporalResolver(
             }
             else -> ParsedClockTime(null, null, isExplicitPeriodOnly = false)
         }
+    }
+
+    private fun isSafeBareClockHour(
+        rawHour: Int,
+        beforeMatch: String,
+        afterMatch: String,
+        matchedToken: String
+    ): Boolean {
+        if (rawHour !in 0..23) return false
+        if ("ساعت" in matchedToken || "و نیم" in matchedToken) return false
+        val beforeTrim = beforeMatch.trimEnd()
+        val afterTrim = afterMatch.trimStart()
+
+        // Guard against unit/quantity suffixes ("2 کیلو", "5 روز", "3 تا", "10 دقیقه", "4 فصل")
+        val excludedAfterPrefixes = listOf(
+            "دقیقه", "ثانیه", "ساعت", "روز", "هفته", "ماه", "سال",
+            "تا", "عدد", "دونه", "دانه", "کیلو", "گرم", "لیتر", "متر", "سانت",
+            "تومان", "تومن", "ریال", "دلار", "هزار", "میلیون", "درصد",
+            "صفحه", "فصل", "بخش", "قدم", "مرحله", "قسمت", "بار", "مرتبه", "دفعه",
+            "نفر", "قرص", "لیوان", "فنجان", "قاشق", "بسته", "مورد", "سوال", "سؤال", "تمرین",
+            "و ", "از ", "تا "
+        )
+        if (excludedAfterPrefixes.any { afterTrim.startsWith(it) }) return false
+
+        // Guard against ID/label/quantity prefixes ("پروژه 2", "شماره 9", "فصل 3", "مرحله 2", "حدود 5")
+        val excludedBeforeSuffixes = listOf(
+            "پروژه", "شماره", "تلفن", "کد", "پلاک", "صفحه", "فصل", "بخش",
+            "مرحله", "قدم", "قسمت", "درس", "مدل", "نسخه", "اتاق", "طبقه", "واحد",
+            "مبلغ", "قیمت", "حدود", "مدت", "هر", "روزی", "ماهی", "هفته ای", "هفته‌ای",
+            "حدوداً", "تقریباً", "شماره‌ی", "شماره ی"
+        )
+        if (excludedBeforeSuffixes.any { beforeTrim.endsWith(it) }) return false
+
+        // 1. Explicit clock introducer right before the number ("راس 9", "رأس 9", "برای 9", "تا 9")
+        val explicitClockPrefix = Regex("(?:^|\\s)(?:راس|رأس|برای|تا)\\s*$").containsMatchIn(beforeMatch)
+        if (explicitClockPrefix && rawHour in 0..23) return true
+
+        val actionStartWords = listOf(
+            "به ", "با ", "برم", "زنگ", "تماس", "جلسه", "قرار", "بخرم", "خرید",
+            "پرداخت", "ارسال", "بفرست", "شروع", "مرور", "ورزش", "دارو", "کلاس",
+            "دکتر", "پزشک", "پیام", "ایمیل", "بیدار", "خواب", "ناهار", "شام", "صبحانه",
+            "برگرد", "برسیم", "بیام", "تحویل", "بررسی", "فروشگاه", "بانک", "آزمایش", "دندان",
+            "بریم", "ببینم", "ملاقات", "هماهنگ"
+        )
+
+        // 2. Leading bare hour optionally after day/reminder phrase ("9 به علی زنگ بزنم", "فردا 9 جلسه", "یادم بنداز 9 برم دکتر")
+        val isAtStartOrAfterDayPrefix = beforeTrim.isEmpty() ||
+            Regex("^(?:(?:یادم\\s*بنداز|یادآوری\\s*کن|لطفاً|لطفا|حتماً|حتما|امروز|فردا|پس[\\s\\u200c]*فردا|امشب|شنبه|یک[\\s\\u200c]*شنبه|دو[\\s\\u200c]*شنبه|سه[\\s\\u200c]*شنبه|چهار[\\s\\u200c]*شنبه|پنج[\\s\\u200c]*شنبه|جمعه|هفته\\s*(?:بعد|آینده|دیگه))\\s*)+$").matches(beforeTrim)
+        if (isAtStartOrAfterDayPrefix && rawHour in 1..23 && actionStartWords.any { afterTrim.startsWith(it) }) {
+            return true
+        }
+
+        // 3. Mid-clause bare hour after recipient ("به علی 9 زنگ بزنم")
+        val afterRecipient = Regex("(?:^|\\s)(?:به|با)\\s+[آ-ی\\u200c]{2,}$").containsMatchIn(beforeTrim)
+        val midActionWords = listOf("زنگ", "تماس", "پیام", "ایمیل", "بفرست", "برم", "جلسه", "قرار", "ملاقات", "هماهنگ", "ببینم")
+        if (afterRecipient && rawHour in 1..23 && midActionWords.any { afterTrim.startsWith(it) }) {
+            return true
+        }
+
+        // 4. Trailing bare hour after action verb ("به علی زنگ بزنم 9", "فردا جلسه 10")
+        val trailingAction = Regex("(?:زنگ\\s*(?:بزن|بزنم|زدن)|تماس|جلسه|قرار|برم|بیدار\\s*شم|دارو\\s*بخورم|ورزش|کلاس|دکتر|پزشک)$")
+            .containsMatchIn(beforeTrim)
+        val isEndOfClause = afterTrim.isEmpty() || Regex("^[،.؛؟!\\-]+$").matches(afterTrim)
+        if (trailingAction && isEndOfClause && rawHour in 1..23) {
+            return true
+        }
+
+        return false
     }
 
     private fun applyPeriodToHour(rawHour: Int, localContext: String, fullClause: String): Int {
@@ -676,13 +754,17 @@ class PersianTemporalResolver(
         var out = clause
         val hourTokenPattern = "(\\d{1,2}|دوازده|یازده|ده|نه|هشت|هفت|شش|شیش|پنج|چهار|سه|دو|یک)"
 
+        val leftB = "(?<=^|[\\s،.؛:؟!\\-])"
+        val rightB = "(?=$|[\\s،.؛:؟!\\-])"
+        val unitExclude = "(?!\\s*(?:تا|عدد|دونه|دانه|کیلو|گرم|لیتر|متر|سانت|تومان|تومن|ریال|دلار|هزار|میلیون|درصد|صفحه|فصل|بخش|قدم|مرحله|قسمت|بار|مرتبه|دفعه|نفر|قرص|لیوان|فنجان|قاشق|بسته|مورد|سوال|سؤال|تمرین|روز|هفته|ماه|سال|کتاب|دسته|جفت))"
+
         // 1. "<quarter/N دقیقه> به <H>": "یک ربع به نه", "ربع به نه", "ده دقیقه به نه", "۱۰ دقیقه به 9"
-        out = Regex("(?:ساعت\\s*)?(?:(?:یک|یه)\\s+)?ربع\\s+به\\s+$hourTokenPattern(?=$|\\s|[،.])").replace(out) { m ->
+        out = Regex("$leftB(?:ساعت\\s*)?(?:(?:یک|یه)\\s+)?ربع\\s+به\\s+$hourTokenPattern$rightB").replace(out) { m ->
             val h = parseHourToken(m.groupValues[1]) ?: return@replace m.value
             val prevH = if (h == 1) 12 else (h - 1).coerceIn(0, 23)
             "ساعت $prevH:45"
         }
-        out = Regex("(?:ساعت\\s*)?(\\d{1,2}|پنج|ده|پانزده|پونزده|بیست|بیست و پنج)\\s*دقیقه\\s+به\\s+$hourTokenPattern(?=$|\\s|[،.])").replace(out) { m ->
+        out = Regex("$leftB(?:ساعت\\s*)?(\\d{1,2}|پنج|ده|پانزده|پونزده|بیست|بیست و پنج)\\s*دقیقه\\s+به\\s+$hourTokenPattern$rightB").replace(out) { m ->
             val minsTok = m.groupValues[1].trim()
             val minusMin = minsTok.toIntOrNull() ?: minuteWords[minsTok]
             val targetH = parseHourToken(m.groupValues[2])
@@ -694,11 +776,24 @@ class PersianTemporalResolver(
         }
 
         // 2. "<H> و <ربع / پانزده دقیقه / پونزده دقیقه / بیست دقیقه / نیم>":
-        // e.g., "هشت و ربع", "هشت و پانزده دقیقه", "8 و ربع", "ساعت هشت و نیم", "ساعت هشت و چهل و پنج دقیقه"
+        // Guard against noun/quantity collisions like "سه و پنج کتاب", "ده و بیست تومان", "پنج و ده کیلو"
         val minPhrasePattern = "(سه ربع|ربع|نیم|پنجاه و پنج|پنجاه|چهل و پنج|چهل|سی و پنج|سی|بیست و پنج|بیست|پانزده|پونزده|دوازده|ده|پنج|\\d{1,2})"
-        out = Regex("(?:ساعت\\s*)?$hourTokenPattern\\s+و\\s+$minPhrasePattern(?:\\s*دقیقه)?(?=$|\\s|[،.])").replace(out) { m ->
-            val h = parseHourToken(m.groupValues[1]) ?: return@replace m.value
-            val minRaw = m.groupValues[2].trim()
+        out = Regex("$leftB(ساعت\\s*)?$hourTokenPattern\\s+و\\s+$minPhrasePattern(\\s*دقیقه)?$unitExclude$rightB").replace(out) { m ->
+            val hasSaAt = m.groupValues[1].isNotBlank()
+            val hTok = m.groupValues[2].trim()
+            val minRaw = m.groupValues[3].trim()
+            val hasDaghighe = m.groupValues[4].isNotBlank()
+            val isFraction = minRaw == "ربع" || minRaw == "سه ربع" || minRaw == "نیم"
+            val afterIdx = m.range.last + 1
+            val afterText = if (afterIdx < out.length) out.substring(afterIdx).trimStart() else ""
+            val hasTrailingPeriod = listOf("صبح", "ظهر", "عصر", "بعدازظهر", "بعد از ظهر", "شب", "بامداد", "نیمه‌شب", "نیمه شب")
+                .any { afterText.startsWith(it) }
+            // Ambiguous pairs of small Persian words ("ده و پنج", "پنج و ده", "سه و پنج") require explicit clock cue
+            val isAmbiguousSmallPair = !hasSaAt && !hasDaghighe && !hasTrailingPeriod && !isFraction &&
+                hTok in setOf("سه", "پنج", "ده") && minRaw in setOf("پنج", "ده")
+            if (isAmbiguousSmallPair) return@replace m.value
+
+            val h = parseHourToken(hTok) ?: return@replace m.value
             val mins = minRaw.toIntOrNull() ?: minuteWords[minRaw]
             if (mins == null || mins !in 0..59) {
                 if (mins != null && mins > 59) {
@@ -711,9 +806,9 @@ class PersianTemporalResolver(
 
         // 3. Spoken single hour words after "ساعت" or before period words ("ساعت هشت", "هشت شب", "نه صبح")
         for ((word, digit) in hourWords) {
-            out = Regex("(ساعت\\s+)$word(?=$|\\s|[،.])")
+            out = Regex("(ساعت\\s+)$word$rightB")
                 .replace(out) { "${it.groupValues[1]}$digit" }
-            out = Regex("(^|\\s)$word(?=\\s+(?:صبح|ظهر|عصر|بعدازظهر|بعد از ظهر|شب|بامداد|نیمه‌شب|نیمه شب))")
+            out = Regex("(^|[\\s،.؛:؟!\\-])$word(?=\\s+(?:صبح|ظهر|عصر|بعدازظهر|بعد از ظهر|شب|بامداد|نیمه‌شب|نیمه شب))")
                 .replace(out) { "${it.groupValues[1]}$digit" }
         }
         return out

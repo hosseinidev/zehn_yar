@@ -194,7 +194,7 @@ class ReminderAlarmActivity : ComponentActivity() {
         if (isFinishing && !isPreviewMode && !userHandledAction && activeReminderId > 0L) {
             ReminderAlarmBus.emitDismissed(activeReminderId)
             val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
-            nm?.cancel(activeReminderId.toInt())
+            nm?.cancel(ReminderConstants.notificationIdFor(activeReminderId))
         }
         super.onDestroy()
     }

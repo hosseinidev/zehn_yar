@@ -171,7 +171,13 @@ fun SettingsScreen(
     onOpenFullScreenIntentSettings: () -> Unit = {},
     onOpenNotificationPolicySettings: () -> Unit = {},
     onTriggerFullScreenTestAlarm: () -> Unit = {},
-    onSetAutoFailoverImmediate: ((Boolean) -> Unit)? = null
+    onSetAutoFailoverImmediate: ((Boolean) -> Unit)? = null,
+    onSetTtsEnabledImmediate: ((Boolean) -> Unit)? = null,
+    onSaveAiSettingsCheckedWithClear: (suspend (
+        AiProviderId, Boolean, Boolean, String, String, Boolean, String,
+        Boolean, String, String, Boolean, String, String, Boolean, String, String,
+        Boolean, Boolean, Boolean
+    ) -> Result<Unit>)? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -216,6 +222,9 @@ fun SettingsScreen(
     var ollamaEnabled by remember(prefs.localOllamaEnabled) { mutableStateOf(prefs.localOllamaEnabled) }
     var ollamaUrl by remember(prefs.localOllamaUrl) { mutableStateOf(prefs.localOllamaUrl) }
     var ollamaModel by remember(prefs.localOllamaModelId) { mutableStateOf(prefs.localOllamaModelId) }
+    var clearGeminiKey by remember(prefs.geminiDirectApiKey) { mutableStateOf(false) }
+    var clearOpenRouterKey by remember(prefs.openRouterApiKey) { mutableStateOf(false) }
+    var clearNvidiaKey by remember(prefs.nvidiaApiKey) { mutableStateOf(false) }
 
     var autoSyncTz by remember(prefs.autoSyncDeviceTimeZone) { mutableStateOf(prefs.autoSyncDeviceTimeZone) }
     var timeZoneId by remember(prefs.timeZoneId) { mutableStateOf(prefs.timeZoneId) }
@@ -269,8 +278,32 @@ fun SettingsScreen(
             ttsEnabled,
             autoSyncTz
         )
+        val checkedSaverWithClear = onSaveAiSettingsCheckedWithClear
         val checkedSaver = onSaveAiSettingsChecked
-        if (checkedSaver != null) {
+        if (checkedSaverWithClear != null) {
+            scope.launch {
+                val res = checkedSaverWithClear(
+                    activeProvider, autoFailover,
+                    geminiDirectEnabled, geminiDirectKey, geminiDirectModel,
+                    firebaseEnabled, firebaseModel,
+                    openRouterEnabled, openRouterKey, openRouterModel,
+                    nvidiaEnabled, nvidiaKey, nvidiaModel,
+                    ollamaEnabled, ollamaUrl, ollamaModel,
+                    clearGeminiKey, clearOpenRouterKey, clearNvidiaKey
+                )
+                if (res.isSuccess) {
+                    clearGeminiKey = false
+                    clearOpenRouterKey = false
+                    clearNvidiaKey = false
+                }
+                showLocalToast(
+                    res.fold(
+                        onSuccess = { "تمام تنظیمات با موفقیت ذخیره و اعمال شد." },
+                        onFailure = { "بخش عمومی ذخیره شد، اما تنظیمات هوش مصنوعی خطا داشت: ${it.message.orEmpty()}" }
+                    )
+                )
+            }
+        } else if (checkedSaver != null) {
             scope.launch {
                 val res = checkedSaver(
                     activeProvider, autoFailover,
@@ -471,8 +504,9 @@ fun SettingsScreen(
                         }
 
                         val pct = (fontScale * 100).roundToInt()
+                        val pctText = if (persianDigits) JalaliCalendar.toPersianDigits(pct.toString()) else pct.toString()
                         Text(
-                            "مقیاس اندازه متن کل برنامه: ${JalaliCalendar.toPersianDigits(pct.toString())}٪",
+                            "مقیاس اندازه متن کل برنامه: ${pctText}٪",
                             style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.onSurface
                         )
@@ -678,8 +712,13 @@ fun SettingsScreen(
                                 }
                             }
                             is OfflineModelDownloadState.Downloading -> {
+                                val progText = if (persianDigits) {
+                                    JalaliCalendar.toPersianDigits(offlineModelState.progressPercent.toString())
+                                } else {
+                                    offlineModelState.progressPercent.toString()
+                                }
                                 Text(
-                                    text = "در حال دانلود مدل فارسی: ${JalaliCalendar.toPersianDigits(offlineModelState.progressPercent.toString())}٪",
+                                    text = "در حال دانلود مدل فارسی: ${progText}٪",
                                     style = MaterialTheme.typography.labelLarge,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
@@ -745,21 +784,27 @@ fun SettingsScreen(
                                 checked = ttsEnabled,
                                 onCheckedChange = { checked ->
                                     ttsEnabled = checked
-                                    onSaveScheduleSettings(
-                                        prefs.timeZoneId,
-                                        prefs.workStartHour,
-                                        prefs.workEndHour,
-                                        prefs.maxDailyFocusMinutes,
-                                        prefs.preferredBreakMinutes,
-                                        prefs.usePersianDigits,
-                                        checked,
-                                        prefs.autoSyncDeviceTimeZone
-                                    )
+                                    val immediateTts = onSetTtsEnabledImmediate
+                                    if (immediateTts != null) {
+                                        immediateTts(checked)
+                                    } else {
+                                        onSaveScheduleSettings(
+                                            prefs.timeZoneId,
+                                            prefs.workStartHour,
+                                            prefs.workEndHour,
+                                            prefs.maxDailyFocusMinutes,
+                                            prefs.preferredBreakMinutes,
+                                            prefs.usePersianDigits,
+                                            checked,
+                                            prefs.autoSyncDeviceTimeZone
+                                        )
+                                    }
                                     showLocalToast(
                                         if (checked) "خواندن خودکار پاسخ‌ها فعال و ذخیره شد."
                                         else "خواندن خودکار پاسخ‌ها غیرفعال و ذخیره شد."
                                     )
-                                }
+                                },
+                                modifier = Modifier.testTag("settings_tts_switch")
                             )
                         }
                     }
@@ -833,20 +878,22 @@ fun SettingsScreen(
                                 Text("شروع سکوت:", style = MaterialTheme.typography.labelMedium)
                                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     listOf(22, 23, 0).forEach { h ->
+                                        val hStr = "%02d:00".format(h)
                                         FilterChip(
                                             selected = quietStart == h,
                                             onClick = { quietStart = h },
-                                            label = { Text(JalaliCalendar.toPersianDigits("%02d:00".format(h))) }
+                                            label = { Text(if (persianDigits) JalaliCalendar.toPersianDigits(hStr) else hStr) }
                                         )
                                     }
                                 }
                                 Text("پایان سکوت:", style = MaterialTheme.typography.labelMedium)
                                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     listOf(6, 7, 8).forEach { h ->
+                                        val hStr = "%02d:00".format(h)
                                         FilterChip(
                                             selected = quietEnd == h,
                                             onClick = { quietEnd = h },
-                                            label = { Text(JalaliCalendar.toPersianDigits("%02d:00".format(h))) }
+                                            label = { Text(if (persianDigits) JalaliCalendar.toPersianDigits(hStr) else hStr) }
                                         )
                                     }
                                 }
@@ -1060,14 +1107,24 @@ fun SettingsScreen(
                                 } else {
                                     "یادآور فعالی در پیش نیست"
                                 }
+                                val activeRemCount = if (persianDigits) {
+                                    JalaliCalendar.toPersianDigits(reminderHealthReport.activeUserReminderCount.toString())
+                                } else {
+                                    reminderHealthReport.activeUserReminderCount.toString()
+                                }
                                 Text(
-                                    text = "یادآورهای فعال کاربر: ${JalaliCalendar.toPersianDigits(reminderHealthReport.activeUserReminderCount.toString())} | بعدی: $nextRemText",
+                                    text = "یادآورهای فعال کاربر: $activeRemCount | بعدی: $nextRemText",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                                 if (reminderHealthReport.failedReminderScheduleCount > 0) {
+                                    val failedCount = if (persianDigits) {
+                                        JalaliCalendar.toPersianDigits(reminderHealthReport.failedReminderScheduleCount.toString())
+                                    } else {
+                                        reminderHealthReport.failedReminderScheduleCount.toString()
+                                    }
                                     Text(
-                                        text = "تعداد آلارم‌های نیازمند زمان‌بندی مجدد (FAILED): ${JalaliCalendar.toPersianDigits(reminderHealthReport.failedReminderScheduleCount.toString())}",
+                                        text = "تعداد آلارم‌های نیازمند زمان‌بندی مجدد (FAILED): $failedCount",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.error,
                                         fontWeight = FontWeight.SemiBold
@@ -1111,6 +1168,11 @@ fun SettingsScreen(
                                 }
 
                                 if (reminderHealthReport.activeTestReminderCount > 0) {
+                                    val testRemCount = if (persianDigits) {
+                                        JalaliCalendar.toPersianDigits(reminderHealthReport.activeTestReminderCount.toString())
+                                    } else {
+                                        reminderHealthReport.activeTestReminderCount.toString()
+                                    }
                                     TextButton(
                                         onClick = onCleanupTestReminders,
                                         modifier = Modifier
@@ -1118,9 +1180,7 @@ fun SettingsScreen(
                                             .heightIn(min = 48.dp)
                                             .testTag("cleanup_test_reminders_button")
                                     ) {
-                                        Text(
-                                            "پاک کردن آزمایش‌ها (${JalaliCalendar.toPersianDigits(reminderHealthReport.activeTestReminderCount.toString())})"
-                                        )
+                                        Text("پاک کردن آزمایش‌ها ($testRemCount)")
                                     }
                                 }
                             }
@@ -1176,7 +1236,10 @@ fun SettingsScreen(
                 geminiDirectEnabled = geminiDirectEnabled,
                 onGeminiDirectEnabledChange = { geminiDirectEnabled = it },
                 geminiDirectKey = geminiDirectKey,
-                onGeminiDirectKeyChange = { geminiDirectKey = it },
+                onGeminiDirectKeyChange = {
+                    geminiDirectKey = it
+                    if (it.isNotBlank()) clearGeminiKey = false
+                },
                 geminiDirectModel = geminiDirectModel,
                 onGeminiDirectModelChange = { geminiDirectModel = it },
                 firebaseEnabled = firebaseEnabled,
@@ -1186,13 +1249,19 @@ fun SettingsScreen(
                 openRouterEnabled = openRouterEnabled,
                 onOpenRouterEnabledChange = { openRouterEnabled = it },
                 openRouterKey = openRouterKey,
-                onOpenRouterKeyChange = { openRouterKey = it },
+                onOpenRouterKeyChange = {
+                    openRouterKey = it
+                    if (it.isNotBlank()) clearOpenRouterKey = false
+                },
                 openRouterModel = openRouterModel,
                 onOpenRouterModelChange = { openRouterModel = it },
                 nvidiaEnabled = nvidiaEnabled,
                 onNvidiaEnabledChange = { nvidiaEnabled = it },
                 nvidiaKey = nvidiaKey,
-                onNvidiaKeyChange = { nvidiaKey = it },
+                onNvidiaKeyChange = {
+                    nvidiaKey = it
+                    if (it.isNotBlank()) clearNvidiaKey = false
+                },
                 nvidiaModel = nvidiaModel,
                 onNvidiaModelChange = { nvidiaModel = it },
                 ollamaEnabled = ollamaEnabled,
@@ -1203,8 +1272,32 @@ fun SettingsScreen(
                 onOllamaModelChange = { ollamaModel = it },
                 onFetchModels = onFetchModels,
                 onSaveAiClick = {
+                    val checkedSaverWithClear = onSaveAiSettingsCheckedWithClear
                     val checkedSaver = onSaveAiSettingsChecked
-                    if (checkedSaver != null) {
+                    if (checkedSaverWithClear != null) {
+                        scope.launch {
+                            val res = checkedSaverWithClear(
+                                activeProvider, autoFailover,
+                                geminiDirectEnabled, geminiDirectKey, geminiDirectModel,
+                                firebaseEnabled, firebaseModel,
+                                openRouterEnabled, openRouterKey, openRouterModel,
+                                nvidiaEnabled, nvidiaKey, nvidiaModel,
+                                ollamaEnabled, ollamaUrl, ollamaModel,
+                                clearGeminiKey, clearOpenRouterKey, clearNvidiaKey
+                            )
+                            if (res.isSuccess) {
+                                clearGeminiKey = false
+                                clearOpenRouterKey = false
+                                clearNvidiaKey = false
+                            }
+                            showLocalToast(
+                                res.fold(
+                                    onSuccess = { "تنظیمات هوش مصنوعی با امنیت ذخیره شد." },
+                                    onFailure = { it.message ?: "ذخیره تنظیمات هوش مصنوعی ناموفق بود." }
+                                )
+                            )
+                        }
+                    } else if (checkedSaver != null) {
                         scope.launch {
                             val res = checkedSaver(
                                 activeProvider, autoFailover,
@@ -1247,7 +1340,28 @@ fun SettingsScreen(
                 onRestoreLastWorkingClick = {
                     onRestoreLastWorkingAiConfig()
                     showLocalToast("درخواست بازیابی آخرین تنظیمات سالم ارسال شد.")
-                }
+                },
+                clearGeminiKeyPending = clearGeminiKey,
+                onClearGeminiKey = {
+                    geminiDirectKey = ""
+                    clearGeminiKey = true
+                    showLocalToast("کلید Gemini آماده حذف شد؛ برای اعمال نهایی «ذخیره» را بزن.")
+                },
+                clearOpenRouterKeyPending = clearOpenRouterKey,
+                onClearOpenRouterKey = {
+                    openRouterKey = ""
+                    clearOpenRouterKey = true
+                    showLocalToast("کلید OpenRouter آماده حذف شد؛ برای اعمال نهایی «ذخیره» را بزن.")
+                },
+                clearNvidiaKeyPending = clearNvidiaKey,
+                onClearNvidiaKey = {
+                    nvidiaKey = ""
+                    clearNvidiaKey = true
+                    showLocalToast("کلید NVIDIA آماده حذف شد؛ برای اعمال نهایی «ذخیره» را بزن.")
+                },
+                hasSavedGeminiKey = prefs.geminiDirectApiKey.isNotBlank(),
+                hasSavedOpenRouterKey = prefs.openRouterApiKey.isNotBlank(),
+                hasSavedNvidiaKey = prefs.nvidiaApiKey.isNotBlank()
             )
 
             // 5. Jalali, TimeZone (Auto DST) & ADHD Capacity

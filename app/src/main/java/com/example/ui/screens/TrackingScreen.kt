@@ -148,21 +148,21 @@ fun TrackingScreen(
                         MetricTile(
                             icon = Icons.Rounded.CheckCircle,
                             label = "کارهای انجام‌شده",
-                            value = JalaliCalendar.toPersianDigits(completedTasksCount.toString()),
+                            value = if (prefs.usePersianDigits) JalaliCalendar.toPersianDigits(completedTasksCount.toString()) else completedTasksCount.toString(),
                             accentColor = mintColor,
                             modifier = Modifier.weight(1f)
                         )
                         MetricTile(
                             icon = Icons.Rounded.Timer,
                             label = "دقایق تمرکز",
-                            value = JalaliCalendar.toPersianDigits(totalFocusMinutes.toString()),
+                            value = if (prefs.usePersianDigits) JalaliCalendar.toPersianDigits(totalFocusMinutes.toString()) else totalFocusMinutes.toString(),
                             accentColor = violetColor,
                             modifier = Modifier.weight(1f)
                         )
                         MetricTile(
                             icon = Icons.Rounded.Psychology,
                             label = "در انتظار اقدام",
-                            value = JalaliCalendar.toPersianDigits(openTasksCount.toString()),
+                            value = if (prefs.usePersianDigits) JalaliCalendar.toPersianDigits(openTasksCount.toString()) else openTasksCount.toString(),
                             accentColor = peachColor,
                             modifier = Modifier.weight(1f)
                         )
@@ -191,7 +191,11 @@ fun TrackingScreen(
                                 )
                                 Spacer(Modifier.width(8.dp))
                                 Text(
-                                    text = JalaliCalendar.toPersianDigits("$planDoneCount از ${planSlotsNonBreak.size}"),
+                                    text = if (prefs.usePersianDigits) {
+                                        JalaliCalendar.toPersianDigits("$planDoneCount از ${planSlotsNonBreak.size}")
+                                    } else {
+                                        "$planDoneCount از ${planSlotsNonBreak.size}"
+                                    },
                                     style = MaterialTheme.typography.labelLarge,
                                     color = if (isDark) ClayMintDark else ClayMintText,
                                     fontWeight = FontWeight.Bold
@@ -369,7 +373,12 @@ fun TrackingScreen(
                                     )
                                     Text(
                                         text = if (log.success) {
-                                            "موفق (${JalaliCalendar.toPersianDigits(log.latencyMs.toString())} میلی‌ثانیه)"
+                                            val latStr = if (prefs.usePersianDigits) {
+                                                JalaliCalendar.toPersianDigits(log.latencyMs.toString())
+                                            } else {
+                                                log.latencyMs.toString()
+                                            }
+                                            "موفق ($latStr میلی‌ثانیه)"
                                         } else {
                                             "ناموفق: ${log.errorSummary}"
                                         },

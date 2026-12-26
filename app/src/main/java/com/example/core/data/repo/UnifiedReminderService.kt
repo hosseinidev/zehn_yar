@@ -594,7 +594,10 @@ class UnifiedReminderService(
                 quietEnd = prefs.quietHoursEnd
             )
         val quietRange = if (prefs.quietHoursEnabled) {
-            "${JalaliCalendar.toPersianDigits(prefs.quietHoursStart.toString())}:۰۰ تا ${JalaliCalendar.toPersianDigits(prefs.quietHoursEnd.toString())}:۰۰"
+            val startStr = "%02d:00".format(prefs.quietHoursStart.coerceIn(0, 23))
+            val endStr = "%02d:00".format(prefs.quietHoursEnd.coerceIn(0, 23))
+            val raw = "$startStr تا $endStr"
+            if (prefs.usePersianDigits) JalaliCalendar.toPersianDigits(raw) else raw
         } else {
             "غیرفعال"
         }

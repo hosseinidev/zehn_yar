@@ -177,10 +177,11 @@ fun TodayScreen(
             timeZoneId = prefs.timeZoneId
         )
     }
-    val overdueTasks = remember(activeTasks, nowUtc) {
+    val overdueTasks = remember(activeTasks, nowUtc, prefs.timeZoneId) {
+        val todayStartUtc = JalaliCalendar.startOfLocalDayUtc(nowUtc, prefs.timeZoneId)
         activeTasks.filter {
-            (it.scheduledAtUtc != null && it.scheduledAtUtc < nowUtc) ||
-                (it.deadlineUtc != null && it.deadlineUtc < nowUtc)
+            (it.scheduledAtUtc != null && it.scheduledAtUtc < todayStartUtc) ||
+                (it.deadlineUtc != null && it.deadlineUtc < todayStartUtc)
         }
     }
     val upcomingReminders = remember(uiState.reminders, nowUtc) {
@@ -214,6 +215,7 @@ fun TodayScreen(
     focusTimerTaskTitle?.let { title ->
         AdhdFocusTimerDialog(
             taskTitle = title,
+            usePersianDigits = prefs.usePersianDigits,
             onDismiss = { focusTimerTaskTitle = null },
             onCompleteSession = { mins -> onLogFocusMinutes(title, mins) }
         )
@@ -308,11 +310,11 @@ fun TodayScreen(
                     }
                     ClayMiniStatPill(
                         dotColor = peachColor,
-                        label = "${JalaliCalendar.toPersianDigits(activeTasks.size.toString())} کار باز"
+                        label = "${if (prefs.usePersianDigits) JalaliCalendar.toPersianDigits(activeTasks.size.toString()) else activeTasks.size.toString()} کار باز"
                     )
                     ClayMiniStatPill(
                         dotColor = mintColor,
-                        label = "${JalaliCalendar.toPersianDigits(doneTodayCount.toString())} تکمیل‌شده"
+                        label = "${if (prefs.usePersianDigits) JalaliCalendar.toPersianDigits(doneTodayCount.toString()) else doneTodayCount.toString()} تکمیل‌شده"
                     )
                 }
             }
@@ -491,7 +493,7 @@ fun TodayScreen(
                                         shape = RoundedCornerShape(50)
                                     ) {
                                         Text(
-                                            text = "${JalaliCalendar.toPersianDigits(mins.toString())} دقیقه",
+                                            text = "${if (prefs.usePersianDigits) JalaliCalendar.toPersianDigits(mins.toString()) else mins.toString()} دقیقه",
                                             style = MaterialTheme.typography.labelMedium,
                                             color = Color.White,
                                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
@@ -773,7 +775,11 @@ fun TodayScreen(
                                 modifier = Modifier.weight(1f)
                             )
                             Text(
-                                text = "${JalaliCalendar.toPersianDigits(completedSlotsCount.toString())} از ${JalaliCalendar.toPersianDigits(nonBreakSlots.size.toString())}",
+                                text = if (prefs.usePersianDigits) {
+                                    "${JalaliCalendar.toPersianDigits(completedSlotsCount.toString())} از ${JalaliCalendar.toPersianDigits(nonBreakSlots.size.toString())}"
+                                } else {
+                                    "$completedSlotsCount از ${nonBreakSlots.size}"
+                                },
                                 style = MaterialTheme.typography.labelMedium,
                                 color = if (isDark) ClayMintDark else ClayMintText,
                                 fontWeight = FontWeight.Bold
@@ -852,7 +858,7 @@ fun TodayScreen(
                         )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "${JalaliCalendar.toPersianDigits(overdueTasks.size.toString())} کار از زمان قبلی مانده",
+                                text = "${if (prefs.usePersianDigits) JalaliCalendar.toPersianDigits(overdueTasks.size.toString()) else overdueTasks.size.toString()} کار از زمان قبلی مانده",
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.onSurface
@@ -918,7 +924,7 @@ fun TodayScreen(
                                     contentDescription = null
                                 )
                                 Text(
-                                    text = "یادآورهای پیش‌رو (${JalaliCalendar.toPersianDigits(upcomingReminders.size.toString())})",
+                                    text = "یادآورهای پیش‌رو (${if (prefs.usePersianDigits) JalaliCalendar.toPersianDigits(upcomingReminders.size.toString()) else upcomingReminders.size.toString()})",
                                     style = MaterialTheme.typography.titleSmall,
                                     color = MaterialTheme.colorScheme.onSurface,
                                     fontWeight = FontWeight.Bold,
@@ -1057,7 +1063,7 @@ fun TodayScreen(
                             shape = RoundedCornerShape(50)
                         ) {
                             Text(
-                                text = "${JalaliCalendar.toPersianDigits(uiState.notes.size.toString())} مورد",
+                                text = "${if (prefs.usePersianDigits) JalaliCalendar.toPersianDigits(uiState.notes.size.toString()) else uiState.notes.size.toString()} مورد",
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Bold,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
@@ -1179,7 +1185,7 @@ private fun DailyPlanSlotCard(
     val isBreak = slot.slotType == "BREAK"
     val isFixed = slot.slotType == "FIXED_EVENT"
     val timeLabel = JalaliCalendar.formatMinutesOfDay(slot.startMinuteOfDay, usePersianDigits)
-    val durLabel = JalaliCalendar.toPersianDigits(slot.durationMinutes.toString())
+    val durLabel = if (usePersianDigits) JalaliCalendar.toPersianDigits(slot.durationMinutes.toString()) else slot.durationMinutes.toString()
 
     val dotColor = when {
         slot.isCompleted -> if (isDark) ClayMintDark else ClayMint

@@ -1078,14 +1078,17 @@ class MainViewModel(
         }
     }
 
+    private val planRebuildMutex = kotlinx.coroutines.sync.Mutex()
+
     private suspend fun recalculateTodayPlanQuietly(
         overridePrefs: UserPreferences? = null
-    ): com.example.planner.DailyPlanBuildResult =
+    ): com.example.planner.DailyPlanBuildResult = planRebuildMutex.withLock {
         repo.rebuildTodayAdaptivePlan(
             plannerEngine = plannerEngine,
             nowUtc = System.currentTimeMillis(),
             overridePrefs = overridePrefs
         )
+    }
 
     fun togglePlanSlot(slot: DailyPlanSlotEntity) {
         viewModelScope.launch {
@@ -1096,33 +1099,63 @@ class MainViewModel(
 
     fun shiftPlanSlotMinutes(slot: DailyPlanSlotEntity, deltaMinutes: Int) {
         viewModelScope.launch {
-            val newStart = (slot.startMinuteOfDay + deltaMinutes).coerceIn(0, 23 * 60 + 45)
-            repo.updatePlanSlot(slot.copy(startMinuteOfDay = newStart, isAdaptiveRescheduled = true))
+            val prefs = prefsRepo.getSnapshot()
             val tId = slot.taskId
-            if (tId != null) {
-                val task = repo.getTaskById(tId)
-                if (task != null) {
-                    val prefs = prefsRepo.getSnapshot()
-                    val hour = newStart / 60
-                    val minute = newStart % 60
-                    val newUtc = JalaliCalendar.combineDayOffsetAndTime(
-                        baseUtcMillis = System.currentTimeMillis(),
-                        dayOffset = 0,
-                        hour24 = hour,
-                        minute = minute,
-                        timeZoneId = prefs.timeZoneId
-                    )
-                    repo.updateTask(
-                        task.copy(
-                            scheduledAtUtc = newUtc,
-                            scheduledTimeZoneId = prefs.timeZoneId
-                        )
-                    )
-                    rescheduleTaskRemindersForNewTime(tId, newUtc, prefs)
-                }
+            val linkedTask = tId?.let { repo.getTaskById(it) }
+            if (linkedTask?.isFixedEvent == true) {
+                statusBanner.value = "«${slot.title}» یک رویداد ثابت است و ساعت آن بدون ویرایش مستقیم تغییر نمی‌کند."
+                return@launch
             }
-            val label = JalaliCalendar.toPersianDigits("%02d:%02d".format(newStart / 60, newStart % 60))
-            statusBanner.value = "زمان «${slot.title}» به ساعت $label جابه‌جا شد."
+
+            val rawNewStart = slot.startMinuteOfDay + deltaMinutes
+            val dayShift = when {
+                rawNewStart >= 24 * 60 -> rawNewStart / (24 * 60)
+                rawNewStart < 0 -> -(((-rawNewStart) + (24 * 60) - 1) / (24 * 60))
+                else -> 0
+            }
+            val normalizedMinute = ((rawNewStart % (24 * 60)) + (24 * 60)) % (24 * 60)
+            val newHour = normalizedMinute / 60
+            val newMinute = normalizedMinute % 60
+
+            val slotBaseUtc = JalaliCalendar.jalaliKeyToUtcMillis(
+                jalaliDateKey = slot.jalaliDateKey,
+                hour24 = 12,
+                minute = 0,
+                timeZoneId = prefs.timeZoneId
+            ) ?: System.currentTimeMillis()
+            val newUtc = JalaliCalendar.combineDayOffsetAndTime(
+                baseUtcMillis = slotBaseUtc,
+                dayOffset = dayShift,
+                hour24 = newHour,
+                minute = newMinute,
+                timeZoneId = prefs.timeZoneId
+            )
+            val newDateKey = JalaliCalendar.fromUtcMillis(newUtc, prefs.timeZoneId).toKey()
+
+            repo.updatePlanSlot(
+                slot.copy(
+                    jalaliDateKey = newDateKey,
+                    startMinuteOfDay = normalizedMinute,
+                    isAdaptiveRescheduled = true
+                )
+            )
+            if (linkedTask != null && tId != null) {
+                repo.updateTask(
+                    linkedTask.copy(
+                        scheduledAtUtc = newUtc,
+                        scheduledTimeZoneId = prefs.timeZoneId
+                    )
+                )
+                rescheduleTaskRemindersForNewTime(tId, newUtc, prefs)
+            }
+            val rawTime = "%02d:%02d".format(newHour, newMinute)
+            val label = if (prefs.usePersianDigits) JalaliCalendar.toPersianDigits(rawTime) else rawTime
+            statusBanner.value = if (dayShift == 0) {
+                "زمان «${slot.title}» به ساعت $label جابه‌جا شد."
+            } else {
+                val targetDate = JalaliCalendar.fromUtcMillis(newUtc, prefs.timeZoneId).formatShortFa(prefs.usePersianDigits)
+                "زمان «${slot.title}» به $targetDate ساعت $label منتقل شد."
+            }
         }
     }
 
@@ -2221,6 +2254,17 @@ class MainViewModel(
         }
     }
 
+    fun setTtsEnabledImmediate(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsRepo.updateTtsEnabledOnly(enabled)
+            statusBanner.value = if (enabled) {
+                "خواندن خودکار پاسخ‌ها فعال و ذخیره شد."
+            } else {
+                "خواندن خودکار پاسخ‌ها غیرفعال و ذخیره شد."
+            }
+        }
+    }
+
     suspend fun saveAiProviderSettingsChecked(
         activeProvider: AiProviderId,
         autoFailover: Boolean,
@@ -2237,7 +2281,10 @@ class MainViewModel(
         nvidiaModel: String,
         ollamaEnabled: Boolean,
         ollamaUrl: String,
-        ollamaModel: String
+        ollamaModel: String,
+        clearGeminiDirectKey: Boolean = false,
+        clearOpenRouterKey: Boolean = false,
+        clearNvidiaKey: Boolean = false
     ): Result<Unit> {
         val res = prefsRepo.updateAiProviderConfig(
             activeProvider = activeProvider,
@@ -2255,7 +2302,10 @@ class MainViewModel(
             nvidiaModelId = nvidiaModel,
             localOllamaEnabled = ollamaEnabled,
             localOllamaUrl = ollamaUrl,
-            localOllamaModelId = ollamaModel
+            localOllamaModelId = ollamaModel,
+            clearGeminiDirectKey = clearGeminiDirectKey,
+            clearOpenRouterKey = clearOpenRouterKey,
+            clearNvidiaKey = clearNvidiaKey
         )
         statusBanner.value = if (res.isSuccess) {
             "تنظیمات هوش مصنوعی با امنیت ذخیره شد."
@@ -2281,7 +2331,10 @@ class MainViewModel(
         nvidiaModel: String,
         ollamaEnabled: Boolean,
         ollamaUrl: String,
-        ollamaModel: String
+        ollamaModel: String,
+        clearGeminiDirectKey: Boolean = false,
+        clearOpenRouterKey: Boolean = false,
+        clearNvidiaKey: Boolean = false
     ) {
         viewModelScope.launch {
             saveAiProviderSettingsChecked(
@@ -2290,7 +2343,10 @@ class MainViewModel(
                 firebaseEnabled, firebaseModel,
                 openRouterEnabled, openRouterKey, openRouterModel,
                 nvidiaEnabled, nvidiaKey, nvidiaModel,
-                ollamaEnabled, ollamaUrl, ollamaModel
+                ollamaEnabled, ollamaUrl, ollamaModel,
+                clearGeminiDirectKey = clearGeminiDirectKey,
+                clearOpenRouterKey = clearOpenRouterKey,
+                clearNvidiaKey = clearNvidiaKey
             )
         }
     }

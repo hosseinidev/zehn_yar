@@ -129,19 +129,20 @@ fun TaskEditorSheet(
     onExplicitlyRemovedRemindersChange: (Boolean) -> Unit = {}
 ) {
     val tzId = prefs.timeZoneId
-    val now = remember { System.currentTimeMillis() }
+    val taskKey = existingTask?.id ?: -1L
+    val now = remember(taskKey) { System.currentTimeMillis() }
     val initialUtc = existingTask?.scheduledAtUtc
-    val initialJalali = remember(initialUtc, tzId) {
+    val initialJalali = remember(taskKey, initialUtc, tzId) {
         initialUtc?.let { JalaliCalendar.fromUtcMillis(it, tzId) }
     }
-    val initialTimeParts = remember(initialUtc, tzId) {
+    val initialTimeParts = remember(taskKey, initialUtc, tzId) {
         initialUtc?.let { JalaliCalendar.getLocalTimeParts(it, tzId) }
     }
 
-    var title by remember { mutableStateOf(existingTask?.title.orEmpty()) }
-    var description by remember { mutableStateOf(existingTask?.description.orEmpty()) }
-    var nextStepHint by remember { mutableStateOf(existingTask?.nextStepHint.orEmpty()) }
-    var selectedListKey by remember {
+    var title by remember(taskKey) { mutableStateOf(existingTask?.title.orEmpty()) }
+    var description by remember(taskKey) { mutableStateOf(existingTask?.description.orEmpty()) }
+    var nextStepHint by remember(taskKey) { mutableStateOf(existingTask?.nextStepHint.orEmpty()) }
+    var selectedListKey by remember(taskKey, defaultListKey) {
         mutableStateOf(
             existingTask?.listType
                 ?: customLists.firstOrNull { it.listKey == defaultListKey }?.listKey
@@ -149,41 +150,41 @@ fun TaskEditorSheet(
                 ?: defaultListKey
         )
     }
-    var selectedCategory by remember {
+    var selectedCategory by remember(taskKey) {
         mutableStateOf(existingTask?.category?.ifBlank { "عمومی" } ?: "عمومی")
     }
-    var priority by remember {
+    var priority by remember(taskKey) {
         mutableStateOf(
             existingTask?.let { runCatching { TaskPriority.valueOf(it.priority) }.getOrNull() }
                 ?: prefs.defaultTaskPriority
         )
     }
-    var isFixedEvent by remember { mutableStateOf(existingTask?.isFixedEvent ?: false) }
+    var isFixedEvent by remember(taskKey) { mutableStateOf(existingTask?.isFixedEvent ?: false) }
 
-    var pickedJalaliTriple by remember {
+    var pickedJalaliTriple by remember(taskKey, initialUtc, tzId) {
         mutableStateOf(initialJalali?.let { Triple(it.year, it.month, it.day) })
     }
-    var pickedHour by remember { mutableStateOf(initialTimeParts?.first) }
-    var pickedMinute by remember { mutableStateOf(initialTimeParts?.second) }
+    var pickedHour by remember(taskKey, initialUtc, tzId) { mutableStateOf(initialTimeParts?.first) }
+    var pickedMinute by remember(taskKey, initialUtc, tzId) { mutableStateOf(initialTimeParts?.second) }
 
-    var estimatedMinutes by remember { mutableStateOf(existingTask?.estimatedMinutes) }
-    var recurrenceRule by remember {
+    var estimatedMinutes by remember(taskKey) { mutableStateOf(existingTask?.estimatedMinutes) }
+    var recurrenceRule by remember(taskKey) {
         mutableStateOf(
             existingTask?.let { runCatching { RecurrenceRule.valueOf(it.recurrenceRule) }.getOrNull() }
                 ?: RecurrenceRule.NONE
         )
     }
-    var recurrenceInterval by remember {
+    var recurrenceInterval by remember(taskKey) {
         mutableIntStateOf((existingTask?.recurrenceInterval ?: 1).coerceAtLeast(1))
     }
 
-    val reminderDrafts = remember {
+    val reminderDrafts = remember(taskKey) {
         mutableStateListOf<ReminderDraft>().apply {
             existingReminders.forEach { r ->
                 add(
                     ReminderDraft(
                         id = r.id,
-                        title = r.title.removePrefix("یادآوری: ").trim(),
+                        title = r.title,
                         message = r.message,
                         triggerAtUtc = r.triggerAtUtc,
                         priority = runCatching { TaskPriority.valueOf(r.priority) }.getOrDefault(TaskPriority.HIGH),
@@ -205,11 +206,11 @@ fun TaskEditorSheet(
         }
     }
 
-    var showDatePicker by remember { mutableStateOf(false) }
-    var showTimePicker by remember { mutableStateOf(false) }
-    var editingReminderIdx by remember { mutableIntStateOf(-1) }
-    var showNestedReminderDialog by remember { mutableStateOf(false) }
-    var userExplicitlyRemovedAllReminders by remember {
+    var showDatePicker by remember(taskKey) { mutableStateOf(false) }
+    var showTimePicker by remember(taskKey) { mutableStateOf(false) }
+    var editingReminderIdx by remember(taskKey) { mutableIntStateOf(-1) }
+    var showNestedReminderDialog by remember(taskKey) { mutableStateOf(false) }
+    var userExplicitlyRemovedAllReminders by remember(taskKey) {
         mutableStateOf(existingTask?.reminderDisabledByUser ?: false)
     }
 
@@ -234,6 +235,15 @@ fun TaskEditorSheet(
                 pickedJalaliTriple = null
                 pickedHour = null
                 pickedMinute = null
+                for (i in reminderDrafts.indices) {
+                    val d = reminderDrafts[i]
+                    if (d.offsetMinutesBeforeTask != null) {
+                        reminderDrafts[i] = d.copy(
+                            offsetMinutesBeforeTask = null,
+                            scheduleLinkType = ReminderLinkType.INDEPENDENT.name
+                        )
+                    }
+                }
             }
         )
     }
@@ -490,12 +500,13 @@ fun TaskEditorSheet(
                 }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf(null to "نامشخص", 15 to "۱۵د", 30 to "۳۰د", 45 to "۴۵د", 60 to "۶۰د", 90 to "۹۰د").forEach { (m, label) ->
+                        val chipLabel = if (prefs.usePersianDigits) label else JalaliCalendar.toEnglishDigits(label)
                         ClayPill(
                             selected = estimatedMinutes == m,
                             color = accentViolet,
                             onClick = { estimatedMinutes = m }
                         ) {
-                            Text(label, style = MaterialTheme.typography.labelMedium)
+                            Text(chipLabel, style = MaterialTheme.typography.labelMedium)
                         }
                     }
                 }
@@ -605,8 +616,13 @@ fun TaskEditorSheet(
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Icon(Icons.Rounded.NotificationsActive, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        val countStr = if (prefs.usePersianDigits) {
+                            JalaliCalendar.toPersianDigits(reminderDrafts.size.toString())
+                        } else {
+                            reminderDrafts.size.toString()
+                        }
                         Text(
-                            text = "یادآورهای این کار (${JalaliCalendar.toPersianDigits(reminderDrafts.size.toString())})",
+                            text = "یادآورهای این کار ($countStr)",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold
                         )
@@ -640,7 +656,12 @@ fun TaskEditorSheet(
                                     fontWeight = FontWeight.SemiBold
                                 )
                                 val whenText = if (draft.offsetMinutesBeforeTask != null) {
-                                    "${JalaliCalendar.toPersianDigits(draft.offsetMinutesBeforeTask.toString())} دقیقه قبل از کار"
+                                    val minStr = if (prefs.usePersianDigits) {
+                                        JalaliCalendar.toPersianDigits(draft.offsetMinutesBeforeTask.toString())
+                                    } else {
+                                        draft.offsetMinutesBeforeTask.toString()
+                                    }
+                                    "$minStr دقیقه قبل از کار"
                                 } else {
                                     JalaliCalendar.formatRelativeDateTimeFa(draft.triggerAtUtc, now, tzId, prefs.usePersianDigits)
                                 }
@@ -720,6 +741,7 @@ fun TaskEditorSheet(
                                     title = d.title.ifBlank { title.trim() },
                                     triggerAtUtc = d.triggerAtUtc,
                                     baseTriggerAtUtc = if (!triggerChanged && d.baseTriggerAtUtc > 0L) d.baseTriggerAtUtc else d.triggerAtUtc,
+                                    offsetMinutesBeforeTask = if (scheduledUtc == null) null else d.offsetMinutesBeforeTask,
                                     isFired = if (triggerChanged) false else d.isFired,
                                     isSnoozed = if (triggerChanged) false else d.isSnoozed,
                                     scheduleLinkType = ReminderLinkType.INDEPENDENT.name

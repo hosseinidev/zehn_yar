@@ -69,7 +69,8 @@ class IntentUnderstandingAgent {
         ) {
             return IntentClassification(UserIntentType.TASK_MODIFICATION, normalized)
         }
-        if (containsAny(
+        val hasInlineSubtaskSpec = isInlineSubtaskCreation(lower)
+        if (!hasInlineSubtaskSpec && containsAny(
                 lower,
                 listOf(
                     "انجام شد", "انجام دادم", "انجامش دادم",
@@ -78,7 +79,8 @@ class IntentUnderstandingAgent {
                     "تکمیل شد", "تکمیل کن", "تکمیلش کن",
                     "تیک بزن", "تیکش بزن", "تیک بخوره",
                     "حذف کن", "حذفش کن", "پاک کن", "پاکش کن", "دیلیت کن",
-                    "بسط بده", "خرد کن", "زیرمرحله",
+                    "بسط بده", "خرد کن", "زیرمرحله", "زیرتسک", "زیر تسک", "زیرکار", "زیر کار",
+                    "چک لیست", "مرحله بندی", "تقسیم کن", "تکه تکه", "ریزش کن",
                     "بنداز فردا", "بنداز پس فردا", "به تعویق بنداز", "تعویق بنداز", "عقب بنداز",
                     "منتقل کن به", "انتقال بده به", "انتقال بده فردا", "جابجا کن", "جا به جا کن"
                 )
@@ -103,7 +105,8 @@ class IntentUnderstandingAgent {
         }
 
         // 7. Compound multi-task vs Reminder vs Simple single task
-        val likelyMultiClause = com.example.core.ai.PersianTemporalResolver().splitClausesSmart(lower).size > 1 &&
+        val likelyMultiClause = !hasInlineSubtaskSpec &&
+            com.example.core.ai.PersianTemporalResolver().splitClausesSmart(lower).size > 1 &&
             !isSingleTaskNuanceSentence(lower)
 
         return when {
@@ -112,6 +115,15 @@ class IntentUnderstandingAgent {
                 IntentClassification(UserIntentType.REMINDER_REQUEST, normalized)
             else -> IntentClassification(UserIntentType.SIMPLE_SINGLE_TASK, normalized)
         }
+    }
+
+    private fun isInlineSubtaskCreation(lower: String): Boolean {
+        val inlineMarkers = listOf(
+            "با زیرتسک", "با زیر تسک", "با زیرمرحله", "با زیر مرحله",
+            "زیرتسک:", "زیر تسک:", "زیرتسک ها:", "زیرتسک‌ها:", "زیر تسک ها:", "زیر تسک‌ها:",
+            "زیرمراحل:", "زیر مراحل:", "چک لیست:", "مراحل:", "شامل:", "شامل "
+        )
+        return inlineMarkers.any { it in lower }
     }
 
     private fun isSingleTaskNuanceSentence(lower: String): Boolean {

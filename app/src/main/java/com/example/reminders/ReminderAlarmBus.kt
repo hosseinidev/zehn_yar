@@ -30,6 +30,8 @@ object ReminderAlarmBus {
         _isAppInForeground.value = inForeground
     }
 
+    fun isForegroundNow(): Boolean = _isAppInForeground.value
+
     fun enqueueTriggered(reminderId: Long) {
         if (reminderId <= 0L) return
         _activeQueue.update { queue ->

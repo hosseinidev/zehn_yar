@@ -161,40 +161,46 @@ private fun ReminderEditorScaffoldContent(
     autoDismissOnSave: Boolean = true
 ) {
     val tzId = prefs.timeZoneId
-    val now = remember { System.currentTimeMillis() }
+    val draftKey = initialDraft.id to selectedTaskId
+    val now = remember(draftKey) { System.currentTimeMillis() }
 
-    var title by remember { mutableStateOf(initialDraft.title) }
-    var message by remember { mutableStateOf(initialDraft.message.ifBlank { prefs.customReminderMessage }) }
-    var linkedTaskId by remember { mutableStateOf(selectedTaskId) }
-    var priority by remember { mutableStateOf(initialDraft.priority) }
-    var alertMode by remember { mutableStateOf(initialDraft.alertMode) }
-    var isImportant by remember { mutableStateOf(initialDraft.isImportant) }
-    var repeatRule by remember { mutableStateOf(initialDraft.repeatRule) }
-    var repeatInterval by remember { mutableIntStateOf(initialDraft.repeatInterval.coerceAtLeast(1)) }
-    var offsetMinutes by remember { mutableStateOf(initialDraft.offsetMinutesBeforeTask) }
-    var isActive by remember { mutableStateOf(initialDraft.isActive) }
+    var title by remember(draftKey, initialDraft.title) { mutableStateOf(initialDraft.title) }
+    var message by remember(draftKey, initialDraft.message) { mutableStateOf(initialDraft.message.ifBlank { prefs.customReminderMessage }) }
+    var linkedTaskId by remember(draftKey) { mutableStateOf(selectedTaskId) }
+    var taskSearchQuery by remember(draftKey) { mutableStateOf("") }
+    var priority by remember(draftKey) { mutableStateOf(initialDraft.priority) }
+    var alertMode by remember(draftKey) { mutableStateOf(initialDraft.alertMode) }
+    var isImportant by remember(draftKey) { mutableStateOf(initialDraft.isImportant) }
+    var repeatRule by remember(draftKey) { mutableStateOf(initialDraft.repeatRule) }
+    var repeatInterval by remember(draftKey) { mutableIntStateOf(initialDraft.repeatInterval.coerceAtLeast(1)) }
+    var offsetMinutes by remember(draftKey) { mutableStateOf(initialDraft.offsetMinutesBeforeTask) }
+    var isActive by remember(draftKey) { mutableStateOf(initialDraft.isActive) }
 
     val initTrigger = if (initialDraft.triggerAtUtc > 0L) initialDraft.triggerAtUtc else now + 30 * 60_000L
-    val initJalali = remember(initTrigger, tzId) { JalaliCalendar.fromUtcMillis(initTrigger, tzId) }
-    val initTime = remember(initTrigger, tzId) { JalaliCalendar.getLocalTimeParts(initTrigger, tzId) }
+    val initJalali = remember(draftKey, initTrigger, tzId) { JalaliCalendar.fromUtcMillis(initTrigger, tzId) }
+    val initTime = remember(draftKey, initTrigger, tzId) { JalaliCalendar.getLocalTimeParts(initTrigger, tzId) }
 
-    var pickedYear by remember { mutableIntStateOf(initJalali.year) }
-    var pickedMonth by remember { mutableIntStateOf(initJalali.month) }
-    var pickedDay by remember { mutableIntStateOf(initJalali.day) }
-    var pickedHour by remember { mutableIntStateOf(initTime.first) }
-    var pickedMinute by remember { mutableIntStateOf(initTime.second) }
+    var pickedYear by remember(draftKey, initTrigger, tzId) { mutableIntStateOf(initJalali.year) }
+    var pickedMonth by remember(draftKey, initTrigger, tzId) { mutableIntStateOf(initJalali.month) }
+    var pickedDay by remember(draftKey, initTrigger, tzId) { mutableIntStateOf(initJalali.day) }
+    var pickedHour by remember(draftKey, initTrigger, tzId) { mutableIntStateOf(initTime.first) }
+    var pickedMinute by remember(draftKey, initTrigger, tzId) { mutableIntStateOf(initTime.second) }
 
-    var showDatePicker by remember { mutableStateOf(false) }
-    var showTimePicker by remember { mutableStateOf(false) }
+    var showDatePicker by remember(draftKey) { mutableStateOf(false) }
+    var showTimePicker by remember(draftKey) { mutableStateOf(false) }
+    var pastRelativeWarning by remember(draftKey) { mutableStateOf<String?>(null) }
 
-    fun currentTriggerUtc(): Long {
+    fun currentRawTriggerUtc(): Long {
         val selectedTaskUtc = taskScheduledUtc
             ?: tasks.firstOrNull { it.id == linkedTaskId }?.scheduledAtUtc
-        if (offsetMinutes != null && selectedTaskUtc != null) {
-            return (selectedTaskUtc - offsetMinutes!! * 60_000L).coerceAtLeast(now + 10_000L)
+        val safeOffset = offsetMinutes
+        if (safeOffset != null && selectedTaskUtc != null) {
+            return selectedTaskUtc - safeOffset * 60_000L
         }
         return JalaliCalendar.jalaliDateToUtcMillis(pickedYear, pickedMonth, pickedDay, pickedHour, pickedMinute, tzId)
     }
+
+    fun currentTriggerUtc(): Long = currentRawTriggerUtc()
 
     if (showDatePicker) {
         LiquidJalaliDatePickerDialog(
@@ -288,7 +294,33 @@ private fun ReminderEditorScaffoldContent(
             )
 
             if (tasks.isNotEmpty()) {
+                val activeTasks = remember(tasks) {
+                    tasks.filter { it.status != com.example.core.data.db.TaskStatus.DONE.name }
+                }
+                val filteredTasks = remember(activeTasks, taskSearchQuery, linkedTaskId) {
+                    val q = taskSearchQuery.trim()
+                    if (q.isBlank()) {
+                        activeTasks
+                    } else {
+                        activeTasks.filter {
+                            it.title.contains(q, ignoreCase = true) ||
+                                it.category.contains(q, ignoreCase = true) ||
+                                it.id == linkedTaskId
+                        }
+                    }
+                }
                 Text("اتصال به وظیفه (اختیاری)", style = MaterialTheme.typography.labelLarge)
+                if (activeTasks.size > 6) {
+                    OutlinedTextField(
+                        value = taskSearchQuery,
+                        onValueChange = { taskSearchQuery = it },
+                        label = { Text("جستجو در کارهای فعال") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("reminder_editor_task_search_input")
+                    )
+                }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     ClayPill(
                         selected = linkedTaskId == null,
@@ -296,14 +328,18 @@ private fun ReminderEditorScaffoldContent(
                         onClick = {
                             linkedTaskId = null
                             offsetMinutes = null
+                            pastRelativeWarning = null
                         }
                     ) { Text("یادآور مستقل", style = MaterialTheme.typography.labelMedium) }
-                    tasks.take(8).forEach { t ->
+                    filteredTasks.forEach { t ->
                         ClayPill(
                             selected = linkedTaskId == t.id,
                             color = accentViolet,
-                            onClick = { linkedTaskId = t.id }
-                        ) { Text(t.title.take(18), style = MaterialTheme.typography.labelMedium) }
+                            onClick = {
+                                linkedTaskId = t.id
+                                pastRelativeWarning = null
+                            }
+                        ) { Text(t.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium) }
                     }
                 }
             }
@@ -316,14 +352,52 @@ private fun ReminderEditorScaffoldContent(
                     ClayPill(
                         selected = offsetMinutes == null,
                         color = accentViolet,
-                        onClick = { offsetMinutes = null }
+                        onClick = {
+                            offsetMinutes = null
+                            pastRelativeWarning = null
+                        }
                     ) { Text("تاریخ و ساعت مستقل", style = MaterialTheme.typography.labelMedium) }
                     listOf(0 to "سرتایم کار", 10 to "۱۰د قبل", 30 to "۳۰د قبل", 60 to "۱ ساعت قبل").forEach { (off, label) ->
+                        val chipLabel = if (prefs.usePersianDigits) label else JalaliCalendar.toEnglishDigits(label)
                         ClayPill(
                             selected = offsetMinutes == off,
                             color = accentViolet,
-                            onClick = { offsetMinutes = off }
-                        ) { Text(label, style = MaterialTheme.typography.labelMedium) }
+                            onClick = {
+                                offsetMinutes = off
+                                val rawRel = (taskScheduledUtc ?: tasks.firstOrNull { it.id == linkedTaskId }?.scheduledAtUtc)
+                                    ?.let { it - off * 60_000L }
+                                pastRelativeWarning = if (rawRel != null && rawRel <= System.currentTimeMillis() + 5_000L) {
+                                    "زمان محاسبه‌شده برای این یادآور نسبی در گذشته است. یک ساعت مستقل آینده انتخاب کن یا ساعت کار را جلو ببر."
+                                } else {
+                                    null
+                                }
+                            }
+                        ) { Text(chipLabel, style = MaterialTheme.typography.labelMedium) }
+                    }
+                }
+                pastRelativeWarning?.let { warn ->
+                    Text(
+                        text = warn,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                    ClayTonalButton(
+                        onClick = {
+                            val suggested = System.currentTimeMillis() + 30 * 60_000L
+                            val sj = JalaliCalendar.fromUtcMillis(suggested, tzId)
+                            val st = JalaliCalendar.getLocalTimeParts(suggested, tzId)
+                            offsetMinutes = null
+                            pickedYear = sj.year
+                            pickedMonth = sj.month
+                            pickedDay = sj.day
+                            pickedHour = st.first
+                            pickedMinute = st.second
+                            pastRelativeWarning = null
+                        },
+                        modifier = Modifier.testTag("reminder_editor_suggest_future_button")
+                    ) {
+                        val suggestionLabel = if (prefs.usePersianDigits) "تنظیم برای ۳۰ دقیقه دیگر" else "تنظیم برای 30 دقیقه دیگر"
+                        Text(suggestionLabel)
                     }
                 }
             }
@@ -429,7 +503,8 @@ private fun ReminderEditorScaffoldContent(
                     RecurrenceRule.WEEKLY,
                     RecurrenceRule.MONTHLY,
                     RecurrenceRule.CUSTOM_HOURS,
-                    RecurrenceRule.CUSTOM_DAYS
+                    RecurrenceRule.CUSTOM_DAYS,
+                    RecurrenceRule.CUSTOM_WEEKS
                 ).forEach { r ->
                     ClayPill(
                         selected = repeatRule == r,
@@ -472,7 +547,13 @@ private fun ReminderEditorScaffoldContent(
         ) {
             ClayPrimaryButton(
                 onClick = {
-                    val resolvedTrigger = currentTriggerUtc()
+                    val rawTrigger = currentRawTriggerUtc()
+                    val currentNow = System.currentTimeMillis()
+                    if (offsetMinutes != null && isActive && rawTrigger <= currentNow + 5_000L) {
+                        pastRelativeWarning = "زمان یادآور نسبی در گذشته است؛ لطفاً زمان مستقل آینده انتخاب کن یا ساعت کار را به‌روزرسانی کن."
+                        return@ClayPrimaryButton
+                    }
+                    val resolvedTrigger = rawTrigger
                     val resolvedLinkType = if (linkedTaskId != null && offsetMinutes != null) {
                         ReminderLinkType.RELATIVE_TO_TASK.name
                     } else {
@@ -492,11 +573,11 @@ private fun ReminderEditorScaffoldContent(
                         repeatRule = repeatRule,
                         repeatInterval = repeatInterval,
                         isImportant = isImportant,
-                        offsetMinutesBeforeTask = offsetMinutes,
+                        offsetMinutesBeforeTask = if (linkedTaskId != null) offsetMinutes else null,
                         isActive = isActive,
                         isFired = if (scheduleChanged || reActivated) false else initialDraft.isFired,
-                        isSnoozed = if (scheduleChanged) false else initialDraft.isSnoozed,
-                        baseTriggerAtUtc = if (scheduleChanged || initialDraft.baseTriggerAtUtc <= 0L) {
+                        isSnoozed = if (scheduleChanged || reActivated) false else initialDraft.isSnoozed,
+                        baseTriggerAtUtc = if (scheduleChanged || reActivated || initialDraft.baseTriggerAtUtc <= 0L) {
                             resolvedTrigger
                         } else {
                             initialDraft.baseTriggerAtUtc

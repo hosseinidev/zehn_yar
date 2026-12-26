@@ -95,6 +95,24 @@ object ReminderConstants {
         context.applicationContext.getSharedPreferences(CHANNEL_PREFS_NAME, Context.MODE_PRIVATE)
             .edit().clear().apply()
     }
+
+    /**
+     * Generates a deterministic, strictly positive, non-overflowing PendingIntent request code
+     * partitioned into 16 disjoint action slots (each holding 67M+ IDs without collision).
+     */
+    fun requestCodeFor(reminderId: Long, actionSlot: Int): Int {
+        val safeSlot = actionSlot and 0x0F
+        val idPart = if (reminderId in 0L..0x03FFFFFFL) {
+            reminderId.toInt()
+        } else {
+            val mixed = (reminderId xor (reminderId ushr 32)) * 0x45d9f3bL
+            ((mixed xor (mixed ushr 16)) and 0x03FFFFFFL).toInt()
+        }
+        return (safeSlot shl 26) or idPart
+    }
+
+    /** Positive notification ID aligned with slot 0 so standard IDs equal reminderId.toInt(). */
+    fun notificationIdFor(reminderId: Long): Int = requestCodeFor(reminderId, 0)
 }
 
 data class ReminderCapabilities(
@@ -534,7 +552,7 @@ class ReminderScheduler(private val context: Context) {
                 // setAlarmClock wakes Doze aggressively on screen-off & displays system alarm indicator
                 val showIntent = PendingIntent.getActivity(
                     context,
-                    (reminder.id * 10 + 9).toInt(),
+                    ReminderConstants.requestCodeFor(reminder.id, 9),
                     Intent(context, ReminderAlarmActivity::class.java).apply {
                         flags = Intent.FLAG_ACTIVITY_NEW_TASK or
                             Intent.FLAG_ACTIVITY_CLEAR_TOP or
@@ -626,7 +644,7 @@ class ReminderScheduler(private val context: Context) {
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         alarmManager.cancel(buildTriggerPendingIntent(reminderId, ownerId = ownerId))
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
-        nm?.cancel(reminderId.toInt())
+        nm?.cancel(ReminderConstants.notificationIdFor(reminderId))
         ReminderAlarmBus.emitDismissed(reminderId)
     }
 
@@ -643,7 +661,7 @@ class ReminderScheduler(private val context: Context) {
         }
         return PendingIntent.getBroadcast(
             context,
-            reminderId.toInt(),
+            ReminderConstants.requestCodeFor(reminderId, 10),
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )

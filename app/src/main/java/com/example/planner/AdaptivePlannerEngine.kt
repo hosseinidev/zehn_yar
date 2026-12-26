@@ -251,7 +251,7 @@ class AdaptivePlannerEngine {
             // Add gentle ADHD break buffer after focus block if space allows
             val breakStart = freeStart + taskDur
             val breakDur = prefs.preferredBreakMinutes
-            if (breakStart + breakDur <= workEndMin && occupiedRanges.none { rangesOverlap(it, breakStart until (breakStart + breakDur)) }) {
+            if (breakDur > 0 && breakStart + breakDur <= workEndMin && occupiedRanges.none { rangesOverlap(it, breakStart until (breakStart + breakDur)) }) {
                 occupiedRanges.add(breakStart until (breakStart + breakDur))
                 slots.add(
                     DailyPlanSlotEntity(

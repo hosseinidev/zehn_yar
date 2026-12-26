@@ -199,6 +199,16 @@ class AssistantToolExecutor(
                                 continue
                             }
                         }
+                        if (call.subSteps.isNotEmpty()) {
+                            val existingStepTitles = repo.getSubStepsOnce(existingDup.id)
+                                .map { PersianTextNormalizer.normalizeForSearch(it.title) }
+                                .toSet()
+                            call.subSteps.filter { it.isNotBlank() }.distinct().forEach { step ->
+                                if (PersianTextNormalizer.normalizeForSearch(step) !in existingStepTitles) {
+                                    repo.addSubStep(existingDup.id, step)
+                                }
+                            }
+                        }
                         executed.add("تسک «$title» از قبل وجود داشت (از ثبت تکراری جلوگیری شد).")
                         continue
                     }
@@ -431,6 +441,16 @@ class AssistantToolExecutor(
                                         isFixedEvent = true
                                     )
                                 )
+                            }
+                            if (call.subSteps.isNotEmpty()) {
+                                val existingStepTitles = repo.getSubStepsOnce(existingTask.id)
+                                    .map { PersianTextNormalizer.normalizeForSearch(it.title) }
+                                    .toSet()
+                                call.subSteps.filter { it.isNotBlank() }.distinct().forEach { step ->
+                                    if (PersianTextNormalizer.normalizeForSearch(step) !in existingStepTitles) {
+                                        repo.addSubStep(existingTask.id, step)
+                                    }
+                                }
                             }
                         }
                         existingLinkedTaskId
@@ -971,6 +991,63 @@ class AssistantToolExecutor(
                 }
             }
         )?.let { return it }
+
+        // Tier 4: Stopword-stripped Persian colloquial synonym/token overlap (e.g. "تماس با علی" <-> "به علی زنگ بزنم")
+        // Strictly enforces exact whole-number digit matching so "پروژه 2" can NEVER match "پروژه 20" or "پروژه 1".
+        val stopWords = setOf(
+            "به", "با", "از", "در", "رو", "را", "که", "هم", "یه", "یک", "این", "اون",
+            "من", "تو", "کار", "تسک", "مورد", "برای", "تا", "کن", "بکن", "بدم", "بزنم", "بزن"
+        )
+        val synonymGroups = listOf(
+            setOf("زنگ", "تماس", "تلفن", "زنگزدن", "بزنم", "بزن", "زدم"),
+            setOf("خرید", "بخرم", "بخر", "خریداری"),
+            setOf("ارسال", "بفرست", "بفرستم", "فرستادن"),
+            setOf("پرداخت", "بپردازم", "پرداختی"),
+            setOf("دکتر", "پزشک", "مطب", "ویزیت"),
+            setOf("جلسه", "قرار", "میتینگ", "ملاقات"),
+            setOf("گزارش", "فایل", "سند"),
+            setOf("دارو", "قرص", "نسخه")
+        )
+        fun canonicalToken(token: String): String {
+            synonymGroups.forEachIndexed { idx, group ->
+                if (token in group) return "__syn_$idx"
+            }
+            return token
+        }
+
+        val contentQueryTokens = queryTokens
+            .filter { it !in stopWords && (it.length >= 2 || it.any(Char::isDigit)) }
+            .map(::canonicalToken)
+            .toSet()
+
+        if (contentQueryTokens.isNotEmpty()) {
+            val scored = active.mapNotNull { task ->
+                val normTitle = PersianTextNormalizer.normalizeForSearch(task.title)
+                val titleDigits = Regex("\\d+").findAll(normTitle).map { it.value }.toSet()
+                val digitsMatch = queryDigits.all { d -> d in titleDigits }
+                if (!digitsMatch) return@mapNotNull null
+
+                val titleContentTokens = normTitle.split(Regex("[\\s،.؛:؟!\\-]+"))
+                    .filter { it.isNotBlank() && it !in stopWords && (it.length >= 2 || it.any(Char::isDigit)) }
+                    .map(::canonicalToken)
+                    .toSet()
+                val overlap = contentQueryTokens.intersect(titleContentTokens)
+                if (overlap.isEmpty()) return@mapNotNull null
+
+                val ratio = overlap.size.toFloat() / contentQueryTokens.size.toFloat()
+                if (ratio >= 0.6f || (overlap.size >= 2)) {
+                    task to (overlap.size * 10 + (ratio * 10).toInt())
+                } else {
+                    null
+                }
+            }.sortedByDescending { it.second }
+
+            if (scored.isNotEmpty()) {
+                val topScore = scored.first().second
+                val topMatches = scored.filter { it.second == topScore }.map { it.first }
+                pickTier(topMatches)?.let { return it }
+            }
+        }
 
         return TaskResolutionResult.NotFound
     }

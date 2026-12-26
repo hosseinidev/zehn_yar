@@ -452,7 +452,7 @@ class UserPreferencesRepository(
     }
 
     suspend fun recordReminderDeliveryTelemetry(
-        triggeredAtUtc: Long,
+        triggeredAtUtc: Long? = null,
         notificationRequestedAtUtc: Long? = null,
         channelId: String = "",
         skipReasonFa: String = "",
@@ -460,7 +460,9 @@ class UserPreferencesRepository(
         fsiDeniedReason: String = ""
     ) {
         dataStore.edit {
-            it[Keys.REM_LAST_TRIG_AT] = triggeredAtUtc
+            if (triggeredAtUtc != null) {
+                it[Keys.REM_LAST_TRIG_AT] = triggeredAtUtc
+            }
             if (notificationRequestedAtUtc != null) {
                 it[Keys.REM_LAST_NOTIF_AT] = notificationRequestedAtUtc
             }
@@ -627,6 +629,12 @@ class UserPreferencesRepository(
             it[Keys.BREAK_MIN] = preferredBreakMinutes.coerceIn(5, 60)
             it[Keys.PERSIAN_DIGITS] = usePersianDigits
             it[Keys.TTS_ENABLED] = ttsEnabled
+        }
+    }
+
+    suspend fun updateTtsEnabledOnly(enabled: Boolean) {
+        dataStore.edit {
+            it[Keys.TTS_ENABLED] = enabled
         }
     }
 

@@ -14,6 +14,7 @@ import java.util.UUID
 
 enum class ContextBudgetMode {
     FULL,
+    FAST_ACTION,
     VOICE_INTENT_MINIMAL,
     DIAGNOSTIC
 }
@@ -213,18 +214,19 @@ object AssistantPromptBuilder {
    - هرگز کل جمله طولانی یا محاوره‌ای کاربر را عیناً به عنوان title ذخیره نکن!
    - از صحبت کاربر، یک عنوان کوتاه، شفاف و فعلی (۳ تا ۷ کلمه، حداکثر حدود ۴۰ کاراکتر) در title استخراج کن؛ مثل «ارسال گزارش مالی به حسابداری» یا «رزرو وقت دندانپزشکی».
    - تمام ظرافت‌ها، جزئیات فرعی، پیش‌شرط‌ها («اگر...»، «چون...»)، نام افراد، مکان و توضیحات تکمیلی جمله را در description ذخیره کن تا هیچ نکته‌ای گم نشود.
-   - برای کارهای پیچیده، ترکیبی یا دارای چند جزء، ۲ تا ۴ زیرمرحله عملیاتی کوتاه در subSteps بساز و کوچک‌ترین قدم شروع (۲ دقیقه‌ای) را در nextStepHint بنویس.
-   - اگر کاربر چند کار مستقل در یک پیام گفت، برای هر کدام toolCall جداگانه بساز؛ اما برای یک کار واحد با ساعت مشخص (مثل «یادم بنداز فردا ساعت ۸:۱۵ به علی زنگ بزنم») فقط یک create_task بساز و هم‌زمان create_reminder تکراری تولید نکن.
+   - برای کارهای عملیاتی و قابل اقدام (مثل تماس با افراد، جلسه، دکتر، گزارش، خرید لیست‌دار، قبض، پروژه یا هر پیامی که به زیرتسک/زیرمرحله/چک‌لیست/شامل اشاره دارد)، حتماً ۲ تا ۳ زیرمرحله کوتاه و واقعی در subSteps بساز و کوچک‌ترین قدم شروع (۲ دقیقه‌ای) را در nextStepHint بنویس. اگر کاربر خودش زیرتسک‌ها را نام برد، عین همان موارد را در subSteps قرار بده و آن‌ها را به تسک‌های جداگانه تبدیل نکن.
+   - اگر کاربر چند کار مستقل در یک پیام گفت، برای هر کدام toolCall جداگانه بساز؛ اما برای یک کار واحد با ساعت مشخص (مثل «یادم بنداز فردا ساعت ۸:۱۵ به علی زنگ بزنم» یا «9 به علی زنگ بزنم») فقط یک create_task بساز و هم‌زمان create_reminder تکراری تولید نکن.
 2. مدیریت زمان، تکرار و مدت‌زمان (بدون حدس اشتباه):
-   - عبارات محاوره‌ای مثل «هشت و ربع» (=08:15)، «یک ربع به نه» (=08:45)، «هشت و نیم» (=08:30)، «دو ساعت دیگه» و «۱۲ شب/ظهر» را دقیق به hour24 و minute تبدیل کن.
+   - عبارات محاوره‌ای مثل «9 به علی زنگ بزنم» (= hour24:9, minute:0 و حذف عدد «9» از title)، «فردا ۱۰ جلسه» (= dayOffset:1, hour24:10)، «هشت و ربع» (=08:15)، «یک ربع به نه» (=08:45)، «هشت و نیم» (=08:30)، «دو ساعت دیگه» و «۱۲ شب/ظهر» را دقیق به hour24 و minute تبدیل کن.
+   - اگر عدد واحد برای مقدار/واحد باشد (مثل «۲ کیلو سیب» یا «۳۰ دقیقه» یا «پروژه ۲»)، هرگز آن را ساعت فرض نکن.
    - اگر کاربر ساعت مشخصی نگفته است، hour24 و minute را حتماً null بگذار (هرگز ساعت ساختگی نساز).
    - اگر مدت‌زمان مشخصی نگفت، estimatedMinutes را null بگذار؛ اما اگر عدد صریح داد (مثل «۳۰ دقیقه» یا «یک ساعت و نیم»)، مقدار دقیق آن را بگذار.
    - تکرارها را دقیق تشخیص بده: recurrenceRule یکی از [NONE, DAILY, WEEKLY, MONTHLY, CUSTOM_HOURS, CUSTOM_DAYS, CUSTOM_WEEKS] و recurrenceInterval عدد تکرار (مثلاً «هر ۳ روز» -> CUSTOM_DAYS و ۳).
 3. تفکر ایجنت‌محور و تداوم گفتگو (Multi-Step & Multi-Turn):
    - اگر پیام کاربر ادامه یک اقدام معلق قبلی است (مثلاً فقط ساعت مثل «۸:۱۵» یا اصلاح «نه منظورم ۹:۳۰ بود»)، با توجه به «اقدام معلق در انتظار تکمیل»، آن را تکمیل یا اصلاح کن.
    - وقتی کاربر درباره کارها، یادداشت‌ها، کارهای عقب‌افتاده یا سابقه قبلی سؤال می‌پرسد، ابتدا ابزارهای جست‌وجو/بررسی (search_tasks, search_notes, get_overdue_tasks, search_user_memory) را صدا بزن. اگر در بخش «مشاهدات ابزارها» نتیجه مرحله قبل به تو داده شده، بر اساس آن پاسخ دقیق و نهایی و اقدامات تکمیلی را برگردان و کارهای تکراری نساز.
-   - وقتی کاربر می‌خواهد کاری را بازتر، خردتر یا بسط‌داده‌شده ببیند، از ابزار expand_task استفاده کن.
-4. لحن پاسخ فارسی باید گرم، کوتاه، شفاف، امیدوارکننده و بدون سرزنش باشد.
+   - وقتی کاربر می‌خواهد کاری را بازتر، خردتر، زیرتسک‌بندی یا بسط‌داده‌شده ببیند، از ابزار expand_task استفاده کن و نام کوتاه کار هدف را در searchQuery بگذار.
+4. لحن پاسخ فارسی باید گرم، بسیار کوتاه (۱ تا ۲ جمله برای سرعت بالا)، شفاف و بدون سرزنش باشد.
 5. نام دو فهرست کاربر:
    - PRIMARY_FOCUS: "${prefs.listOneTitle}" (کارهای فوری، امروز و قرارها)
    - BACKLOG_LIFE: "${prefs.listTwoTitle}" (کارهای بعدی، خریدها، ایده‌ها)
@@ -244,6 +246,44 @@ object AssistantPromptBuilder {
    - save_memory_fact: ذخیره یک نکته یا ترجیح مهم کاربر در حافظه (memoryKey, memoryValue)
 7. همیشه خروجی JSON معتبر مطابق اسکیما برگردان. اگر پیامی صرفاً سلام یا گفتگو است، toolCalls را خالی بگذار و پاسخ همدلانه بده.
 """.trimIndent()
+
+    /**
+     * Ultra-compact prompt for short everyday task/reminder/update turns so cloud latency stays minimal.
+     */
+    fun buildFastActionContextPrompt(
+        userMessage: String,
+        prefs: UserPreferences,
+        activeTasks: List<TaskEntity>,
+        recentChat: List<ChatMessageEntity>,
+        pendingAction: PendingAssistantActionEntity? = null,
+        nowUtc: Long = System.currentTimeMillis()
+    ): String {
+        val jalaliNow = JalaliCalendar.fromUtcMillis(nowUtc, prefs.timeZoneId)
+        val timeNow = JalaliCalendar.formatTime24h(nowUtc, prefs.timeZoneId, usePersianDigits = false)
+        val pendingBlock = if (pendingAction != null &&
+            (pendingAction.executionStatus == "NEEDS_MORE_INFO" || pendingAction.executionStatus == "AWAITING_CONFIRMATION")
+        ) {
+            "\nمعلق: «${pendingAction.title.take(40)}» روز=${pendingAction.dayOffset ?: "-"} ساعت=${pendingAction.parsedHour24 ?: "-"}"
+        } else {
+            ""
+        }
+        val compactTasks = if (activeTasks.isEmpty()) {
+            "ندارد"
+        } else {
+            activeTasks.take(8).joinToString(" | ") { t ->
+                "[${t.id}] ${t.title.take(36)}"
+            }
+        }
+        val lastTurns = recentChat.takeLast(2).joinToString("\n") { m ->
+            "${m.role}: ${m.text.take(90)}"
+        }
+        val chatSection = if (lastTurns.isNotBlank()) "\nگفتگوی اخیر:\n$lastTurns" else ""
+        return """
+زمان: ${jalaliNow.formatFa(usePersianDigits = false)} $timeNow (${prefs.timeZoneId}) | انرژی: ${prefs.currentEnergyLevel.labelFa}$pendingBlock
+کارهای فعال: $compactTasks$chatSection
+پیام: "$userMessage"
+""".trimIndent()
+    }
 
     /**
      * P4-VOICE-03: Strict Context Budget for Voice Intent turns.
